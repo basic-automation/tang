@@ -495,20 +495,40 @@ pub fn tang_voices() -> Vec<(String, String, &'static str)> {
     }).collect()
 }
 
+/// The fast tier (Kitten TTS nano 0.8, Apache-2.0) from the same release, kept in `feed/kitten`:
+/// ReadAloud switches to it above the speed Kokoro can keep up with on the phone.
+pub const KITTEN_FILES: &[crate::smart::ModelFile] = &[
+    crate::smart::ModelFile { name: "kitten.onnx", sha256: "f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc", bytes: 24369971 },
+    crate::smart::ModelFile { name: "expr-voice-2-f.f32", sha256: "0f56274d033abbb4103140ff346e4f343c31dd0d2d3a45269a0988245291330e", bytes: 409600 },
+    crate::smart::ModelFile { name: "expr-voice-2-m.f32", sha256: "5e0b649453ac74ca91dfc6730fb318567fc34a24bca9e910cdb39f07e611a83f", bytes: 409600 },
+    crate::smart::ModelFile { name: "KITTEN_NOTICE.txt", sha256: "45c46c96f5e146c7cbabd12122b259aba2bc86777c9f8c7bec1a4f5480176d66", bytes: 370 },
+];
+pub fn kitten_dir(feed_dir: &std::path::Path) -> std::path::PathBuf { feed_dir.join("kitten") }
+
 pub fn voice_available() -> bool { !VOICE_FILES.is_empty() }
 pub fn voice_dir(feed_dir: &std::path::Path) -> std::path::PathBuf { feed_dir.join("voice") }
-pub fn voice_bytes() -> u64 { VOICE_FILES.iter().map(|f| f.bytes).sum() }
+pub fn voice_bytes() -> u64 { VOICE_FILES.iter().chain(KITTEN_FILES).map(|f| f.bytes).sum() }
 pub fn voice_installed(feed_dir: &std::path::Path) -> bool {
     let d = voice_dir(feed_dir);
     voice_available() && VOICE_FILES.iter().all(|f| std::fs::metadata(d.join(f.name)).map(|m| m.len() == f.bytes).unwrap_or(false))
 }
+/// The fast tier's files are all in place (older installs got the Tang voice without them).
+pub fn kitten_installed(feed_dir: &std::path::Path) -> bool {
+    let d = kitten_dir(feed_dir);
+    KITTEN_FILES.iter().all(|f| std::fs::metadata(d.join(f.name)).map(|m| m.len() == f.bytes).unwrap_or(false))
+}
 pub fn voice_download(feed_dir: &std::path::Path, progress: &dyn Fn(u64, u64), cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
     if !voice_available() { return Err("The Tang voice isn't ready to hang yet".into()) }
-    crate::smart::fetch_files(VOICE_RELEASE, &voice_dir(feed_dir), VOICE_FILES, progress, cancel)
+    let main: u64 = VOICE_FILES.iter().map(|f| f.bytes).sum();
+    let all = voice_bytes();
+    crate::smart::fetch_files(VOICE_RELEASE, &voice_dir(feed_dir), VOICE_FILES, &|d, _| progress(d, all), cancel)?;
+    crate::smart::fetch_files(VOICE_RELEASE, &kitten_dir(feed_dir), KITTEN_FILES, &|d, _| progress(main + d, all), cancel)
 }
 pub fn voice_remove(feed_dir: &std::path::Path) -> Result<(), String> {
     let d = voice_dir(feed_dir);
     if d.exists() { std::fs::remove_dir_all(&d).map_err(|e| e.to_string())? }
+    let k = kitten_dir(feed_dir);
+    if k.exists() { std::fs::remove_dir_all(&k).map_err(|e| e.to_string())? }
     Ok(())
 }
 
@@ -724,10 +744,13 @@ mod tests {
         assert!(load_resume(&s, &(RESUME_CAP + 4).to_string()).is_some());
     }
     #[test]
-    fn voice_not_offered_until_pinned() {
+    fn voice_install_state() {
+        // No network here: an empty dir is neither installed nor fast-voice ready, and remove is safe.
         let d = tempfile::tempdir().unwrap();
-        assert!(!voice_installed(d.path()));
-        assert!(voice_download(d.path(), &|_, _| {}, &Default::default()).is_err());
+        assert!(voice_available());
+        assert!(!voice_installed(d.path()) && !kitten_installed(d.path()));
+        std::fs::create_dir_all(kitten_dir(d.path())).unwrap();
         voice_remove(d.path()).unwrap();
+        assert!(!kitten_dir(d.path()).exists());
     }
 }

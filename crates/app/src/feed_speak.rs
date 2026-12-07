@@ -511,6 +511,12 @@ impl LauncherView {
                 .into_any_element();
         }
         if sp::voice_installed(&feed_dir()) {
+            // Installed before the fast voice shipped: offer just the missing part (the fetch skips files already there).
+            let d = if sp::kitten_installed(&feed_dir()) { d } else {
+                let kb: u64 = sp::KITTEN_FILES.iter().map(|f| f.bytes).sum();
+                d.child(self.sheet_button(t, "fra-kitten-get", format!("Get the fast voice for 1.75x and up ({}, Wi-Fi only)", mb(kb)))
+                    .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_download(cx); cx.notify(); })))
+            };
             d.child(self.sheet_row(t, "fra-tang-del", "Delete the Tang voice".into(), format!("Installed, {} · back to the phone voice", mb(total)), false)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err();
@@ -542,7 +548,7 @@ impl LauncherView {
             let gone = this.update(cx, |me, cx| {
                 if let Some(r) = fin.clone() {
                     me.feed.speak.dl = None;
-                    if let Err(e) = r { me.feed.speak.dl_err = Some(format!("That went bang: {e}")) } else { flog::event(&["speak", "voice-installed"]); me.feed_pick_voice(sp::TANG_DEFAULT.into(), cx) }
+                    if let Err(e) = r { me.feed.speak.dl_err = Some(format!("That went bang: {e}")) } else { flog::event(&["speak", "voice-installed"]); if !me.feed.prefs.read_voice.starts_with(sp::TANG_PREFIX) { me.feed_pick_voice(sp::TANG_DEFAULT.into(), cx) } }
                 }
                 cx.notify();
             }).is_err();
