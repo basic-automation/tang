@@ -314,7 +314,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Back up feed.db and run `feed-report.sh start` before Feed checks (P7)
 - [ ] Swipe right on empty home or the top region → Feed opens; Back returns to the workspace you came from; no animation with reduce motion (P7) — 2026-12-04 desktop: Back fixed 86ddbb7 (regress-feed-main); reduce motion left
 - [ ] Open the page with 500+ items → under 150 ms; a fling over 600+ items: target 60 fps, accepted median ~57 fps (engine pacing); flag anything below 57 (P7)
-- [ ] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — partial, 10a 2026-12-06: 111-feed HTTPS OPML imported in 8 ms, two refreshes, no crash (`feed-report.sh` OPML PASS); HTTP-only refusal and error cards not yet exercised
+- [x] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — 10a 2026-12-06: 111-feed OPML in 8 ms (`feed-report.sh` OPML PASS); 106-feed OPML with 3 http:// + 3 broken → "Imported 103 feeds · 3 HTTP-only refused", error cards for HTTP 404, DNS failure and "no root element", refresh 103 feeds / 3 failed, no crash
 - [ ] Check the empty, offline (airplane mode) and broken-feed states → correct cards; turn airplane mode off (P7)
 - [x] Look at the cards → photo cards for items with thumbnails (size is a setting), compact cards otherwise, unread dot vs dim read titles, colours follow the theme (P7) — 2026-12-04 desktop: regress-feed-tags/main
 - [x] Pull to refresh, scroll and long-press an item → age shown, items marked read, popup menu (P7) — 2026-12-04 desktop: regress-feed-main
