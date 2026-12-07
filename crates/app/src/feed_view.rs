@@ -1698,8 +1698,9 @@ impl LauncherView {
         }
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
         use tang_core::a11y as ax;
-        let row = |id: &'static str, label: &str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
-            .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label.to_string()));
+        let row = |id: &'static str, label: &str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).min_h(px(48.0)).py(px(10.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+            // Long labels (Mute "a long feed name" …) wrap inside the card.
+            .child(div().flex_1().min_w_0().child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label.to_string())));
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
         // Plain, literal labels: this menu says exactly what each row does (user, 2026-11-30).
