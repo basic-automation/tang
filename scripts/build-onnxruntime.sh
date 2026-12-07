@@ -32,6 +32,8 @@ if [[ ! -f $SRC/VERSION_NUMBER ]]; then
   tar -xJf "$ORIG" -C "$SRC" --strip-components=1
 fi
 cd "$SRC"
+# Reproducible: no build paths (prefix maps below), fixed __DATE__/__TIME__.
+export SOURCE_DATE_EPOCH=1764460800
 gen=(--cmake_generator "Unix Makefiles"); command -v ninja >/dev/null && gen=(--cmake_generator Ninja)
 python3 tools/ci_build/build.py \
   --build_dir "$OUT/build" --config Release --parallel --skip_tests --skip_submodule_sync \
@@ -39,7 +41,10 @@ python3 tools/ci_build/build.py \
   --android_abi arm64-v8a --android_api 31 \
   --build_shared_lib --disable_ml_ops \
   "${gen[@]}" \
-  --cmake_extra_defines onnxruntime_DISABLE_TELEMETRY=ON
+  --cmake_extra_defines onnxruntime_DISABLE_TELEMETRY=ON \
+    "CMAKE_C_FLAGS=-ffile-prefix-map=$SRC=/ort -ffile-prefix-map=$OUT=/ortout" \
+    "CMAKE_CXX_FLAGS=-ffile-prefix-map=$SRC=/ort -ffile-prefix-map=$OUT=/ortout" \
+    "CMAKE_SHARED_LINKER_FLAGS=-Wl,--build-id=sha1"
 cp "$OUT/build/Release/libonnxruntime.so" "$OUT/libonnxruntime.so"
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$OUT/libonnxruntime.so"
 echo "Built: $OUT/libonnxruntime.so"

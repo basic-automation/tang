@@ -58,6 +58,16 @@ OUT="$CARGO_TARGET_DIR/apk"
 rm -rf "$OUT" && mkdir -p "$OUT/lib/arm64-v8a"
 
 flag=(); [[ $PROFILE == release ]] && flag=(--release)
+# Shippable builds (--release-apk, --unsigned-apk) are reproducible: F-Droid
+# rebuilds from source and ships our signed APK only if its bytes match. So:
+# a pinned Rust, no build paths in the binary, and fixed zip timestamps below.
+SHIP=0; [[ $RELEASE_APK == 1 || $UNSIGNED_APK == 1 ]] && SHIP=1
+if [[ $SHIP == 1 ]]; then
+  export RUSTUP_TOOLCHAIN="${TANG_RUST:-1.99.0}"
+  export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
+  CH="${CARGO_HOME:-$HOME/.cargo}"; RH="${RUSTUP_HOME:-$HOME/.rustup}"
+  export RUSTFLAGS="--remap-path-prefix=$PWD=/tang --remap-path-prefix=$CH=/cargo --remap-path-prefix=$RH=/rustup --remap-path-prefix=$CARGO_TARGET_DIR=/target"
+fi
 cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p "$CRATE"
 cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/libtang.so"
 
@@ -66,7 +76,12 @@ cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm
 # Microsoft's onnxruntime-android AAR, same bytes the app used to fetch.
 ORT_SHA=999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e
 ORT_SO="${TANG_ORT_SO:-$HOME/.cache/tang/onnxruntime-1.22-arm64/libonnxruntime.so}"
-if [[ -n ${TANG_ORT_SO:-} ]]; then
+if [[ $SHIP == 1 && -z ${TANG_ORT_SO:-} ]]; then
+  # Shippable builds always use ONNX Runtime built from source (the same
+  # recipe F-Droid runs), never the prebuilt download.
+  scripts/build-onnxruntime.sh "$HOME/.cache/tang/onnxruntime-src"
+  ORT_SO="$HOME/.cache/tang/onnxruntime-src/libonnxruntime.so"
+elif [[ -n ${TANG_ORT_SO:-} ]]; then
   # A from-source build (scripts/build-onnxruntime.sh, F-Droid): use as is.
   [[ -f $ORT_SO ]] || { echo "TANG_ORT_SO=$ORT_SO does not exist" >&2; exit 1; }
 elif ! echo "$ORT_SHA  $ORT_SO" | sha256sum -c --status 2>/dev/null; then
@@ -88,7 +103,12 @@ mkdir -p "$OUT/classes" "$OUT/dex"
 javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" -name '*.java')
 "$BT/d8" --min-api 31 --lib "$PLATFORM" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/dex/classes.dex" "$OUT/"
-(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/libtang.so lib/arm64-v8a/libonnxruntime.so && zip -q unaligned.apk classes.dex)
+if [[ $SHIP == 1 ]]; then
+  # Same bytes on every machine: fixed mtimes, no extra attributes (-X).
+  touch -d "@$SOURCE_DATE_EPOCH" "$OUT/lib/arm64-v8a/"*.so "$OUT/classes.dex"
+  export TZ=UTC
+fi
+(cd "$OUT" && zip -q -X -0 unaligned.apk lib/arm64-v8a/libtang.so lib/arm64-v8a/libonnxruntime.so && zip -q -X unaligned.apk classes.dex)
 "$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
 
 if [[ $UNSIGNED_APK == 1 ]]; then
