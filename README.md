@@ -12,6 +12,13 @@ your apps where your thumb expects them, finds anything you type in a couple
 of letters, and dresses the whole thing in colours pulled from your wallpaper.
 It's free, it's open source, and it never phones home.
 
+<p align="center">
+  <img src="docs/screenshots/home-tang.webp" alt="Tang's home screen in its default theme: the Tang wordmark, the date and weather, a row of apps and the command bar over a lemon wallpaper" width="200">
+  <img src="docs/screenshots/search.webp" alt="Typing wifi into the command bar finds Android's Wi-Fi settings pages" width="200">
+  <img src="docs/screenshots/home-stone.webp" alt="The same home screen in the Stone theme, with marble wallpaper and bevelled icons" width="200">
+  <img src="docs/screenshots/command-theme.webp" alt="Typing >theme stone in the command bar to switch themes" width="200">
+</p>
+
 ## Highlights
 
 ### 🔎 Type a few letters, get the thang
