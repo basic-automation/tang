@@ -131,10 +131,15 @@ final class ReadAloud {
         synthT = new Thread(() -> {
             try {
                 for (int j = i; j < cs.length && g == gen; j++) {
-                    short[] pcm = nativeTangSynth(files, cs[j], voice, sp);
-                    if (g != gen) return;
-                    if (pcm == null) { handler().post(() -> { if (g == gen) { state = ERROR; finish(); } }); return; }
-                    q.put(new Object[] { j, pcm });
+                    // The first sentence goes out clause by clause so audio starts sooner;
+                    // the rest are whole (better phrasing) and made while earlier ones play.
+                    String[] parts = j == i ? clauses(cs[j]) : new String[] { cs[j] };
+                    for (String part : parts) {
+                        short[] pcm = nativeTangSynth(files, part, voice, sp);
+                        if (g != gen) return;
+                        if (pcm == null) { handler().post(() -> { if (g == gen) { state = ERROR; finish(); } }); return; }
+                        q.put(new Object[] { j, pcm });
+                    }
                 }
                 q.put(new Object[] { -1, null });
             } catch (InterruptedException e) { /* stopped */ }
@@ -163,6 +168,20 @@ final class ReadAloud {
         writeT.start();
         state = PLAYING;
         publish();
+    }
+
+    /** Split a long sentence after commas / semicolons / dashes into parts of at least ~40 chars. */
+    static String[] clauses(String s) {
+        if (s.length() < 80) return new String[] { s };
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        int start = 0;
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            boolean cut = (c == ',' || c == ';' || c == '\u2014') && k + 1 < s.length() && s.charAt(k + 1) == ' ';
+            if (cut && k + 1 - start >= 40 && s.length() - (k + 1) >= 25) { out.add(s.substring(start, k + 1).trim()); start = k + 1; }
+        }
+        out.add(s.substring(start).trim());
+        return out.toArray(new String[0]);
     }
 
     private static void writeAll(AudioTrack t, short[] a, int g) throws InterruptedException {

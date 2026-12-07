@@ -1088,6 +1088,8 @@ impl LauncherView {
         clock.visible(Instant::now().elapsed().as_secs_f64() + mono());
         self.feed.show_images.clear();
         let content = r.entry.item.content.clone().filter(|_| r.entry.item.words >= 150);
+        // Shorter feed text is still the fallback when the page comes back emptier.
+        let feed_content = if content.is_none() { r.entry.item.content.clone().or_else(|| r.entry.item.summary.clone()) } else { None };
         let fetched_page = content.is_none();
         // The page is fetched anyway: an aggregator item with no photo takes its preview from it.
         let want_preview = fetched_page && !has_thumb(&r.entry.item) && preview::off_feed(&r.entry.item.feed_url, &link);
@@ -1102,7 +1104,14 @@ impl LauncherView {
             let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
             let found = if want_preview { Some(preview::find(&link, &html)) } else { None };
             if let (Some(f), Some(eng)) = (&found, &eng) { let _ = eng.lock().unwrap().store.set_preview(&pf, &pk, f.as_deref(), now_s()); }
-            Ok::<_, String>((reader::extract(&link, &html), found.flatten(), pf, pk))
+            let mut art = reader::extract(&link, &html);
+            // A page that rendered with scripts gives less than the feed already carried:
+            // read the feed's own copy instead (GitLab activity, SPA blogs).
+            if let Some(fc) = feed_content.as_deref() {
+                let alt = reader::extract(&link, fc);
+                if alt.words > art.words { art.blocks = alt.blocks; art.words = alt.words }
+            }
+            Ok::<_, String>((art, found.flatten(), pf, pk))
         });
         cx.spawn(async move |this, cx| {
             let a = task.await;

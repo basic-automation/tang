@@ -5,10 +5,17 @@ use crate::voice::{windows, Lexicon, Vocab, STYLE_DIM};
 use ort::{session::Session, value::Tensor};
 use std::path::{Path, PathBuf};
 
+/// ONNX Runtime knobs (measured on the 10a; see docs/perf.md).
+#[derive(Debug, Clone, Copy)]
+pub struct Tuning { pub threads: usize, pub xnnpack: bool, pub spin: bool }
+impl Default for Tuning { fn default() -> Self { Self { threads: crate::smart_ort::THREADS, xnnpack: false, spin: true } } }
+
 pub struct Kokoro { session: Session, vocab: Vocab, lex: Lexicon, dir: PathBuf, space: i64 }
 
 impl Kokoro {
-    pub fn load(dir: &Path) -> Result<Self, String> {
+    pub fn load(dir: &Path) -> Result<Self, String> { Self::load_tuned(dir, Tuning::default()) }
+
+    pub fn load_tuned(dir: &Path, tune: Tuning) -> Result<Self, String> {
         #[cfg(target_os = "android")]
         ort::init_from("libonnxruntime.so").commit().map_err(|e| format!("ONNX Runtime: {e}"))?;
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{f}: {e}"));
@@ -17,7 +24,16 @@ impl Kokoro {
         // Optional: without it unknown words are spelled out.
         if let Ok(b) = std::fs::read(dir.join("g2p.bin")) { lex = lex.with_g2p(crate::g2p::G2p::from_bytes(&b)?) }
         let space = *vocab.tokens(" ").first().ok_or("tokens.tsv: no space")?;
-        let session = Session::builder().and_then(|b| b.with_intra_threads(crate::smart_ort::THREADS))
+        let mut b = Session::builder().map_err(|e| e.to_string())?
+            .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3).map_err(|e| e.to_string())?
+            .with_intra_threads(tune.threads).map_err(|e| e.to_string())?
+            .with_intra_op_spinning(tune.spin).map_err(|e| e.to_string())?;
+        if tune.xnnpack {
+            use ort::execution_providers::XNNPACKExecutionProvider;
+            let x = XNNPACKExecutionProvider::default().with_intra_op_num_threads(std::num::NonZeroUsize::new(tune.threads).unwrap_or(std::num::NonZeroUsize::MIN)).build();
+            b = b.with_execution_providers([x]).map_err(|e| e.to_string())?;
+        }
+        let session = Ok::<_, ort::Error>(b)
             .and_then(|b| b.commit_from_file(dir.join("kokoro.onnx")))
             .map_err(|e| format!("model: {e}"))?;
         Ok(Self { session, vocab, lex, dir: dir.to_path_buf(), space })

@@ -25,7 +25,7 @@ unicode-normalization = "0.1"
 ort = ["dep:ort"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic", "std"] }
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic", "std", "xnnpack"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -37,4 +37,8 @@ ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, fea
 
 [[example]]
 name = "kokoro_say"
+required-features = ["ort"]
+
+[[example]]
+name = "kokoro_bench"
 required-features = ["ort"]

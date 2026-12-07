@@ -182,6 +182,8 @@ pub fn extract(base_url: &str, html: &str) -> Article {
     // normalise whitespace inside inlines
     for b in &mut blocks { if let Block::Para(v) | Block::Quote(v) | Block::Bullet(v) = b { normalise(v) } }
     drop_chrome(&mut blocks, title.as_deref());
+    // Script-rendered pages (GitLab, SPAs) leave "Loading…" placeholders where content would go.
+    blocks.retain(|b| !is_placeholder(b));
     let words = blocks.iter().map(|b| match b { Block::Heading(_, t) | Block::Code(t) => t.split_whitespace().count(),
         Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.split_whitespace().count(), Inline::Link { text, .. } => text.split_whitespace().count() }).sum(),
         Block::Image { .. } => 0 }).sum::<usize>() as u32;
@@ -398,4 +400,27 @@ pub fn sanitize_author(raw: &str) -> Option<String> {
         || JUNK_AUTHORS.contains(&l.as_str())
         || s.split_whitespace().count() > 8;
     (!junk).then_some(s)
+}
+
+/// "Loading", "Loading…", "Please wait", "Loading comments..." — text a page shows before its
+/// scripts fill it in; never content.
+pub fn is_placeholder(b: &Block) -> bool {
+    let t: String = match b {
+        Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect(),
+        Block::Heading(_, t) => t.clone(),
+        _ => return false,
+    };
+    let t = t.trim().trim_end_matches(['.', '…', '!']).trim().to_lowercase();
+    t.split_whitespace().count() <= 3 && (t.starts_with("loading") || t == "please wait" || t == "one moment" || t.starts_with("fetching"))
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+    #[test]
+    fn loading_paras_dropped() {
+        let a = extract("https://x.test/", "<article><p>Loading</p><p>Real text here for the reader.</p><p>Loading…</p><p>Loading comments...</p></article>");
+        assert_eq!(a.blocks.len(), 1);
+        assert!(!is_placeholder(&Block::Para(vec![Inline::Text("Loading the truck took all day.".into())])));
+    }
 }
