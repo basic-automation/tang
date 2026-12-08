@@ -1,0 +1,73 @@
+# Fixture for scripts/desktop/regress-home-edge-lastpage.toml (ROADMAP 570):
+# two grid pages where the LAST page holds only a widget and the first page
+# holds exactly one app icon, so dragging that icon past the right edge must
+# spring-load through the widget-only page and still open one new empty page
+# (Launcher3 addExtraEmptyScreenOnDrag: widgets count as occupants).
+schema = 3
+columns = 5
+seeded = true
+wordmark_text = ""
+icon_style = ""
+stack_placed = true
+bottom_fitted = true
+top_anchored = true
+
+[[workspace]]
+id = "home"
+name = "Home"
+order = 0
+default = true
+theme = "default"
+home_page = 0
+
+[[workspace.page]]
+id = "home"
+kind = "grid"
+
+[[workspace.page.cells]]
+row = 3
+col = 2
+app = "com.android.deskclock/com.android.deskclock.MainActivity"
+
+[[workspace.page]]
+id = "last"
+kind = "grid"
+
+[dock]
+icons_per_row = 5
+rows = 1
+
+[home]
+haptics = true
+swipe_drawer = true
+rail = true
+icon_shape = 2
+add_new_apps = true
+swipe_down_notifications = true
+wordmark_rows = 0
+allow_rotation = false
+lowdown = false
+feed = true
+labels = false
+drawer_labels = true
+
+# The ONLY occupant of the last page: a widget, no cells.
+[[widget]]
+id = -1
+provider = "tang:wordmark"
+rows = 2
+min_rows = 1
+cols = 5
+page = "last"
+
+[widget.at]
+row = 0
+col = 0
+
+[weather]
+enabled = false
+place = ""
+lat = 0.0
+lon = 0.0
+units = "celsius"
+refresh_h = 2

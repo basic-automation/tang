@@ -1,0 +1,50 @@
+# Regression (ROADMAP 570, pixel-parity M10): on a last page holding ONLY a
+# widget, dragging an icon past the right edge still opens a new page —
+# Launcher3 addExtraEmptyScreenOnDrag counts widgets as occupants, so the
+# spring-load through the widget-only page is allowed and one empty grid page
+# is inserted after it. Fixture: two grid pages; the first holds exactly one
+# icon (Clock), the last holds only the wordmark widget.
+# Prep: d=<fresh>; mkdir -p $d/files
+#   cp scripts/desktop/edge-lastpage.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-edge-lastpage.toml --shots /tmp/edge-lp-shots
+[[step]]
+wait = 2500
+shot = "boot"
+dump = true
+
+# Lift the Clock icon (row 3 col 2; boot dump rect [179,237 229,287]).
+[[step]]
+drag = [204, 262, 190, 320]
+hold = 700
+ms = 300
+release = false
+wait = 200
+
+# Rest at the right edge: spring-load turn #1 lands on the widget-only last
+# page (dots: Page 2 of 2).
+[[step]]
+move_held = [405, 320]
+ms = 150
+wait = 800
+shot = "turn1"
+dump = true
+
+# Turn #2 refuses nothing: the shown last page holds a widget (an occupant),
+# so one new empty page is inserted after it → Page 3 of 3.
+[[step]]
+wait = 900
+expect_page_min = 3
+shot = "inserted"
+dump = true
+
+# Drop the icon on the freshly opened page: it lands there and the page stays.
+[[step]]
+move_held = [205, 400]
+ms = 200
+wait = 300
+[[step]]
+release_at = [205, 400]
+ms = 16
+wait = 1800
+shot = "dropped"
+dump = true
