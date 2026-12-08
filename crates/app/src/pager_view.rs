@@ -218,7 +218,7 @@ impl LauncherView {
     /// touch is swallowed (as after a released swipe) so it can't restart one.
     pub(super) fn page_cancel_pan(&mut self) {
         self.page_two_finger = true;
-        self.hpan = HPan::default();
+        self.page_reset();
         self.page_x.cfg = PAGE_SPRING;
         self.page_x.release(0.0, 0.0);
         self.page_settled_at = None;
@@ -238,8 +238,18 @@ impl LauncherView {
     /// Workspace switch, Paused, rotation: no page motion survives.
     pub(super) fn page_snap(&mut self) {
         self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
-        self.hpan = HPan::default();
+        self.page_reset();
         self.follow = None;
+    }
+
+    /// Drops the pan state but keeps a released horizontal pan's momentum
+    /// stamp (`ended_h`): HOME, a workspace snap and a two-finger cancel all
+    /// throw away an in-flight pan, yet that pan's still-arriving tail must
+    /// stay swallowable. A tail let through arms a phantom pan on the settling
+    /// page — it grabs the spring dead and freezes the transition mid-slide.
+    pub(super) fn page_reset(&mut self) {
+        let ended_h = self.hpan.ended_h;
+        self.hpan = HPan { ended_h, ..Default::default() };
     }
 
     /// Feed scroll-wheel (touch pan) events from home / special pages.

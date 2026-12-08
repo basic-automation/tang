@@ -1576,7 +1576,7 @@ impl LauncherView {
                 self.drag_from_page = None;
                 // HOME lands on the workspace's home page: one slot away it
                 // settles there on PAGE (cancelling a pan), else a snap.
-                self.hpan = Default::default();
+                self.page_reset();
                 let ws = self.current_ws();
                 let home_id = self.layout.workspaces.get(ws).and_then(|w| w.pages.get(w.home_page as usize)).map(|p| p.id.clone());
                 if let Some(id) = home_id {
@@ -11220,7 +11220,8 @@ impl Render for LauncherView {
             self.drawer.step(dt, self.motion_k(cx));
             self.clock.report(1);
         }
-        if self.page_tick(dt, self.motion_k(cx)) {
+        let page_busy = self.page_tick(dt, self.motion_k(cx));
+        if page_busy {
             self.clock.report(1);
         }
         let k_now = self.motion_k(cx);
