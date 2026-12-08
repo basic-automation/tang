@@ -1,0 +1,142 @@
+# Drop matrix (ROADMAP P5, six cases): empty dock slot, occupied dock slot,
+# full dock REJECT, free home cell, occupied home cell (push aside), and a
+# drop outside the grid REJECT. Each landing/Reject is asserted from the
+# resolution log line `drop <item> -> <target>: <Feedback>`; the hint pills
+# and spring-backs are in the screenshots for review.
+#
+# Design split (ui.rs drag_move + layout.rs drop_item_at): releasing WITHIN
+# 0.55×icon of an occupied icon's centre makes/joins a folder (Launcher3
+# mMaxDistanceForFolderCreation); releasing elsewhere over an occupied cell
+# reorders — the item lands on the target and neighbours slide aside when
+# there is room, else Reject (a full dock never accepts a home/drawer item;
+# reordering INSIDE a full dock still works because the source slot frees).
+# So every occupied-cell case below releases 32 px off-centre — past the
+# folder radius (~26 px at icon 48) but inside the target cell (±38 px).
+#   d=/tmp/tang-data-dropmatrix; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/drop-matrix.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-drop-matrix.toml --shots /tmp/dm-shots
+# Fixture: themes-polish minus dock slot 4 (Bitwarden) — the dock starts 4/5
+# with an empty last slot; home row 4 col 3 (Files) frees up mid-run.
+[[step]]
+wait = 2500
+expect_text = "Folder, Play"
+shot = "00-start"
+
+# Case 1 — drop onto the EMPTY dock slot: Files lands in slot 4.
+[[step]]
+drag = [281, 318, 300, 600]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [358, 794]
+ms = 300
+wait = 600
+shot = "01-over-empty-dock-slot"
+[[step]]
+release_at = [358, 794]
+ms = 16
+wait = 1500
+expect_log = "-> Dock(4): Confirm"
+shot = "02-files-in-dock-slot4"
+
+# Case 2 — drop onto an OCCUPIED dock slot, off-centre: AntennaPod lands on
+# slot 2 and Auditor slides aside (source dock → reorder inside a full dock).
+[[step]]
+drag = [127, 794, 127, 700]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [236, 794]
+ms = 300
+wait = 600
+shot = "03-over-occupied-dock-slot"
+[[step]]
+release_at = [236, 794]
+ms = 16
+wait = 1500
+expect_log = "-> Dock(2): Confirm"
+shot = "04-dock-pushed-aside"
+
+# Case 3 — FULL dock (5/5 after case 1): a home item dropped over it REJECTS
+# and springs back (off-centre release, so no folder is made with Files).
+[[step]]
+drag = [127, 318, 127, 250]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [326, 794]
+ms = 300
+wait = 600
+shot = "05-over-full-dock"
+[[step]]
+release_at = [326, 794]
+ms = 16
+wait = 1500
+expect_log = "-> Dock(4): Reject"
+shot = "06-dock-reject-springback"
+expect_text = "Element"
+
+# Case 4 — drop onto the FREE home cell (row 4 col 3, emptied by case 1):
+# Element lands exactly there.
+[[step]]
+drag = [127, 318, 127, 250]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [281, 318]
+ms = 300
+wait = 600
+shot = "07-over-free-home-cell"
+[[step]]
+release_at = [281, 318]
+ms = 16
+wait = 1500
+expect_log = "-> Home(Pos { row: 4, col: 3 }): Confirm"
+shot = "08-element-in-free-cell"
+
+# Case 5 — Clock onto Camera's cell, off-centre: Clock lands on row 3 col 2
+# and Camera slides aside (the vacated row-4-col-1 cell is the buffer).
+[[step]]
+drag = [281, 262, 281, 200]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [236, 262]
+ms = 300
+wait = 600
+shot = "09-over-occupied-home-cell"
+[[step]]
+release_at = [236, 262]
+ms = 16
+wait = 1500
+expect_log = "-> Home(Pos { row: 3, col: 2 }): Confirm"
+shot = "10-home-push-aside"
+
+# Case 6 — drop outside the grid (below the command bar): REJECT, nothing moves.
+[[step]]
+drag = [358, 262, 358, 400]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [205, 905]
+ms = 300
+wait = 600
+shot = "11-outside-grid"
+[[step]]
+release_at = [205, 905]
+ms = 16
+wait = 1500
+expect_log = "-> Outside: Reject"
+shot = "12-outside-reject"

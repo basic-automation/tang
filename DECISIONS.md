@@ -131,3 +131,24 @@ Judgement calls:
    only under `est > width` (no a11y node), and on the same-colour capsule they
    are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
    the line, following the section's "desktop pass, noted on the line" rule.
+
+## 2026-12-08 — Drop-matrix probe: folder-join vs reorder is release position, not a bug (roadmap/drop-matrix)
+
+The first drop-matrix probe run "failed" cases 2–5 because every occupied-cell
+release landed exactly on an icon centre. That is by design (Launcher3
+`mMaxDistanceForFolderCreation`, Tang port in `crates/app/src/ui.rs`
+`drag_move`/`near_icon_centre` + `lay::within_folder_distance`): within
+0.55×icon of an occupied icon's centre a release makes/joins a folder;
+anywhere else over an occupied cell it reorders (neighbours slide aside when
+there is room, Reject when the dock is full and the item comes from home or
+the drawer — `crates/core/src/layout.rs` `drop_item_at`, unit tests
+`full_dock_rejects_and_nothing_moves_to_home` / `drawer_drop_onto_full_dock_rejects`).
+
+Judgement call: fix the probe's release points (32 px off-centre — past the
+~26 px folder radius at icon 48, inside the target cell), not the app. The
+six-case matrix now asserts the design split from the resolution log:
+empty-slot land, occupied-slot push (dock→dock reorder works even on a full
+dock since the source slot frees), full-dock REJECT for a home item, free-home
+land, occupied-home push, outside-grid REJECT. All green headless
+(`regress-home-drop-matrix.toml`, shots in /tmp/dm-shots). Phone leg (haptics,
+spring-back feel) split into its own ROADMAP device-check item for Claude.
