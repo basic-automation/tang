@@ -681,7 +681,45 @@ Run the full suite before each release. After any change, run the areas that cha
 
 **Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
 
-## Phase 19 — Refactor: clean code, strict lints, a general back end, then Tang 2.0
+## Phase 19 — Onboarding wizard
+
+**Goal:** a full first-run wizard that takes a new user from install to a Tang set up their way: default launcher, permissions, look, layout, pages and on-device features. It can be re-run any time from settings (user, 2026-12-07).
+
+**Status (2026-12-07): not started.**
+
+**Rules**
+- Every step can be skipped, and Back always works; skipping leaves a sensible default, and nothing is lost if the wizard is closed halfway (it resumes where it stopped).
+- Permissions are asked only on the step that needs them, with one plain sentence on why; a refusal never blocks the rest.
+- Nothing pops: steps slide in and out; theme colours come from the wallpaper chosen so far.
+- Text uses the Tang voice (-ang rhymes); buttons are literal (Next, Back, Skip, Done); every form has a visible submit button and ✓ submits.
+- Works with TalkBack and large fonts; nothing needs the network except the downloads the user picks.
+
+**Steps**
+- [ ] **Welcome:** the Tang wordmark, one line on what Tang is, and Get started. Detect whether this is a fresh install or an update and offer only the new steps after an update.
+- [ ] **Bring your stuff:** import the home layout from the current launcher where Android allows it, or from a Tang backup file; otherwise start from a clean grid.
+- [ ] **Look:** pick a theme preset (wallpaper set, icon style, icon shape, colours), a wallpaper from it, and light, dark or auto; a live preview of home updates as they choose, and the system wallpaper is set on Done.
+- [ ] **Home and grid:** grid size, dock (a grid row on every page, like Pixel), icon labels on or off, and the command bar ("Do that thang…").
+- [ ] **Workspaces and pages:** create workspaces and choose each one's page set (Home, Feed, Recordings, Radar, Lowdown, later Chat) from page-type cards, in order.
+- [ ] **Feed:** pick topics or starter sources, or add a site or OPML file; turn on smart topics (on-device) or not.
+- [ ] **Read aloud:** pick a voice and Hear it; offer the Tang voice download (size shown, Wi-Fi only) or the phone's voice.
+- [ ] **Lowdown and weather:** choose a place (location permission, or a typed place), units, and which cards show (calendar, reminders, weather).
+- [ ] **Calls and recordings:** explain call recording and its rules, ask the needed permissions, and pick where recordings go; off by default.
+- [ ] **Notifications and gestures:** notification access for badges and the Lowdown, gesture navigation hints, swipe actions.
+- [ ] **Make Tang your home:** request the Home role (`RoleManager`); if refused, explain how to set it later, and Tang keeps working as an app.
+- [ ] **Done:** a summary of what was set, with an Edit link to each step, and a Finish button that lands on home with an animated reveal.
+
+**Build**
+- [ ] One wizard component (step list, progress dots, Back, Skip, Next) made from the shared components; steps are data, so new features add a step without new wizard code.
+- [ ] Wizard state saved after every step; a "Set up Tang again" row in settings re-runs it, keeping current choices as the defaults.
+- [ ] Design: one artboard per step in the design file, Tang Light and Dark, all states captioned.
+
+**Tests**
+- [ ] Desktop: script a full run, a run that skips everything, and a run closed halfway and resumed; screenshots per step.
+- [ ] Device (10a, on a backed-up copy of the data): fresh state through to home; each permission refused; Home role refused then granted from settings; re-running keeps existing layout and settings; TalkBack reads every step; 120 Hz with no dropped frames on step changes.
+
+**Exit:** on the 10a, a fresh install reaches a fully set-up home through the wizard in a few minutes, every step can be skipped or revisited, and running it again from settings changes only what the user changes.
+
+## Phase 20 — Refactor: clean code, strict lints, a general back end, then Tang 2.0
 
 **Goal:** zero errors and warnings with `clippy::all`, `clippy::pedantic` and `clippy::nursery` set to deny; tidy, reusable front-end components; and a back end redesigned as a whole around shared, general pieces, using a Tokio multi-threaded runtime, Rayon, SIMD and inline assembly where measurements show they help. It ends with the Tang 2.0 release (user, 2026-12-07).
 
