@@ -273,7 +273,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 
 **Tests**
-- [ ] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules
+- [x] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules — 2026-12-08 host: crates/core/src/notif_model.rs
 - [ ] Device: post, update and remove notifications from a test app → dots, counts and popup rows track within one frame; reply from the popup reaches the app; revoke notification access → dots fade out and the popup says how to turn them back on
 
 **Exit:** with notification access granted, the 10a shows correct dots and counts for a day of real use, and replying to a message from the home popup works without opening the app.
