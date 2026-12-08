@@ -129,10 +129,10 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that
 
 **Summary model (opt-in LLM, decision 1)**
-- [ ] Input: the top ranked items (≤ 8 [proposed]) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters [proposed], Tang voice
+- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice
 - [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text
 - [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first
-- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging [proposed]
+- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging
 - [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state
 
 **Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
