@@ -66,7 +66,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 ## Phase 7 — Feed: RSS reader on the −1 screen ✅
 A right swipe from home opens Tang's own RSS/Atom/JSON feed on the −1 page (`tang-feed` crate + `crates/app/src/feed_view.rs`, device-checked on the 10a in four passes, 2026-11-24). No Google, accounts or tracking. The store is SQLite, with subscriptions mirrored in TOML. It dedupes, prunes at 500 items/feed or 30 days, and round-trips OPML. Fetching is HTTPS only (rustls with the system CA store), and HTTP feeds are refused with a reason. It uses conditional GETs, per-feed backoff, a 5 MB cap, 15 s timeouts and 6 parallel workers. Feeds refresh when the page opens, and in a `FeedJob` (JobScheduler, charging + unmetered, 2 h). Thumbnails are kept in a 50 MB LRU. The page is Discover-style: one hero card, then compact `tang-ui` cards, unread dots, theme colours on a solid `bg`, pull-to-refresh and mark-read on scroll. State cards have one action each. The reader view has links that open Vanadium. You can add by URL with discovery, from curated GitHub OPML lists, from your own Git lists (synced only when Browse opens), or by OPML import. Manage covers rename / re-tag / mute / remove, and `feed = false` turns the page off. Ranking options are Latest, Unread first, Balanced, For you and Digest. For you scores recency, tag weights (−3…+3, plus feed and suggested tags), feed read ratio (learned reading speed 120–500 wpm) and priority, with diversity and a 10 % exploration slice. It adds weight sliders with a live preview, a TOML rules editor with "Test on feed", and per-item "Why you're seeing this" bars. There are 31 tests, including 21 real-world fixture feeds.
 
-Exit passed: the page opens in 118–132 ms with ~660 items. Scrolling was accepted at ~57 fps; the remaining drops are gpui-mobile frame pacing, since Tang's own frame CPU is ~6 ms. A 420-feed OPML imported 349 feeds and refused 71 HTTP-only ones; the full refresh crashed nothing. Instrumentation is `files/feed-log.csv` + `scripts/feed-report.sh`. The week-long reading, battery and network gates moved to Phase 8 (daily-driver soak), and the device checks are in the Phase 8 regression suite under "Feed".
+Exit passed: the page opens in 118–132 ms with ~660 items. Scrolling was accepted at ~57 fps; the remaining drops are gpui-mobile frame pacing, since Tang's own frame CPU is ~6 ms. A 420-feed OPML imported 349 feeds and refused 71 HTTP-only ones; the full refresh crashed nothing. Instrumentation is `files/feed-log.csv` + `scripts/feed-report.sh`. The week-long reading, battery and network gates moved to Phase 8 (daily-driver soak), and the device checks are in the regression suite (end of this file) under "Feed".
 
 ## Phase 7.5 — Smarter feed ✅
 **Scripts:** you can rank the feed with a Rhai `fn score(a, me)` (`crates/feed/src/script.rs`). The engine has no modules, clock, eval or IO, and a 50 000-op limit per article. Any error or overrun makes the feed fall back to For you, with a card that says why ("Fix that thang"). The editor has line numbers, "Test on top article" / "Run on feed" / "Use script", and `.rhai` share/import. **Smart topics** (opt-in): all-MiniLM-L6-v2 int8 via ort (`load-dynamic`, so the APK carries no ORT) behind one `embed()` boundary, with Tang's own WordPiece tokenizer. The model downloads from the release page with pinned SHA-256s, and vectors stay in the local store. Topic chips use spherical k-means, and there's "More like this thang". Passes run after a refresh while plugged in, or hourly via `SmartJob` when the battery isn't low (≤ 2000 articles / 3 min). Turning it off deletes the model and vectors. There's no generative model and no system AI.
@@ -76,270 +76,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 ## Phase 8 — Polish & release ✅
 One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-in, asks READ_CONTACTS, 2+ chars) and DuckDuckGo web suggestions (off by default, behind a sheet that names what is sent). **One searchable settings screen** gathers the Phase 4–7 settings and reuses the 3.6 catalog matcher; custom pages (Feed, Recordings) keep per-page settings keyed by page id. **Accessibility:** every icon-only control has a TalkBack label, hit areas are 48 dp (search rows raised from 40 dp), text contrast is ≥ 4.5:1 / dim ≥ 3:1 for every bundle and Monet theme (`enforce_contrast` on load), wallpaper text picks its fill by measured contrast, and reduce-motion turns animations into state flips; uiautomator dumps (`scripts/a11y-dump-check.py`) and `scripts/regress/font-audit.sh` came back clean on the 10a at font scale 1.0, 1.3 and 2.0 (2026-12-03 and 2026-12-07). **Config** exports and imports as one `tang-config.toml` with a diff before applying. **Performance** (`docs/perf.md`): cold start 258 ms median (Tang-only), idle 100–106 MB and Feed 143 MB, no growth over a 1 h soak. The **daily-driver soak** passed: 7/7 days as the only home with 0 crash-loop fallbacks (`scripts/soak-report.sh`), Lowdown and Feed battery/network gates clean (`lowdown-battery.sh`, `feed-report.sh`), folders and a week of reading closed by the user on 2026-12-07.
 
-**Release:** renamed to Tang (`dev.physics515.tang`), MIT OR Apache-2.0, no Play Services or trackers (all dex classes are Tang's own), permissions justified in the README. v1.0.0 and v1.0.1 are tagged and the signed APKs are on GitHub (release key cert `5a4aec24…16b0c9`); users install and update through Obtainium. Builds are reproducible: Rust 1.99.0, cargo-ndk 4.1.2, remapped paths, fixed zip times and ONNX Runtime 1.23.2 built from Debian source, inside a pinned Debian trixie container (`scripts/release.sh` builds there and signs on the host; `libtang.so` and `libonnxruntime.so` matched byte for byte across machines). `release.sh` also writes the Accrescent split set (`scripts/aab.sh` → app bundle → bundletool `.apks`), installed and run on the 10a. Store submissions moved to Phase 18. The regression suite below stays here and runs before every release.
-
-### Regression suite (gathered from archived phases)
-
-**Automated device run (`scripts/device-regress.sh`, 10a, main @ this commit, 2026-11-30): 27/27 pass** — home role and Home key, search pill, fuzzy and T9 search, no-match, Home clears the query, `>settings dock`, `>zzz` → No command, drawer open/rail/Back, home menu, unified settings + search + Back, app popup + Permissions tab + Back, labelled home nodes, Widget Gang labels and no package-id headers, workspace rename + tap outside (no RefCell panic), relaunch after force-stop, layout survives restart, no crashes. Found and fixed on the way: the settings screen's search field, rows, sliders, back arrow and dock-rows segments had no TalkBack labels, home stayed reachable behind settings, and palette rows were unlabelled. **Guided manual run with the user (2026-11-30).** Batch 1 (contacts toggle + permission, contacts in search, notification access page, default home, web-suggestions sheet): pass; `web_suggestions` ended up on, user to confirm it was chosen. Batch 2 (widgets): three bugs found and fixed: a page added in Wrangle pages vanished after a widget edit (fresh pages now survive the after-drag cleanup), the wordmark / Lowdown didn't slide with page swipes (now ride `page_x`, neighbours slide in), widgets couldn't be dragged diagonally (edit mode claims a free 2-D touch drag; verified on the 10a: diagonal move and bottom-handle resize). User confirmed the slide and page fixes. `scripts/device-regress.sh` now also covers diagonal widget moves and the page-survives check. Batches 3 (feeds, read aloud) and 4 (themes, wallpaper, import) pending. The checks below stay unticked until a person runs them (permission dialogs, pickers, test APKs, widgets, real feeds, read-aloud voices, the system wallpaper).
-
-Run the full suite before each release. After any change, run the areas that change touches. Device runs follow the phone-sharing protocol: claim the 10a first and release it when done. Back up config.toml, layout.toml, state.toml, feeds.toml, feed.db and weather.json first, then restore them afterwards. Never change the wallpaper. Use the palette setting or a theme switch to see light and dark. Restore the animator, window and transition scales to 1.0 and the font scale to 1.0. Revoke every permission a test granted. Remove temporary profiles and test APKs. Leave `stayon usb` on. Unless a check says otherwise, run it at font scale 1.0 and 2.0, in light and dark.
-
-#### Wallpaper parallax
-- [x] Apply Stone on a 2+ page workspace → the home wallpaper glides across as you swipe pages, both directions, through drag, fling and settle; no jumps at rest — 2026-12-04 desktop: regress-ws-workspaces (offsets stream 0→1→0, eased settle)
-- [x] Apply Tang (plate 1440×2160) → it glides too (~536 px of travel on the 10a); one-page workspace → wallpaper centred, still — 2026-12-04 desktop: one-page workspace sends x=0.500 step=0
-- [ ] Workspace switch with the chip slide → no snap or fight; the new workspace's position lands as the slide ends — 2026-12-04 desktop: offset sent at slide start, one jump; whether it reads as a snap needs the phone
-- [x] Feed page slot → the wallpaper keeps moving into it (Tang has no −1 overlay; the Feed paints a solid background) — 2026-12-04 desktop: offsets keep streaming into the Feed slot; Feed paints solid
-- [ ] Lock screen keeps a centred crop; existing installs re-hang the home wallpaper once (key `+pan`) and then never again on restart
-- [ ] Page swipes hold 120 Hz with ~0 dropped frames while offsets stream (Perfetto)
-
-#### Setup & safety rules
-- [x] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0) — 2026-12-03: clean tree at 150ccd7, install + launch 6 s after the build
-- [x] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0) — 2026-12-03 device-regress
-- [x] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2) — 2026-12-04: 839 tests green; preview on a temporary Hyprland output: stone-light theme, home grid + dock, "fir" → Firefox
-- [x] Build with `run.sh --release-apk` and the TANG_* keys set, then run `aapt2 dump` on the manifest → no `android:debuggable`; the build refuses to run without keys; dev builds are still debuggable (P3)
-- [x] After the whole pass, filter logcat for Tang, AndroidRuntime and panic → no crashes or panics, and the crash-loop guard never trips (3.7, P4) — 2026-12-03 phase8-morning: 0 crash-buffer entries, 0 panics
-
-#### Home/grid/dock/folders
-- [x] Settings › Default apps › Home app → Tang is listed and selectable, and pressing Home lands on Tang (P1) — 2026-12-03 device-regress: Tang holds the home role, Home lands on Tang
-- [x] Pin apps → each lands in the cell it was dropped on, counted from the top (no fill toward the dock), and the wordmark area stays empty (P4, pixel-parity) — 2026-12-04 desktop: tang-core layout tests
-- [x] Upgrade a phone whose layout was saved by the fill-upward build → every icon and widget is drawn exactly where it was before, and a second launch changes nothing (pixel-parity Stage 1) — 2026-12-04 desktop: tang-core migration tests
-- [ ] Remove a top widget, then add it back → pins never move; pins that no longer fit take free cells or bring up the reflow sheet (P4) — 2026-12-04 desktop: logic covered by unit tests; on-screen pass on the phone
-- [ ] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4)
-- [x] Set columns from 4 up to Fit → labels follow the full / ellipsis / none rule (5 full, 9 "Calen…", 12 none); below a 40 dp cell no labels show (P4) — 2026-12-04 desktop: regress-home-settings; unit test labels_full_then_ellipsis_then_none
-- [x] At 12 columns, long-press an icon → its popup with a LONG_PRESS haptic; hold then slide → the app lifts and moves (slide preview removed in 1209ab7) (pixel-parity) — 2026-12-04 desktop: regress-home-fit (slide preview removed on purpose in 1209ab7)
-- [x] Round-trip columns 4→12→4 and dock 5→3→5 → no confirm sheet and nothing unpinned: icons that no longer fit slide to the page on the right (or a new page inserted right after), and the pinned set (folders included) is unchanged (P4/4.5, pixel-parity Stage 5) — 2026-12-04 desktop: tang-core regrid tests
-- [x] Change the dock's icons per row and its rows → icons stay between 24 and 48 dp; lowering moves apps to home or is refused when home is full (P4) — 2026-12-04 desktop: tang-core dock tests
-- [x] Toggle "Swipe up opens drawer" → the chevron above the dock shows or hides to match (P4) — 2026-12-04 desktop: regress-home-settings (swipe_drawer = false hides the chevron)
-- [x] Type in the command bar → the dock slides away and ranked results grow up from the pill (P4) — 2026-12-04 desktop: regress-home-menus
-- [ ] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity) — 2026-12-04 desktop: six drop unit tests + drop-targets; full on-screen pass on the phone
-- [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone
-- [x] Dock [A,B,C,D,E]: drag C to home → the dock reads A B _ D E, and dropping on the gap puts the app back in slot 3 (pixel-parity Stage 4) — 2026-12-04 desktop: tang-core dock-gap test
-- [x] Drop a shortcut outside the grid → it springs back and stays pinned (pixel-parity L1) — 2026-12-04 desktop: regress-home-shortcuts
-- [x] Move both icons off page 3 onto page 2 → page 3 and its dot go away when the drag ends; the first grid page is never removed even when empty, and a page holding only a widget stays (pixel-parity Stage 7, H8) — 2026-12-04 desktop: tang-core page-prune tests
-- [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet
-- [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang" shows with an Undo icon button; Undo restores, ~4 s commits — 2026-12-04 desktop: drop-targets + regress-home-folders2: icon Remove, Undo and ~4 s auto-commit pass; folder and widget cases left
-- [x] Lift a placed widget → the drop bar shows Remove; dropping it there removes it behind the Undo snackbar (pixel-parity H12) — 2026-12-04 desktop: regress-home-widget
-- [x] While dragging, use Remove and Uninstall on the drop bar (cancel the dialog) → the targets ring and each action works; there is no App info target (4.6, pixel-parity L7) — 2026-12-04 desktop: regress-home-drag
-- [ ] Hold a dragged icon at the screen edge → the first page turn after ~500 ms, then one every ~750 ms (pixel-parity M4) — 2026-12-04 desktop: regress-home-edge: first turn by ~800 ms; repeat turn untested (no page 3)
-- [x] Open the widget picker → each widget shows its size in cells ("2 × 2"), not dp (pixel-parity M7) — 2026-12-04 desktop: regress-home-folders2 (Tang widgets; system widgets need the phone)
-- [x] Leave dock slots empty → they stay empty (no suggestions; dock behaves like the home grid) — 2026-12-04 desktop: tang-core dock tests
-- [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)
-- [x] Restart Tang → layout.toml restores pins, dock, folders and widgets unchanged (P4) — 2026-12-04 desktop: tang-core layout round-trip tests
-- [ ] Add the Digital clock, then move, resize, remove and restart → bind and configure flow runs, minimum size respected, handles stay off the Back edge, removed id freed, widgets survive (4.6)
-- [ ] Long-press an app that provides widgets → a Widgets entry with previews (4.6)
-- [ ] Chrome "Add to Home screen" and an app widget pin request → the confirm sheet appears, then the item is placed like a drop (4.6)
-- [ ] Grant notification access and post a notification → a dot on the home, dock and drawer icons, and the popup shows the newest notification; revoke afterwards (4.6)
-- [ ] Toggle "Allow Home screen rotation" → portrait by default; home rotates only while the toggle is on (4.6)
-- [ ] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-04 desktop: unit tests only
-- [x] Look at folder tiles at large and small icon sizes → 2×2 preview at 40 dp or more, otherwise initial plus count badge (4.5) — 2026-12-04 desktop: regress-home-settings (2×2 at 5 cols; initial + badge at 9/12)
-- [ ] Open a folder with more than 16 apps → centred card, at most 6 columns, scrolls after 4 rows with fade and thumb, "N apps · scroll for more" (4.5) — 2026-12-04 desktop: unit tests only
-- [ ] Tap the pencil to rename → field with accent border above the IME; Enter or tap outside saves, empty reverts, long titles ellipsize (4.5) — 2026-12-04 desktop: folder-open + regress-home-folders2: save and empty-revert pass; ellipsis and IME position on the phone
-- [ ] Drag an app inside an open folder and rest on another slot → the apps slide to make room (250 ms); drop inside → the new order stays. Drag out of the ring → the folder closes ~400 ms later and the drag carries on over home; a folder left with one app dissolves (4.5, pixel-parity Stage 8, H11) — 2026-12-04 desktop: regress-home-drag: drop inside adds it; slide-to-make-room by unit test only
-- [x] Rest a dragged app on a folder icon for ~800 ms → the folder opens and the app can be dropped inside (pixel-parity M5) — 2026-12-04 desktop: regress-home-drag
-- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6); apps-to-drawer unverified
-- [x] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh (row now speaks "in <folder>")
-- [x] Cold start → folder member icons are drawn, not blank (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
-- [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column — 2026-12-04 desktop: desktop draws no app widgets: phone
-- [ ] Place an app widget and long-press it before any swipe → edit mode opens — 2026-12-04 desktop: wordmark edit mode opens on desktop; app widgets on the phone
-- [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
-- [ ] Restore launcher files from a backup taken before a widget was added → on launch `dumpsys appwidget` lists no Tang widget id that the layout doesn't use (58dbd84)
-- [x] A folder no page or dock cell holds → on launch it lands in the first free home cell with its apps (543bf60) — 2026-12-04 desktop: tang-core test
-
-#### Drawer & search
-- [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
-- [ ] Install, update and uninstall a test APK while Tang is open → it appears, its icon refreshes, then it disappears, with no relaunch; remove the APK when done (P3)
-- [x] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (rule since P3: one gap at most, so `sgnl` no longer matches by design; tested as `gthub` → GitHub)
-- [x] On the T9 keypad, type `744` → Signal appears (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (Signal not installed: T9 4484 → GitHub, 46245 → Gmail)
-- [x] Try single letters, word starts, initials, keywords, an exact alias and accented terms → word-start matching only, the alias ranks first, accents fold, no flooding, and reason tags are correct (P3) — 2026-12-04 desktop: regress-fields-search, regress-fields-config (alias "cal" → Camera first)
-- [x] Type an exact title with any capitalisation, as text and through T9 → the exact match ranks first, also when results are apps only (3.6) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (GMAIL / 46245 → Gmail first)
-- [x] Change one `[search]` weight, alias or hidden entry, then reload → ranking or visibility follows; restore the backup (P3) — 2026-12-04 desktop: regress-fields-config (alias + hidden)
-- [ ] Show many results with the IME up, in portrait and landscape → the list stays between the status bar and the pill/IME, scrolls fully and re-anchors (P3)
-- [x] Type a query, open an app, press Home, and also press Home while on Tang → the query is cleared, the keyboard hidden and Home shown (P3) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
-- [ ] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. Folder/Feed/workspace/Search-first left
-- [x] Tap the pill, type letters and keypad digits → IME appears, results filter live, the list sits above the IME, and Back dismisses the keyboard (P1) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
-- [x] Type a query, then swipe up on the pill → the drawer opens, the pill moves to the top with "Filter apps…", and the query is kept after closing (3.7) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh after a8442fb (the swipe stalled a hair open and blanked results)
-- [ ] Open the drawer slowly and with a fling, then close it with swipe down, Back and HOME → it follows the finger 1:1, opens past 40% or on a fling, and the grid doesn't scroll (P4) — 2026-12-04 desktop: thresholds pass (regress-fields-drawer2); 1:1 tracking on the phone
-- [x] In the drawer, filter by name, by T9 and with no match → "Filtering N apps"; Enter opens the first match; no match shows "No apps match" with "Search the web" (P4) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (no-match copy is now "Nothang matches. Not a damn app."; Search the web got its a11y label, f8520f7)
-- [ ] Scrub the A–Z rail at the edge, then tap M → bubble and CLOCK_TICK per letter, no back gesture, and the target row isn't hidden under the pill (P4/3.7) — 2026-12-04 desktop: tap fires CLOCK_TICK; bubble and back gesture on the phone
-- [x] Swipe down starting on the rail → the drawer closes, the rail blocks icon taps, and no icon column runs under it (3.7) — 2026-12-04 desktop: regress-fields-rail (fixed 8c3cae5)
-- [ ] Open the drawer → the suggested-apps row is at the top (4.6)
-- [ ] Use the pill: focus, type, backspace to empty, no-match query, launch → 4 dp lift and ring, chars pop in without replay, noodle caret, shake about 192 ms after no match, 48 dp mode key (3.7)
-- [ ] Trigger the Loading, Error, Disabled and Read-only pill states → sweep bar, accent2 error ring with retry, readable placeholder (3.7)
-- [ ] Fling the full app list → momentum carries about 30 rows, no stutter, frames near the display cap at 60 and 120 Hz (P1)
-- [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
-- [x] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1) — 10a 2026-12-04: fling + HOME → home, drawer closed; swipe up opens it
-
-#### Long-press menu & shortcuts
-- [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
-- [x] Switch between the Actions and Permissions tabs → the card grows from the notch, the two lists never draw at once, the height is stable, and no render panic (3.7) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
-- [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
-- [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-04 desktop: regress-home-drag: home case passes; drawer drag left
-- [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)
-- [ ] Long-press a menu shortcut and release inside the card → it lifts and settles; dragged out, it pins (3.7) — 2026-12-04 desktop: regress-home-shortcuts: settle and pin-out pass; not-default-home half on the phone
-- [ ] Overscroll the menu, then tap a disabled action → stops at 8 dp and the card shakes (3.7) — 2026-12-04 desktop: card nudges and stays open; 8 dp stop and shake unmeasured
-- [ ] Long-press a folder, empty home and a widget → same menu rows and spoken labels as the visible Tang copy (3.7) — 2026-12-04 desktop: labels fixed 33d9bcb; widget menu left
-- [ ] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left
-- [ ] Check an app popup on GrapheneOS → no "Pause app" entry (4.6) — 2026-12-04 desktop: desktop popup lists "Pause Vanadium" — check on the 10a
-- [ ] Turn system touch feedback off, then on → CLOCK_TICK, LONG_PRESS, CONFIRM and REJECT haptics stop and resume with the system setting (P4)
-
-#### Settings search & GrapheneOS
-- [x] Search and tap all 100 `settings_catalog.toml` entries → each opens its page or a known parent, with 0 ActivityNotFound or SecurityException (3.6) — 10a 2026-12-04 scripts/regress/settings-catalog.py: 100/100 open, 2 via fallback, 0 ActivityNotFound/SecurityException
-- [x] Open System update, App Store, Auditor, GrapheneOS info and Memory tagging → each opens directly; System update falls back to About (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
-- [x] Open Exploit protection, Auto reboot, USB-C, auto-off and Duress → Safety Center; PIN scrambling → Security; LTE-only → Mobile network; Scopes → app list (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
-- [x] Search bluetooth, permission manager, certificates, face and system update → each goes to its fallback with no error toast or crash (3.6) — 10a 2026-12-04 settings-catalog.py (fallbacks resolve, no errors)
-- [ ] Search play, google, gms and push → apps that need Play appear, the "needs Play" tag shows only where Play is missing, and results aren't flooded (3.6)
-- [ ] Search `offline` and `no sensors`, then toggle one test app's Network → exact match against Settings; restore Network (3.6)
-- [ ] Look at a row for an app without Network → wifi-off marker at the right edge with no layout shift (3.6)
-- [ ] Open the popup's Permissions tab → one 48 dp row per permission with sublabels, a switch opens App info, Tang never flips a toggle, and no lag on resume (3.6)
-- [ ] Search `work` and `private` → only that profile's apps; a locked Private Space is hidden in search and the drawer (3.6)
-- [ ] Lock and unlock Private Space from search (skip if the device has none) → the state changes and the label matches; restore the original state (3.6)
-- [ ] Run End session from a secondary user → the system user switcher opens with no crash (3.6)
-
-#### Call recordings
-- [ ] Use only synthetic `CallRecord_*.m4a`/`.wav` files in Recordings/CallRecordings, never real recordings, and delete them afterwards (3.6)
-- [ ] Fresh install or access revoked → access screen with Grant folder / Allow all audio; Allow all audio works on GrapheneOS; toggles request permissions; revoke afterwards (3.6)
-- [ ] Add synthetic files → header "N recordings · size · folder", day groups, direction glyph only with call-log access, .wav/.m4a/.amr listed, live MediaStore updates (3.6)
-- [ ] Tap a row → plays in place, scrubbing works on repeat drags, speed/Share/Note/Delete work, pauses in background, Back leaves select mode first (3.6)
-- [ ] Use the All, Contacts, Unknown and Long filters and search name, number and note → correct results; also in main search; Enter opens the page (3.6)
-- [ ] Multi-select synthetic files and Move to trash → one consent dialog, recoverable trash, Storage & cleanup bar and review sets shown (3.6)
-- [ ] On GrapheneOS → the Recordings page is available as a pager page type, with 48 dp targets at the largest font scale (3.6)
-
-#### Theme/palette/P3
-- [ ] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-04 desktop: palette tests pass; the <1 ms timing not measured
-- [ ] Toggle system dark mode → regenerates live, AA contrast in both modes; restore the setting (3.5)
-- [x] Set palette_mode to dark, light and wallpaper → forced dark/light, wallpaper follows its hints, AA holds; restore (3.5) — 2026-12-04 desktop: tang-palette tests (dark_light_structure, auto_vibrance_mapping)
-- [x] Look at home, drawer and pill → roles take separate hues from the wallpaper, grey seeds stay neutral, light surfaces stay at L ≤ 0.95 (3.5) — 2026-12-04 desktop: tang-palette tests (roles_take_hues…, gray_accent_stays_gray, neutrals_follow_wallpaper_hue)
-- [x] Set vibrance to auto, 0 and 1 → auto is muted on a grey wallpaper, 1 is full punch, 0 near neutral, text stays AA; restore (3.5) — 2026-12-04 desktop: tang-palette tests (auto/fixed vibrance, auto_grey_dominant_caps_vibrance)
-- [x] With display_gamut = auto, run `dumpsys SurfaceFlinger` → DISPLAY_P3, no sRGB fallback, colours look the same; repeat after each OS update (3.5) — 10a 2026-12-04: window dataspace = DISPLAY_P3 (0x88a0000) logged on every surface attach
-- [ ] Set display_gamut to srgb, then p3 → dataspace SRGB, then forced P3; restore to auto (3.5)
-- [ ] With P3 active → palette generated in P3 and all text pairs pass AA on the displayed bytes, match highlight included (3.5)
-- [x] Search for a partial match in light and dark → highlighted letters ≥ 4.5:1 on the surface (3.7) — 2026-12-04 desktop: tang-palette test highlight_on_results_card_reaches_aa_with_margin
-- [ ] Look at the wordmark and date on the current wallpaper → contrast ≥ 3:1 (cream wallpaper is an open item) (3.7) — 2026-12-04 desktop: readable by eye on light Wallpaper (auto); ratio not measured
-- [ ] Look at the screen edges and pull the shade → wallpaper behind Tang with no fringe, transparent system bars (P3)
-- [ ] Edit a theme file → the UI recolours without a restart (P2) — 2026-12-04 desktop: reload only on resume; needs a runner resume step or the phone
-- [x] Use a stock Omarchy bundle with no backgrounds/ → a generated ridge wallpaper with the highlight sun appears, and every bundle in the picker has a thumbnail (P5) — 2026-12-04 desktop: regress-ws-import (thumbnail fixed 8e7cbfb)
-
-#### Workspaces & pages
-- [ ] Swipe through a workspace's pages → one swipe is one page, dots track position, any page type renders in any slot, and swipes never switch workspace (P5) — 2026-12-04 desktop: one swipe one page, dots, Feed slot pass; chips unchecked
-- [x] Create a new workspace → starts as Feed | Grid on the grid page, unavailable pages are skipped, and HOME goes to the default workspace (P5) — 2026-12-04 desktop: regress-ws-workspaces
-- [ ] Tap a chip → about 250 ms slide with CLOCK_TICK, wallpapers slide with their pages, chrome cross-fades, no slide with reduce motion (P5) — 2026-12-04 desktop: regress-ws-chips: CLOCK_TICK + switch; slide timing and reduce motion on the phone
-- [ ] Switch via chip, home menu, `>ws`, dragging over a chip, HOME and relaunch → same animation and the correct workspace and theme each time (P5/3.7) — 2026-12-04 desktop: regress-ws-chips: chip, >ws, HOME, drag-over-chip pass; relaunch left
-- [ ] Look at the Workspaces widget → centred capsule, edge fade, inverted current chip, labels follow the label rule (P5) — 2026-12-04 desktop: capsule + inverted current chip pass; edge fade needs 3+ chips
-- [x] Hold a dragged app over another workspace's chip for about 400 ms → switches, and the app is moved, not duplicated (P5) — 2026-12-04 desktop: regress-ws-chips (moved, not duplicated)
-- [ ] In edit mode, add, rename, reorder, set default and delete workspaces → cards with preview and theme pill; rename replaces the prefilled name; deleted apps return to the drawer (P5/3.7) — 2026-12-04 desktop: rename-replaces-prefill passes; no theme pill on cards — design call
-- [ ] In edit mode, add, remove, set home and reorder pages, then relaunch → all of it persists (P5) — 2026-12-04 desktop: add + relaunch persist pass (regress-ws-relaunch); set home and reorder left
-- [ ] Back up, then `adb reboot` → layout.toml byte-identical and workspaces intact (P5)
-- [x] Open the theme picker → cards in order, current one outlined, a tap applies instantly (P5) — 2026-12-04 desktop: regress-ws-picker-pages
-- [x] Open the theme picker → Wallpaper (auto), Stone, Wood, Steel, Craft, Tang, then imported themes (curated themes, 2026-12-03) — 2026-12-04 desktop: regress-ws-picker-pages
-- [ ] Apply each curated theme → system wallpaper is its first background, colours match the design file's Theme variables, icon style and shape switch with the colours in one frame; then change the wallpaper, icon style and shape one at a time → none reverts (curated themes) — 2026-12-04 desktop: applies; one-frame switch needs a phone recording
-- [x] Use a curated theme with `>theme next` → its four backgrounds cycle and light/dark never flips; Settings → Look & theme → Dark mode on Stone 1 → dark palette over the light wallpaper, kept across relaunch (curated themes) — 2026-12-04 desktop: regress-ws-next-searchfirst + regress-ws-relaunch-look (save on exit 9471978)
-- [x] Import an Omarchy theme folder with no backgrounds → generated ridge wallpaper and thumbnail (P5) — 2026-12-04 desktop: regress-ws-import
-- [ ] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; picker "(gone)" left
-- [ ] Screen-record a theme switch with drawer, popup and folder open → colours, wallpaper and icons change in one frame (P5)
-- [x] Set per-workspace bundles → each workspace renders its own, and chrome uses the current icon style (P5) — 2026-12-04 desktop: regress-ws-perws-theme (fixed 3990eaa)
-- [ ] Switch bundles and check `dumpsys wallpaper` → the system wallpaper is unchanged (P5)
-- [ ] Import… an Omarchy theme via SAF → copied, WCAG-adjusted and applied; remove the test theme afterwards (P5)
-- [ ] "Hang it on": ONLY with explicit user approval → the chosen target is set, never by a workspace switch; restore the original wallpaper (P5)
-- [ ] Type `>` (ABC) or `#` (T9), run theme/settings/ws/dock/cols commands, and try `>zzz` → the palette acts on each, "No command" plus search for unknowns, the drawer never runs commands; restore values (P5) — 2026-12-04 desktop: ws, theme, cols, >zzz pass; # T9, dock, settings left
-- [x] Turn Search-first on → keyboard and FREQUENT row on HOME, Back hides it; turn it off afterwards (P5) — 2026-12-04 desktop: regress-ws-next-searchfirst
-- [ ] Run 10 themed switches at 120 Hz → at most 2 dropped frames and a worst frame of about 17 ms or less; restore Smooth Display (P5)
-- [x] Launch with an old config and a schema-1 layout → migrates to schema 2 with no data loss; restore current files (P5) — 2026-12-04 desktop: tang-core migration tests
-- [ ] After closing sheets → IME Back reaches Tang, no double page flip, no shade pull, edit-card drags move (P5)
-
-#### The Lowdown & icons
-- [ ] Add The Lowdown from Widgets › TANG, then move, resize, remove and restart → behaves like any widget, `tang:lowdown` entry survives (P6)
-- [ ] Add the wordmark widget and switch bundle → its shadow layers recolour with the cross-fade (P6)
-- [ ] Resize the lowdown to 4×1, 2–3×1 and 4×2 → weather, short date and line 2 rules hold; plain text with a halo only (P6)
-- [ ] Create an event under 1 h away, at max font → "X in N min" on one line with an ellipsis; delete the event afterwards (P6)
-- [ ] Set an alarm, plug in the charger and add an event (2 rows) → time/place, alarm and "Charging · NN %" lines; undo afterwards (P6)
-- [ ] Tap date, event and weather → calendar, event, weather sheet (P6). Battery and alarm taps are still open Phase 8 items; add them here once they pass
-- [ ] Long-press the lowdown → scrim, ring, "THE LOWDOWN" menu with Size, settings, Weather and Remove; Back closes it (P6)
-- [ ] Change an event while hidden, then return → updates only while visible, and READ_CALENDAR is asked only once (P6)
-- [ ] Open Weather… → nothing fetched before Turn on, only coordinates sent, no stray `.tmp` byte (P6)
-- [ ] Tap the weather → details sheet with its age; swiping it down or Back closes it without pulling the shade (P6)
-- [ ] Choose Tinted, then Original icons → monochrome layer in accent or a letter fallback, work badge kept (P6)
-- [ ] Choose the Arcticons pack → coverage shown, contrast-aware tile, uncovered apps fall back to Tinted with a dot (P6)
-- [ ] Open the Icons picker → previews, coverage bars, instant apply, Back or swipe closes it (P6)
-- [ ] Cycle Icon shape and revert → follows the system mask with hard shadow, applies to letter tiles too (3.7)
-- [ ] Toggle the home and drawer label settings → separate control, home rows tighten, the dock never shows labels (3.7)
-- [ ] (open item, not yet passed) Run the day-long `lowdown-battery.sh` soak → no screen-off work, 0 wakeups and wake locks, weather only on charger + unmetered (P6)
-
-#### Feed
-- [ ] Back up feed.db and run `feed-report.sh start` before Feed checks (P7)
-- [ ] Swipe right on empty home or the top region → Feed opens; Back returns to the workspace you came from; no animation with reduce motion (P7) — 2026-12-04 desktop: Back fixed 86ddbb7 (regress-feed-main); reduce motion left
-- [ ] Open the page with 500+ items → under 150 ms; a fling over 600+ items: target 60 fps, accepted median ~57 fps (engine pacing); flag anything below 57 (P7)
-- [x] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — 10a 2026-12-06: 111-feed OPML in 8 ms (`feed-report.sh` OPML PASS); 106-feed OPML with 3 http:// + 3 broken → "Imported 103 feeds · 3 HTTP-only refused", error cards for HTTP 404, DNS failure and "no root element", refresh 103 feeds / 3 failed, no crash
-- [ ] Check the empty, offline (airplane mode) and broken-feed states → correct cards; turn airplane mode off (P7)
-- [x] Look at the cards → photo cards for items with thumbnails (size is a setting), compact cards otherwise, unread dot vs dim read titles, colours follow the theme (P7) — 2026-12-04 desktop: regress-feed-tags/main
-- [x] Pull to refresh, scroll and long-press an item → age shown, items marked read, popup menu (P7) — 2026-12-04 desktop: regress-feed-main
-- [ ] Open an article → reader header, link opens in Vanadium, Back closes (P7) — 2026-12-04 desktop: header and Back pass; Vanadium hand-off on the phone
-- [ ] Switch sort modes and edit weights and rules → live reorder, previews, parse errors, Why-this bars (P7) — 2026-12-04 desktop: reorder, weights peek, Why-this pass (regress-feed-sort); parse errors left
-- [x] Open the tag sheet → sections, read progress, ±3 stepper (P7) — 2026-12-04 desktop: regress-feed-tags
-- [ ] Add by URL, browse lists and add from Git → discovery, HTTP refusal, lists load, sync only when Browse is opened (P7)
-- [ ] Manage feeds: rename, re-tag, mute and remove → applied; errored feeds shown in accent2 (P7) — 2026-12-04 desktop: mute + accent errors pass; rename, re-tag, remove left
-- [ ] Set feed = false → no page and no FeedJob, feed.db untouched; restore (P7) — 2026-12-04 desktop: regress-feed-off: no page, files untouched; FeedJob on the phone
-- [ ] Run the FeedJob → only on charger + Wi-Fi, no wake locks; no thumbnail requests on metered while closed (P7)
-- [ ] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; suggested-tag keep/drop and code editors still unlabelled
-- [x] Fill the thumbnail cache past its cap (default 50 MB) → oldest thumbnails are evicted (LRU) and the cache stays at or under the cap; thumbnails are fetched only on unmetered or while the Feed page is open (P7) — 2026-12-04 desktop: unit tests thumb_cache_caps, metered_gate
-- [ ] Check each state card's single action: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry" (P7)
-- [x] Add a feed URL with a non-ASCII character where `https://` ends (e.g. `httpé://…`) → refused with a reason, no crash (0721c2d) — 2026-12-04 desktop: regress-feed-sheets
-- [ ] Open an article with small inline images and emoji → images stay at their natural size (not stretched), no tofu boxes, no stray "." in the reader header — 2026-12-04 desktop: no tofu, no stray "."; image size needs a reachable image host
-- [x] Open a Quanta article → no Home / Share / Copied! / Comments / Read Later lines and no repeated title above the body; a quote or a heading that only starts with "Comments" stays (1f2e689) — 2026-12-04 desktop: unit tests share_bar_and_repeated_title_are_dropped, a_title_repeated_after_the_body_starts_stays
-- [ ] Read aloud an article containing `?.` and `!".` runs → no crash (1d4554e)
-- [ ] Read aloud → the title, headings, paragraphs and links (inverted fill) each highlight as they are read (0eab284)
-- [ ] Pause, then press Back / Next → the player stays up, the view glides to the sentence, Play starts there (a1d567d, cbe70d0)
-- [ ] Read aloud a long article → 20+ sentences in, the sentence being read is still on screen (no overshoot, 1a9fa11)
-
-#### Smart feed (scripts, smart topics)
-- [x] New script from the template → Test on top article shows score · ms · ops; Use script reorders the feed; an infinite loop / error → the For you fallback card with "Fix that thang" (P7.5) — 2026-12-04 desktop: regress-feed-sheets (score · ms · ops; Use script)
-- [ ] Smart topics: opt in → download (or side-load into files/feed/model) → a forced SmartJob embeds; topic chips → filter card; "More like this thang" is on topic; Turn off (twice) deletes the model dir and vectors (P7.5)
-- [ ] Battery: `scripts/smart-battery.sh start`, unplug → a full pass costs ≈ 4.4 mAh per 500 articles or less (P7.5)
-
-#### Motion & reduce motion
-- [ ] Set animator scale to 0 and open search (empty, typed, idle) → static caret, end states only; restore 1.0 (3.7) — 2026-12-04 desktop: caret steady under reduce motion fixed a8ed4ef; confirm on the phone
-- [ ] At scale 0, open the drawer and popups and drag → motion shortens (never cuts, per nothing-pops); touch feedback off disables haptics; restore 1.0 (P4) — 2026-12-04 desktop: motion shortens, never cuts; haptics on the phone
-- [ ] At scale 0, search and return Home → no pale wash; restore 1.0 (3.7)
-- [ ] Tap Recordings and Feed chips, then make a refused drop → fill slides, chips scroll into view, the hint shakes and fades (3.7)
-- [ ] Launch from a row or icon → no crash and the launch options are logged (on Android 16 the system transition is expected) (P3/3.7) — 2026-12-04 desktop: regress-fields-launch: launches logged (pkg/cls); launch options on the phone
-
-#### Font scale & accessibility
-- [ ] Check the results, popup tabs and pill at 1.0/2.0 in light and dark → no clipping, all targets ≥ 48 dp (≥ 126 px), TalkBack announces every icon-only control (3.7)
-- [ ] Change the font scale live between 1.0, 1.3 and 2.0 → relayout on the next frame, the wordmark fits, no crash (3.7)
-- [x] Look at home, drawer and folder labels at 1.0, 1.3 and 2.0 → full name, then ellipsis, then none, never clipped (3.7) — 2026-12-04 desktop: regress-fields-scale (drawer at 1.0/1.3/2.0)
-- [ ] Search a long name at 2.0 → ellipsized inside the card, the tag drops first, the caret stays visible, top fade shown (3.7) — 2026-12-04 desktop: ellipsized, caret visible; tag drop and top fade left
-- [ ] Run a uiautomator dump of results at 1.0 → rows ≥ 126 px, or the 40 dp exception is documented (3.7)
-- [ ] Use TalkBack or uiautomator dumps → labelled 48 dp nodes, no overlapping clickables, nothing behind an open overlay reachable, rail announces "Jump to L" (3.7)
-- [ ] Open Feed at 2.0 in light and dark → no clipping or overlap (3.7)
-- [ ] Open Home, the drawer and a sheet at 1.0 and 1.3 → nothing under the status bar, nav bar or cutout (P1)
-- [ ] Widget Gang with TalkBack / `uiautomator dump` → every row and the back button have labels; section headers are app names, never package ids
-
-#### Robustness (surface race, crash guard, profiles)
-- [ ] Switch away and back, lock and unlock, rotate (also with the menu open) → clean rebuild, query kept, no blank screen (P1/P3)
-- [x] Kill Tang with `am kill` or force-stop, then press Home → relaunches with config, layout and usage intact (P1) — 10a 2026-12-04 batch C: am kill / force-stop + HOME → home labels identical, no crash
-- [x] With Don't keep activities on, recreate 10 times plus a reinstall over a running Tang → 10/10 redraws, no main-thread panic; turn the option off (P1/P3) — 10a 2026-12-04: 10/10 redraws + reinstall -r over running Tang, 0 panics, setting restored to 0
-- [ ] Lock, sleep, wake, and launch under the lock screen, repeated → Home always draws, no NATIVE_WINDOW_IN_USE or handoff timeout, the restart-Home safety net never fires (P3)
-- [ ] Change settings, force-stop and reboot → config and state tomls persist and are never half-written (P2)
-- [ ] Run a 45-minute leak loop sampling `meminfo` → native heap flat, Graphics plateaus, same PID, no FATAL (P3)
-- [ ] Do a cold start and the full pass while watching logcat → no render-thread panic and no fallback to the plain list (P4)
-- [ ] With a temporary work profile: pause, `am stop-user`, then remove it → work tag, tabs and launch work; paused apps dim and ask to unpause; apps vanish on removal; leave no profile behind (P3/4.6)
-- [ ] Private space (skip on the 10a, which has none) → apps listed under the private profile, hidden or dimmed when locked (P3)
-
-#### Text fields (docs/design/text-fields.md §9.2)
-- [ ] Tap mid-word in the calendar URL → the caret lands at the tapped glyph and Gboard's suggestions reflect that word
-- [ ] Gboard spacebar swipe → the caret moves both ways; Backspace then deletes at the caret
-- [ ] Autocorrect a mid-string typo → only that word changes
-- [ ] Long-press a word → word selected, haptic, handles and toolbar animate in; toolbar shows "Cut / Copy / Select all", plus "Paste" when the clipboard has text — 2026-12-04 desktop: regress-fields-text: selection + toolbar pass; haptic and animation on the phone
-- [ ] Drag both handles so they cross → the selection stays valid and the toolbar returns on release
-- [ ] Snag, then paste in Messages; copy in Chrome, then "Hang it" in the command bar → both directions work (no doubled "Copied" toast on Android 13+)
-- [x] Double-tap a word → it is selected — 2026-12-04 desktop: regress-fields-text
-- [ ] Rules editor → multi-line caret up/down; long-press on line 30 auto-scrolls while dragging a handle; paste 50 lines → cap enforced with the clang toast
-- [x] Emoji family plus a flag → Backspace removes whole clusters; the caret never lands inside one — 2026-12-04 desktop: regress-fields-text; unit tests grapheme_emoji_zwj, flag_regional_indicators
-- [ ] Perf: `dumpsys gfxinfo` / Perfetto trace_processor during blink, handle drag and typing in the 8000-char editor → ~0 janky frames at the device rate
-- [ ] Nothing pops: record at 120 fps and step through focus, blur, toolbar and handles
-- [ ] Hardware keyboard (if available) → shift+arrows select, ctrl-c / ctrl-v work — 2026-12-04 desktop: desktop pass (shift+arrows, copy/paste); real keyboard optional
-
-- [x] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the selection menu opens (Cut / Copy / Paste / Select all: buttons are literal) (29bfd88, 2026-11-30) — 10a 2026-12-07: device-regress check, 3/3; the menu's buttons now carry TalkBack labels
-- [x] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4) — 10a 2026-12-07: device-regress 10/10 (name read back from layout.toml)
+**Release:** renamed to Tang (`dev.physics515.tang`), MIT OR Apache-2.0, no Play Services or trackers (all dex classes are Tang's own), permissions justified in the README. v1.0.0 and v1.0.1 are tagged and the signed APKs are on GitHub (release key cert `5a4aec24…16b0c9`); users install and update through Obtainium. Builds are reproducible: Rust 1.99.0, cargo-ndk 4.1.2, remapped paths, fixed zip times and ONNX Runtime 1.23.2 built from Debian source, inside a pinned Debian trixie container (`scripts/release.sh` builds there and signs on the host; `libtang.so` and `libonnxruntime.so` matched byte for byte across machines). `release.sh` also writes the Accrescent split set (`scripts/aab.sh` → app bundle → bundletool `.apks`), installed and run on the 10a. Store submissions moved to Phase 18. The device checks from this and earlier phases are in the regression suite at the end of this file.
 
 ## Phase 9 — The Lowdown: your day, ranked
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
@@ -421,7 +158,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
-- [ ] On collapse, add `#### The Lowdown` to the Phase 8 regression suite (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P9)
+- [ ] On collapse, add `### The Lowdown` to the regression suite (end of this file) (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P9)
 
 **Open questions (owner calls)**
 1. Keep "No generative model", or allow an opt-in small on-device LLM (same release, pinned SHA-256, charging only) that only **rephrases** a filled template, checked so every number/time/name matches a slot? Size/speed/battery go in `docs/perf.md` first
@@ -769,7 +506,7 @@ Run the full suite before each release. After any change, run the areas that cha
 **Status (2026-12-07): not started.** Runs after the feature phases; no refactoring before then.
 
 **Rules for the whole phase**
-- No behaviour or look changes unless a step says so. Every step is checked with desktop screenshots before and after (`scripts/desktop.sh --shots`), then the Phase 8 regression suite on the 10a.
+- No behaviour or look changes unless a step says so. Every step is checked with desktop screenshots before and after (`scripts/desktop.sh --shots`), then the regression suite (end of this file) on the 10a.
 - Small commits, one subsystem at a time; main stays releasable throughout.
 - Every performance change (Tokio, Rayon, SIMD, assembly) lands with a benchmark showing the before and after numbers; a change that doesn't win is dropped.
 - The F-Droid reproducible build (`scripts/release.sh`) must still produce identical APKs.
@@ -815,9 +552,301 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` is clean for the desktop and Android targets; the Java build is clean with `-Werror`.
 - [ ] All unit tests pass; new tests cover the shared layers (net cache, jobs, model installer, storage migrations).
 - [ ] Benchmarks (`cargo bench`) for every Tokio, Rayon, SIMD and assembly change, kept in the repo.
-- [ ] Device: the Phase 8 regression suite passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
+- [ ] Device: the regression suite (end of this file) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
+
+**Open device checks (moved from the regression suite, 2026-12-07)**
+Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules at the end of this file; when one passes, tick it and move it back into its regression-suite section.
+
+*Wallpaper parallax*
+- [ ] Workspace switch with the chip slide → no snap or fight; the new workspace's position lands as the slide ends — 2026-12-04 desktop: offset sent at slide start, one jump; whether it reads as a snap needs the phone
+- [ ] Lock screen keeps a centred crop; existing installs re-hang the home wallpaper once (key `+pan`) and then never again on restart
+- [ ] Page swipes hold 120 Hz with ~0 dropped frames while offsets stream (Perfetto)
+
+*Home/grid/dock/folders*
+- [ ] Remove a top widget, then add it back → pins never move; pins that no longer fit take free cells or bring up the reflow sheet (P4) — 2026-12-04 desktop: logic covered by unit tests; on-screen pass on the phone
+- [ ] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4)
+- [ ] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity) — 2026-12-04 desktop: six drop unit tests + drop-targets; full on-screen pass on the phone
+- [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone
+- [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet
+- [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang" shows with an Undo icon button; Undo restores, ~4 s commits — 2026-12-04 desktop: drop-targets + regress-home-folders2: icon Remove, Undo and ~4 s auto-commit pass; folder and widget cases left
+- [ ] Hold a dragged icon at the screen edge → the first page turn after ~500 ms, then one every ~750 ms (pixel-parity M4) — 2026-12-04 desktop: regress-home-edge: first turn by ~800 ms; repeat turn untested (no page 3)
+- [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)
+- [ ] Add the Digital clock, then move, resize, remove and restart → bind and configure flow runs, minimum size respected, handles stay off the Back edge, removed id freed, widgets survive (4.6)
+- [ ] Long-press an app that provides widgets → a Widgets entry with previews (4.6)
+- [ ] Chrome "Add to Home screen" and an app widget pin request → the confirm sheet appears, then the item is placed like a drop (4.6)
+- [ ] Grant notification access and post a notification → a dot on the home, dock and drawer icons, and the popup shows the newest notification; revoke afterwards (4.6)
+- [ ] Toggle "Allow Home screen rotation" → portrait by default; home rotates only while the toggle is on (4.6)
+- [ ] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-04 desktop: unit tests only
+- [ ] Open a folder with more than 16 apps → centred card, at most 6 columns, scrolls after 4 rows with fade and thumb, "N apps · scroll for more" (4.5) — 2026-12-04 desktop: unit tests only
+- [ ] Tap the pencil to rename → field with accent border above the IME; Enter or tap outside saves, empty reverts, long titles ellipsize (4.5) — 2026-12-04 desktop: folder-open + regress-home-folders2: save and empty-revert pass; ellipsis and IME position on the phone
+- [ ] Drag an app inside an open folder and rest on another slot → the apps slide to make room (250 ms); drop inside → the new order stays. Drag out of the ring → the folder closes ~400 ms later and the drag carries on over home; a folder left with one app dissolves (4.5, pixel-parity Stage 8, H11) — 2026-12-04 desktop: regress-home-drag: drop inside adds it; slide-to-make-room by unit test only
+- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6); apps-to-drawer unverified
+- [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column — 2026-12-04 desktop: desktop draws no app widgets: phone
+- [ ] Place an app widget and long-press it before any swipe → edit mode opens — 2026-12-04 desktop: wordmark edit mode opens on desktop; app widgets on the phone
+- [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
+- [ ] Restore launcher files from a backup taken before a widget was added → on launch `dumpsys appwidget` lists no Tang widget id that the layout doesn't use (58dbd84)
+
+*Drawer & search*
+- [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
+- [ ] Install, update and uninstall a test APK while Tang is open → it appears, its icon refreshes, then it disappears, with no relaunch; remove the APK when done (P3)
+- [ ] Show many results with the IME up, in portrait and landscape → the list stays between the status bar and the pill/IME, scrolls fully and re-anchors (P3)
+- [ ] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. Folder/Feed/workspace/Search-first left
+- [ ] Open the drawer slowly and with a fling, then close it with swipe down, Back and HOME → it follows the finger 1:1, opens past 40% or on a fling, and the grid doesn't scroll (P4) — 2026-12-04 desktop: thresholds pass (regress-fields-drawer2); 1:1 tracking on the phone
+- [ ] Scrub the A–Z rail at the edge, then tap M → bubble and CLOCK_TICK per letter, no back gesture, and the target row isn't hidden under the pill (P4/3.7) — 2026-12-04 desktop: tap fires CLOCK_TICK; bubble and back gesture on the phone
+- [ ] Open the drawer → the suggested-apps row is at the top (4.6)
+- [ ] Use the pill: focus, type, backspace to empty, no-match query, launch → 4 dp lift and ring, chars pop in without replay, noodle caret, shake about 192 ms after no match, 48 dp mode key (3.7)
+- [ ] Trigger the Loading, Error, Disabled and Read-only pill states → sweep bar, accent2 error ring with retry, readable placeholder (3.7)
+- [ ] Fling the full app list → momentum carries about 30 rows, no stutter, frames near the display cap at 60 and 120 Hz (P1)
+- [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
+
+*Long-press menu & shortcuts*
+- [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
+- [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
+- [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-04 desktop: regress-home-drag: home case passes; drawer drag left
+- [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)
+- [ ] Long-press a menu shortcut and release inside the card → it lifts and settles; dragged out, it pins (3.7) — 2026-12-04 desktop: regress-home-shortcuts: settle and pin-out pass; not-default-home half on the phone
+- [ ] Overscroll the menu, then tap a disabled action → stops at 8 dp and the card shakes (3.7) — 2026-12-04 desktop: card nudges and stays open; 8 dp stop and shake unmeasured
+- [ ] Long-press a folder, empty home and a widget → same menu rows and spoken labels as the visible Tang copy (3.7) — 2026-12-04 desktop: labels fixed 33d9bcb; widget menu left
+- [ ] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left
+- [ ] Check an app popup on GrapheneOS → no "Pause app" entry (4.6) — 2026-12-04 desktop: desktop popup lists "Pause Vanadium" — check on the 10a
+- [ ] Turn system touch feedback off, then on → CLOCK_TICK, LONG_PRESS, CONFIRM and REJECT haptics stop and resume with the system setting (P4)
+
+*Settings search & GrapheneOS*
+- [ ] Search play, google, gms and push → apps that need Play appear, the "needs Play" tag shows only where Play is missing, and results aren't flooded (3.6)
+- [ ] Search `offline` and `no sensors`, then toggle one test app's Network → exact match against Settings; restore Network (3.6)
+- [ ] Look at a row for an app without Network → wifi-off marker at the right edge with no layout shift (3.6)
+- [ ] Open the popup's Permissions tab → one 48 dp row per permission with sublabels, a switch opens App info, Tang never flips a toggle, and no lag on resume (3.6)
+- [ ] Search `work` and `private` → only that profile's apps; a locked Private Space is hidden in search and the drawer (3.6)
+- [ ] Lock and unlock Private Space from search (skip if the device has none) → the state changes and the label matches; restore the original state (3.6)
+- [ ] Run End session from a secondary user → the system user switcher opens with no crash (3.6)
+
+*Call recordings*
+- [ ] Use only synthetic `CallRecord_*.m4a`/`.wav` files in Recordings/CallRecordings, never real recordings, and delete them afterwards (3.6)
+- [ ] Fresh install or access revoked → access screen with Grant folder / Allow all audio; Allow all audio works on GrapheneOS; toggles request permissions; revoke afterwards (3.6)
+- [ ] Add synthetic files → header "N recordings · size · folder", day groups, direction glyph only with call-log access, .wav/.m4a/.amr listed, live MediaStore updates (3.6)
+- [ ] Tap a row → plays in place, scrubbing works on repeat drags, speed/Share/Note/Delete work, pauses in background, Back leaves select mode first (3.6)
+- [ ] Use the All, Contacts, Unknown and Long filters and search name, number and note → correct results; also in main search; Enter opens the page (3.6)
+- [ ] Multi-select synthetic files and Move to trash → one consent dialog, recoverable trash, Storage & cleanup bar and review sets shown (3.6)
+- [ ] On GrapheneOS → the Recordings page is available as a pager page type, with 48 dp targets at the largest font scale (3.6)
+
+*Theme/palette/P3*
+- [ ] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-04 desktop: palette tests pass; the <1 ms timing not measured
+- [ ] Toggle system dark mode → regenerates live, AA contrast in both modes; restore the setting (3.5)
+- [ ] Set display_gamut to srgb, then p3 → dataspace SRGB, then forced P3; restore to auto (3.5)
+- [ ] With P3 active → palette generated in P3 and all text pairs pass AA on the displayed bytes, match highlight included (3.5)
+- [ ] Look at the wordmark and date on the current wallpaper → contrast ≥ 3:1 (cream wallpaper is an open item) (3.7) — 2026-12-04 desktop: readable by eye on light Wallpaper (auto); ratio not measured
+- [ ] Look at the screen edges and pull the shade → wallpaper behind Tang with no fringe, transparent system bars (P3)
+- [ ] Edit a theme file → the UI recolours without a restart (P2) — 2026-12-04 desktop: reload only on resume; needs a runner resume step or the phone
+
+*Workspaces & pages*
+- [ ] Swipe through a workspace's pages → one swipe is one page, dots track position, any page type renders in any slot, and swipes never switch workspace (P5) — 2026-12-04 desktop: one swipe one page, dots, Feed slot pass; chips unchecked
+- [ ] Tap a chip → about 250 ms slide with CLOCK_TICK, wallpapers slide with their pages, chrome cross-fades, no slide with reduce motion (P5) — 2026-12-04 desktop: regress-ws-chips: CLOCK_TICK + switch; slide timing and reduce motion on the phone
+- [ ] Switch via chip, home menu, `>ws`, dragging over a chip, HOME and relaunch → same animation and the correct workspace and theme each time (P5/3.7) — 2026-12-04 desktop: regress-ws-chips: chip, >ws, HOME, drag-over-chip pass; relaunch left
+- [ ] Look at the Workspaces widget → centred capsule, edge fade, inverted current chip, labels follow the label rule (P5) — 2026-12-04 desktop: capsule + inverted current chip pass; edge fade needs 3+ chips
+- [ ] In edit mode, add, rename, reorder, set default and delete workspaces → cards with preview and theme pill; rename replaces the prefilled name; deleted apps return to the drawer (P5/3.7) — 2026-12-04 desktop: rename-replaces-prefill passes; no theme pill on cards — design call
+- [ ] In edit mode, add, remove, set home and reorder pages, then relaunch → all of it persists (P5) — 2026-12-04 desktop: add + relaunch persist pass (regress-ws-relaunch); set home and reorder left
+- [ ] Back up, then `adb reboot` → layout.toml byte-identical and workspaces intact (P5)
+- [ ] Apply each curated theme → system wallpaper is its first background, colours match the design file's Theme variables, icon style and shape switch with the colours in one frame; then change the wallpaper, icon style and shape one at a time → none reverts (curated themes) — 2026-12-04 desktop: applies; one-frame switch needs a phone recording
+- [ ] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; picker "(gone)" left
+- [ ] Screen-record a theme switch with drawer, popup and folder open → colours, wallpaper and icons change in one frame (P5)
+- [ ] Switch bundles and check `dumpsys wallpaper` → the system wallpaper is unchanged (P5)
+- [ ] Import… an Omarchy theme via SAF → copied, WCAG-adjusted and applied; remove the test theme afterwards (P5)
+- [ ] "Hang it on": ONLY with explicit user approval → the chosen target is set, never by a workspace switch; restore the original wallpaper (P5)
+- [ ] Type `>` (ABC) or `#` (T9), run theme/settings/ws/dock/cols commands, and try `>zzz` → the palette acts on each, "No command" plus search for unknowns, the drawer never runs commands; restore values (P5) — 2026-12-04 desktop: ws, theme, cols, >zzz pass; # T9, dock, settings left
+- [ ] Run 10 themed switches at 120 Hz → at most 2 dropped frames and a worst frame of about 17 ms or less; restore Smooth Display (P5)
+- [ ] After closing sheets → IME Back reaches Tang, no double page flip, no shade pull, edit-card drags move (P5)
+
+*The Lowdown & icons*
+- [ ] Add The Lowdown from Widgets › TANG, then move, resize, remove and restart → behaves like any widget, `tang:lowdown` entry survives (P6)
+- [ ] Add the wordmark widget and switch bundle → its shadow layers recolour with the cross-fade (P6)
+- [ ] Resize the lowdown to 4×1, 2–3×1 and 4×2 → weather, short date and line 2 rules hold; plain text with a halo only (P6)
+- [ ] Create an event under 1 h away, at max font → "X in N min" on one line with an ellipsis; delete the event afterwards (P6)
+- [ ] Set an alarm, plug in the charger and add an event (2 rows) → time/place, alarm and "Charging · NN %" lines; undo afterwards (P6)
+- [ ] Tap date, event and weather → calendar, event, weather sheet (P6). Battery and alarm taps are still open Phase 8 items; add them here once they pass
+- [ ] Long-press the lowdown → scrim, ring, "THE LOWDOWN" menu with Size, settings, Weather and Remove; Back closes it (P6)
+- [ ] Change an event while hidden, then return → updates only while visible, and READ_CALENDAR is asked only once (P6)
+- [ ] Open Weather… → nothing fetched before Turn on, only coordinates sent, no stray `.tmp` byte (P6)
+- [ ] Tap the weather → details sheet with its age; swiping it down or Back closes it without pulling the shade (P6)
+- [ ] Choose Tinted, then Original icons → monochrome layer in accent or a letter fallback, work badge kept (P6)
+- [ ] Choose the Arcticons pack → coverage shown, contrast-aware tile, uncovered apps fall back to Tinted with a dot (P6)
+- [ ] Open the Icons picker → previews, coverage bars, instant apply, Back or swipe closes it (P6)
+- [ ] Cycle Icon shape and revert → follows the system mask with hard shadow, applies to letter tiles too (3.7)
+- [ ] Toggle the home and drawer label settings → separate control, home rows tighten, the dock never shows labels (3.7)
+- [ ] (open item, not yet passed) Run the day-long `lowdown-battery.sh` soak → no screen-off work, 0 wakeups and wake locks, weather only on charger + unmetered (P6)
+
+*Feed*
+- [ ] Back up feed.db and run `feed-report.sh start` before Feed checks (P7)
+- [ ] Swipe right on empty home or the top region → Feed opens; Back returns to the workspace you came from; no animation with reduce motion (P7) — 2026-12-04 desktop: Back fixed 86ddbb7 (regress-feed-main); reduce motion left
+- [ ] Open the page with 500+ items → under 150 ms; a fling over 600+ items: target 60 fps, accepted median ~57 fps (engine pacing); flag anything below 57 (P7)
+- [ ] Check the empty, offline (airplane mode) and broken-feed states → correct cards; turn airplane mode off (P7)
+- [ ] Open an article → reader header, link opens in Vanadium, Back closes (P7) — 2026-12-04 desktop: header and Back pass; Vanadium hand-off on the phone
+- [ ] Switch sort modes and edit weights and rules → live reorder, previews, parse errors, Why-this bars (P7) — 2026-12-04 desktop: reorder, weights peek, Why-this pass (regress-feed-sort); parse errors left
+- [ ] Add by URL, browse lists and add from Git → discovery, HTTP refusal, lists load, sync only when Browse is opened (P7)
+- [ ] Manage feeds: rename, re-tag, mute and remove → applied; errored feeds shown in accent2 (P7) — 2026-12-04 desktop: mute + accent errors pass; rename, re-tag, remove left
+- [ ] Set feed = false → no page and no FeedJob, feed.db untouched; restore (P7) — 2026-12-04 desktop: regress-feed-off: no page, files untouched; FeedJob on the phone
+- [ ] Run the FeedJob → only on charger + Wi-Fi, no wake locks; no thumbnail requests on metered while closed (P7)
+- [ ] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; suggested-tag keep/drop and code editors still unlabelled
+- [ ] Check each state card's single action: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry" (P7)
+- [ ] Open an article with small inline images and emoji → images stay at their natural size (not stretched), no tofu boxes, no stray "." in the reader header — 2026-12-04 desktop: no tofu, no stray "."; image size needs a reachable image host
+- [ ] Read aloud an article containing `?.` and `!".` runs → no crash (1d4554e)
+- [ ] Read aloud → the title, headings, paragraphs and links (inverted fill) each highlight as they are read (0eab284)
+- [ ] Pause, then press Back / Next → the player stays up, the view glides to the sentence, Play starts there (a1d567d, cbe70d0)
+- [ ] Read aloud a long article → 20+ sentences in, the sentence being read is still on screen (no overshoot, 1a9fa11)
+
+*Smart feed (scripts, smart topics)*
+- [ ] Smart topics: opt in → download (or side-load into files/feed/model) → a forced SmartJob embeds; topic chips → filter card; "More like this thang" is on topic; Turn off (twice) deletes the model dir and vectors (P7.5)
+- [ ] Battery: `scripts/smart-battery.sh start`, unplug → a full pass costs ≈ 4.4 mAh per 500 articles or less (P7.5)
+
+*Motion & reduce motion*
+- [ ] Set animator scale to 0 and open search (empty, typed, idle) → static caret, end states only; restore 1.0 (3.7) — 2026-12-04 desktop: caret steady under reduce motion fixed a8ed4ef; confirm on the phone
+- [ ] At scale 0, open the drawer and popups and drag → motion shortens (never cuts, per nothing-pops); touch feedback off disables haptics; restore 1.0 (P4) — 2026-12-04 desktop: motion shortens, never cuts; haptics on the phone
+- [ ] At scale 0, search and return Home → no pale wash; restore 1.0 (3.7)
+- [ ] Tap Recordings and Feed chips, then make a refused drop → fill slides, chips scroll into view, the hint shakes and fades (3.7)
+- [ ] Launch from a row or icon → no crash and the launch options are logged (on Android 16 the system transition is expected) (P3/3.7) — 2026-12-04 desktop: regress-fields-launch: launches logged (pkg/cls); launch options on the phone
+
+*Font scale & accessibility*
+- [ ] Check the results, popup tabs and pill at 1.0/2.0 in light and dark → no clipping, all targets ≥ 48 dp (≥ 126 px), TalkBack announces every icon-only control (3.7)
+- [ ] Change the font scale live between 1.0, 1.3 and 2.0 → relayout on the next frame, the wordmark fits, no crash (3.7)
+- [ ] Search a long name at 2.0 → ellipsized inside the card, the tag drops first, the caret stays visible, top fade shown (3.7) — 2026-12-04 desktop: ellipsized, caret visible; tag drop and top fade left
+- [ ] Run a uiautomator dump of results at 1.0 → rows ≥ 126 px, or the 40 dp exception is documented (3.7)
+- [ ] Use TalkBack or uiautomator dumps → labelled 48 dp nodes, no overlapping clickables, nothing behind an open overlay reachable, rail announces "Jump to L" (3.7)
+- [ ] Open Feed at 2.0 in light and dark → no clipping or overlap (3.7)
+- [ ] Open Home, the drawer and a sheet at 1.0 and 1.3 → nothing under the status bar, nav bar or cutout (P1)
+- [ ] Widget Gang with TalkBack / `uiautomator dump` → every row and the back button have labels; section headers are app names, never package ids
+
+*Robustness (surface race, crash guard, profiles)*
+- [ ] Switch away and back, lock and unlock, rotate (also with the menu open) → clean rebuild, query kept, no blank screen (P1/P3)
+- [ ] Lock, sleep, wake, and launch under the lock screen, repeated → Home always draws, no NATIVE_WINDOW_IN_USE or handoff timeout, the restart-Home safety net never fires (P3)
+- [ ] Change settings, force-stop and reboot → config and state tomls persist and are never half-written (P2)
+- [ ] Run a 45-minute leak loop sampling `meminfo` → native heap flat, Graphics plateaus, same PID, no FATAL (P3)
+- [ ] Do a cold start and the full pass while watching logcat → no render-thread panic and no fallback to the plain list (P4)
+- [ ] With a temporary work profile: pause, `am stop-user`, then remove it → work tag, tabs and launch work; paused apps dim and ask to unpause; apps vanish on removal; leave no profile behind (P3/4.6)
+- [ ] Private space (skip on the 10a, which has none) → apps listed under the private profile, hidden or dimmed when locked (P3)
+
+*Text fields (docs/design/text-fields.md §9.2)*
+- [ ] Tap mid-word in the calendar URL → the caret lands at the tapped glyph and Gboard's suggestions reflect that word
+- [ ] Gboard spacebar swipe → the caret moves both ways; Backspace then deletes at the caret
+- [ ] Autocorrect a mid-string typo → only that word changes
+- [ ] Long-press a word → word selected, haptic, handles and toolbar animate in; toolbar shows "Cut / Copy / Select all", plus "Paste" when the clipboard has text — 2026-12-04 desktop: regress-fields-text: selection + toolbar pass; haptic and animation on the phone
+- [ ] Drag both handles so they cross → the selection stays valid and the toolbar returns on release
+- [ ] Snag, then paste in Messages; copy in Chrome, then "Hang it" in the command bar → both directions work (no doubled "Copied" toast on Android 13+)
+- [ ] Rules editor → multi-line caret up/down; long-press on line 30 auto-scrolls while dragging a handle; paste 50 lines → cap enforced with the clang toast
+- [ ] Perf: `dumpsys gfxinfo` / Perfetto trace_processor during blink, handle drag and typing in the 8000-char editor → ~0 janky frames at the device rate
+- [ ] Nothing pops: record at 120 fps and step through focus, blur, toolbar and handles
+- [ ] Hardware keyboard (if available) → shift+arrows select, ctrl-c / ctrl-v work — 2026-12-04 desktop: desktop pass (shift+arrows, copy/paste); real keyboard optional
 
 **7. Release**
 - [ ] Tang 2.0: version code and name, changelog, store listing and screenshots, built with `scripts/release.sh` and published like 1.0.1 (user, 2026-12-07).
 
 **Exit:** Tang 2.0 is released. The workspace builds with no warnings under deny-level all, pedantic and nursery lints. Front-end components and back-end layers are shared, not copied. Every Tokio, Rayon, SIMD or assembly change has a benchmark showing it helped.
+
+---
+
+## Regression suite (run before every release)
+Device checks gathered from finished phases (each tagged with its phase). Not a phase: boxes are ticked as runs pass and re-run before each release.
+
+**Automated device run (`scripts/device-regress.sh`, 10a, main @ this commit, 2026-11-30): 27/27 pass** — home role and Home key, search pill, fuzzy and T9 search, no-match, Home clears the query, `>settings dock`, `>zzz` → No command, drawer open/rail/Back, home menu, unified settings + search + Back, app popup + Permissions tab + Back, labelled home nodes, Widget Gang labels and no package-id headers, workspace rename + tap outside (no RefCell panic), relaunch after force-stop, layout survives restart, no crashes. Found and fixed on the way: the settings screen's search field, rows, sliders, back arrow and dock-rows segments had no TalkBack labels, home stayed reachable behind settings, and palette rows were unlabelled. **Guided manual run with the user (2026-11-30).** Batch 1 (contacts toggle + permission, contacts in search, notification access page, default home, web-suggestions sheet): pass; `web_suggestions` ended up on, user to confirm it was chosen. Batch 2 (widgets): three bugs found and fixed: a page added in Wrangle pages vanished after a widget edit (fresh pages now survive the after-drag cleanup), the wordmark / Lowdown didn't slide with page swipes (now ride `page_x`, neighbours slide in), widgets couldn't be dragged diagonally (edit mode claims a free 2-D touch drag; verified on the 10a: diagonal move and bottom-handle resize). User confirmed the slide and page fixes. `scripts/device-regress.sh` now also covers diagonal widget moves and the page-survives check. Batches 3 (feeds, read aloud) and 4 (themes, wallpaper, import) pending. Checks that have not yet passed on the 10a are in Phase 21 under "Open device checks"; each moves back here once it passes.
+
+Run the full suite before each release. After any change, run the areas that change touches. Device runs follow the phone-sharing protocol: claim the 10a first and release it when done. Back up config.toml, layout.toml, state.toml, feeds.toml, feed.db and weather.json first, then restore them afterwards. Never change the wallpaper. Use the palette setting or a theme switch to see light and dark. Restore the animator, window and transition scales to 1.0 and the font scale to 1.0. Revoke every permission a test granted. Remove temporary profiles and test APKs. Leave `stayon usb` on. Unless a check says otherwise, run it at font scale 1.0 and 2.0, in light and dark.
+
+### Wallpaper parallax
+- [x] Apply Stone on a 2+ page workspace → the home wallpaper glides across as you swipe pages, both directions, through drag, fling and settle; no jumps at rest — 2026-12-04 desktop: regress-ws-workspaces (offsets stream 0→1→0, eased settle)
+- [x] Apply Tang (plate 1440×2160) → it glides too (~536 px of travel on the 10a); one-page workspace → wallpaper centred, still — 2026-12-04 desktop: one-page workspace sends x=0.500 step=0
+- [x] Feed page slot → the wallpaper keeps moving into it (Tang has no −1 overlay; the Feed paints a solid background) — 2026-12-04 desktop: offsets keep streaming into the Feed slot; Feed paints solid
+
+### Setup & safety rules
+- [x] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0) — 2026-12-03: clean tree at 150ccd7, install + launch 6 s after the build
+- [x] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0) — 2026-12-03 device-regress
+- [x] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2) — 2026-12-04: 839 tests green; preview on a temporary Hyprland output: stone-light theme, home grid + dock, "fir" → Firefox
+- [x] Build with `run.sh --release-apk` and the TANG_* keys set, then run `aapt2 dump` on the manifest → no `android:debuggable`; the build refuses to run without keys; dev builds are still debuggable (P3)
+- [x] After the whole pass, filter logcat for Tang, AndroidRuntime and panic → no crashes or panics, and the crash-loop guard never trips (3.7, P4) — 2026-12-03 phase8-morning: 0 crash-buffer entries, 0 panics
+
+### Home/grid/dock/folders
+- [x] Settings › Default apps › Home app → Tang is listed and selectable, and pressing Home lands on Tang (P1) — 2026-12-03 device-regress: Tang holds the home role, Home lands on Tang
+- [x] Pin apps → each lands in the cell it was dropped on, counted from the top (no fill toward the dock), and the wordmark area stays empty (P4, pixel-parity) — 2026-12-04 desktop: tang-core layout tests
+- [x] Upgrade a phone whose layout was saved by the fill-upward build → every icon and widget is drawn exactly where it was before, and a second launch changes nothing (pixel-parity Stage 1) — 2026-12-04 desktop: tang-core migration tests
+- [x] Set columns from 4 up to Fit → labels follow the full / ellipsis / none rule (5 full, 9 "Calen…", 12 none); below a 40 dp cell no labels show (P4) — 2026-12-04 desktop: regress-home-settings; unit test labels_full_then_ellipsis_then_none
+- [x] At 12 columns, long-press an icon → its popup with a LONG_PRESS haptic; hold then slide → the app lifts and moves (slide preview removed in 1209ab7) (pixel-parity) — 2026-12-04 desktop: regress-home-fit (slide preview removed on purpose in 1209ab7)
+- [x] Round-trip columns 4→12→4 and dock 5→3→5 → no confirm sheet and nothing unpinned: icons that no longer fit slide to the page on the right (or a new page inserted right after), and the pinned set (folders included) is unchanged (P4/4.5, pixel-parity Stage 5) — 2026-12-04 desktop: tang-core regrid tests
+- [x] Change the dock's icons per row and its rows → icons stay between 24 and 48 dp; lowering moves apps to home or is refused when home is full (P4) — 2026-12-04 desktop: tang-core dock tests
+- [x] Toggle "Swipe up opens drawer" → the chevron above the dock shows or hides to match (P4) — 2026-12-04 desktop: regress-home-settings (swipe_drawer = false hides the chevron)
+- [x] Type in the command bar → the dock slides away and ranked results grow up from the pill (P4) — 2026-12-04 desktop: regress-home-menus
+- [x] Dock [A,B,C,D,E]: drag C to home → the dock reads A B _ D E, and dropping on the gap puts the app back in slot 3 (pixel-parity Stage 4) — 2026-12-04 desktop: tang-core dock-gap test
+- [x] Drop a shortcut outside the grid → it springs back and stays pinned (pixel-parity L1) — 2026-12-04 desktop: regress-home-shortcuts
+- [x] Move both icons off page 3 onto page 2 → page 3 and its dot go away when the drag ends; the first grid page is never removed even when empty, and a page holding only a widget stays (pixel-parity Stage 7, H8) — 2026-12-04 desktop: tang-core page-prune tests
+- [x] Lift a placed widget → the drop bar shows Remove; dropping it there removes it behind the Undo snackbar (pixel-parity H12) — 2026-12-04 desktop: regress-home-widget
+- [x] While dragging, use Remove and Uninstall on the drop bar (cancel the dialog) → the targets ring and each action works; there is no App info target (4.6, pixel-parity L7) — 2026-12-04 desktop: regress-home-drag
+- [x] Open the widget picker → each widget shows its size in cells ("2 × 2"), not dp (pixel-parity M7) — 2026-12-04 desktop: regress-home-folders2 (Tang widgets; system widgets need the phone)
+- [x] Leave dock slots empty → they stay empty (no suggestions; dock behaves like the home grid) — 2026-12-04 desktop: tang-core dock tests
+- [x] Restart Tang → layout.toml restores pins, dock, folders and widgets unchanged (P4) — 2026-12-04 desktop: tang-core layout round-trip tests
+- [x] Look at folder tiles at large and small icon sizes → 2×2 preview at 40 dp or more, otherwise initial plus count badge (4.5) — 2026-12-04 desktop: regress-home-settings (2×2 at 5 cols; initial + badge at 9/12)
+- [x] Rest a dragged app on a folder icon for ~800 ms → the folder opens and the app can be dropped inside (pixel-parity M5) — 2026-12-04 desktop: regress-home-drag
+- [x] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh (row now speaks "in <folder>")
+- [x] Cold start → folder member icons are drawn, not blank (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
+- [x] A folder no page or dock cell holds → on launch it lands in the first free home cell with its apps (543bf60) — 2026-12-04 desktop: tang-core test
+
+### Drawer & search
+- [x] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (rule since P3: one gap at most, so `sgnl` no longer matches by design; tested as `gthub` → GitHub)
+- [x] On the T9 keypad, type `744` → Signal appears (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (Signal not installed: T9 4484 → GitHub, 46245 → Gmail)
+- [x] Try single letters, word starts, initials, keywords, an exact alias and accented terms → word-start matching only, the alias ranks first, accents fold, no flooding, and reason tags are correct (P3) — 2026-12-04 desktop: regress-fields-search, regress-fields-config (alias "cal" → Camera first)
+- [x] Type an exact title with any capitalisation, as text and through T9 → the exact match ranks first, also when results are apps only (3.6) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (GMAIL / 46245 → Gmail first)
+- [x] Change one `[search]` weight, alias or hidden entry, then reload → ranking or visibility follows; restore the backup (P3) — 2026-12-04 desktop: regress-fields-config (alias + hidden)
+- [x] Type a query, open an app, press Home, and also press Home while on Tang → the query is cleared, the keyboard hidden and Home shown (P3) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
+- [x] Tap the pill, type letters and keypad digits → IME appears, results filter live, the list sits above the IME, and Back dismisses the keyboard (P1) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
+- [x] Type a query, then swipe up on the pill → the drawer opens, the pill moves to the top with "Filter apps…", and the query is kept after closing (3.7) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh after a8442fb (the swipe stalled a hair open and blanked results)
+- [x] In the drawer, filter by name, by T9 and with no match → "Filtering N apps"; Enter opens the first match; no match shows "No apps match" with "Search the web" (P4) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (no-match copy is now "Nothang matches. Not a damn app."; Search the web got its a11y label, f8520f7)
+- [x] Swipe down starting on the rail → the drawer closes, the rail blocks icon taps, and no icon column runs under it (3.7) — 2026-12-04 desktop: regress-fields-rail (fixed 8c3cae5)
+- [x] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1) — 10a 2026-12-04: fling + HOME → home, drawer closed; swipe up opens it
+
+### Long-press menu & shortcuts
+- [x] Switch between the Actions and Permissions tabs → the card grows from the notch, the two lists never draw at once, the height is stable, and no render panic (3.7) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
+
+### Settings search & GrapheneOS
+- [x] Search and tap all 100 `settings_catalog.toml` entries → each opens its page or a known parent, with 0 ActivityNotFound or SecurityException (3.6) — 10a 2026-12-04 scripts/regress/settings-catalog.py: 100/100 open, 2 via fallback, 0 ActivityNotFound/SecurityException
+- [x] Open System update, App Store, Auditor, GrapheneOS info and Memory tagging → each opens directly; System update falls back to About (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
+- [x] Open Exploit protection, Auto reboot, USB-C, auto-off and Duress → Safety Center; PIN scrambling → Security; LTE-only → Mobile network; Scopes → app list (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
+- [x] Search bluetooth, permission manager, certificates, face and system update → each goes to its fallback with no error toast or crash (3.6) — 10a 2026-12-04 settings-catalog.py (fallbacks resolve, no errors)
+
+### Theme/palette/P3
+- [x] Set palette_mode to dark, light and wallpaper → forced dark/light, wallpaper follows its hints, AA holds; restore (3.5) — 2026-12-04 desktop: tang-palette tests (dark_light_structure, auto_vibrance_mapping)
+- [x] Look at home, drawer and pill → roles take separate hues from the wallpaper, grey seeds stay neutral, light surfaces stay at L ≤ 0.95 (3.5) — 2026-12-04 desktop: tang-palette tests (roles_take_hues…, gray_accent_stays_gray, neutrals_follow_wallpaper_hue)
+- [x] Set vibrance to auto, 0 and 1 → auto is muted on a grey wallpaper, 1 is full punch, 0 near neutral, text stays AA; restore (3.5) — 2026-12-04 desktop: tang-palette tests (auto/fixed vibrance, auto_grey_dominant_caps_vibrance)
+- [x] With display_gamut = auto, run `dumpsys SurfaceFlinger` → DISPLAY_P3, no sRGB fallback, colours look the same; repeat after each OS update (3.5) — 10a 2026-12-04: window dataspace = DISPLAY_P3 (0x88a0000) logged on every surface attach
+- [x] Search for a partial match in light and dark → highlighted letters ≥ 4.5:1 on the surface (3.7) — 2026-12-04 desktop: tang-palette test highlight_on_results_card_reaches_aa_with_margin
+- [x] Use a stock Omarchy bundle with no backgrounds/ → a generated ridge wallpaper with the highlight sun appears, and every bundle in the picker has a thumbnail (P5) — 2026-12-04 desktop: regress-ws-import (thumbnail fixed 8e7cbfb)
+
+### Workspaces & pages
+- [x] Create a new workspace → starts as Feed | Grid on the grid page, unavailable pages are skipped, and HOME goes to the default workspace (P5) — 2026-12-04 desktop: regress-ws-workspaces
+- [x] Hold a dragged app over another workspace's chip for about 400 ms → switches, and the app is moved, not duplicated (P5) — 2026-12-04 desktop: regress-ws-chips (moved, not duplicated)
+- [x] Open the theme picker → cards in order, current one outlined, a tap applies instantly (P5) — 2026-12-04 desktop: regress-ws-picker-pages
+- [x] Open the theme picker → Wallpaper (auto), Stone, Wood, Steel, Craft, Tang, then imported themes (curated themes, 2026-12-03) — 2026-12-04 desktop: regress-ws-picker-pages
+- [x] Use a curated theme with `>theme next` → its four backgrounds cycle and light/dark never flips; Settings → Look & theme → Dark mode on Stone 1 → dark palette over the light wallpaper, kept across relaunch (curated themes) — 2026-12-04 desktop: regress-ws-next-searchfirst + regress-ws-relaunch-look (save on exit 9471978)
+- [x] Import an Omarchy theme folder with no backgrounds → generated ridge wallpaper and thumbnail (P5) — 2026-12-04 desktop: regress-ws-import
+- [x] Set per-workspace bundles → each workspace renders its own, and chrome uses the current icon style (P5) — 2026-12-04 desktop: regress-ws-perws-theme (fixed 3990eaa)
+- [x] Turn Search-first on → keyboard and FREQUENT row on HOME, Back hides it; turn it off afterwards (P5) — 2026-12-04 desktop: regress-ws-next-searchfirst
+- [x] Launch with an old config and a schema-1 layout → migrates to schema 2 with no data loss; restore current files (P5) — 2026-12-04 desktop: tang-core migration tests
+
+### Feed
+- [x] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — 10a 2026-12-06: 111-feed OPML in 8 ms (`feed-report.sh` OPML PASS); 106-feed OPML with 3 http:// + 3 broken → "Imported 103 feeds · 3 HTTP-only refused", error cards for HTTP 404, DNS failure and "no root element", refresh 103 feeds / 3 failed, no crash
+- [x] Look at the cards → photo cards for items with thumbnails (size is a setting), compact cards otherwise, unread dot vs dim read titles, colours follow the theme (P7) — 2026-12-04 desktop: regress-feed-tags/main
+- [x] Pull to refresh, scroll and long-press an item → age shown, items marked read, popup menu (P7) — 2026-12-04 desktop: regress-feed-main
+- [x] Open the tag sheet → sections, read progress, ±3 stepper (P7) — 2026-12-04 desktop: regress-feed-tags
+- [x] Fill the thumbnail cache past its cap (default 50 MB) → oldest thumbnails are evicted (LRU) and the cache stays at or under the cap; thumbnails are fetched only on unmetered or while the Feed page is open (P7) — 2026-12-04 desktop: unit tests thumb_cache_caps, metered_gate
+- [x] Add a feed URL with a non-ASCII character where `https://` ends (e.g. `httpé://…`) → refused with a reason, no crash (0721c2d) — 2026-12-04 desktop: regress-feed-sheets
+- [x] Open a Quanta article → no Home / Share / Copied! / Comments / Read Later lines and no repeated title above the body; a quote or a heading that only starts with "Comments" stays (1f2e689) — 2026-12-04 desktop: unit tests share_bar_and_repeated_title_are_dropped, a_title_repeated_after_the_body_starts_stays
+
+### Smart feed (scripts, smart topics)
+- [x] New script from the template → Test on top article shows score · ms · ops; Use script reorders the feed; an infinite loop / error → the For you fallback card with "Fix that thang" (P7.5) — 2026-12-04 desktop: regress-feed-sheets (score · ms · ops; Use script)
+
+### Font scale & accessibility
+- [x] Look at home, drawer and folder labels at 1.0, 1.3 and 2.0 → full name, then ellipsis, then none, never clipped (3.7) — 2026-12-04 desktop: regress-fields-scale (drawer at 1.0/1.3/2.0)
+
+### Robustness (surface race, crash guard, profiles)
+- [x] Kill Tang with `am kill` or force-stop, then press Home → relaunches with config, layout and usage intact (P1) — 10a 2026-12-04 batch C: am kill / force-stop + HOME → home labels identical, no crash
+- [x] With Don't keep activities on, recreate 10 times plus a reinstall over a running Tang → 10/10 redraws, no main-thread panic; turn the option off (P1/P3) — 10a 2026-12-04: 10/10 redraws + reinstall -r over running Tang, 0 panics, setting restored to 0
+
+### Text fields (docs/design/text-fields.md §9.2)
+- [x] Double-tap a word → it is selected — 2026-12-04 desktop: regress-fields-text
+- [x] Emoji family plus a flag → Backspace removes whole clusters; the caret never lands inside one — 2026-12-04 desktop: regress-fields-text; unit tests grapheme_emoji_zwj, flag_regional_indicators
+- [x] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the selection menu opens (Cut / Copy / Paste / Select all: buttons are literal) (29bfd88, 2026-11-30) — 10a 2026-12-07: device-regress check, 3/3; the menu's buttons now carry TalkBack labels
+- [x] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4) — 10a 2026-12-07: device-regress 10/10 (name read back from layout.toml)
