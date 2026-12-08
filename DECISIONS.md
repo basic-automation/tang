@@ -45,6 +45,23 @@ Mechanism: the swipe's momentum tail — ~23 `Moved` events decaying over second
 
 Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset()` used at all three reset sites) instead of requiring a `Started` event to arm a pan, because real Linux touch devices deliver wheel/trackpad input as `Moved`-without-`Started` (gpui-pre-linux x11/wayland clients construct `TouchPhase::default()`, which is `Moved`) — arming on `Started` only would break wheel page-swipes.
 
+## 2026-12-08 — Feed tag-sheet a11y labels (roadmap/feed-taglabels)
+
+Judgement calls:
+- The editor's rust-analyzer reports 59 "syntax errors" in `crates/app/src/feed_view.rs`
+  after this slice's edits. Ground truth: `cargo check -p tang-desktop` compiles the crate
+  clean with the same file (`cargo check -p tang --lib` proves nothing — the lib target is
+  feature-gated and never parses `feed_view`). Treated the analyzer output as a stale/
+  false-positive and did not "fix" valid code to satisfy it.
+- The slice was initially developed on `roadmap/drop-merge-probe` (PR #13's branch). It is
+  an independent feature, so the branch was recreated from `origin/main`
+  (`roadmap/feed-taglabels`) and only the two slice files committed there, keeping PR #13
+  drop-merge-only.
+- Regression coverage follows the repo convention: a headless script
+  `scripts/desktop/regress-feed-taglabels.toml` asserting aria-labels via `expect_text`,
+  seeded from `scripts/desktop/home-contract.layout.toml` + a synthetic `feeds.toml` and
+  `feed.db` (documented in the script header).
+
 ## 2026-12-08 — Wordmark Edit/Size/Remove regression slice (`roadmap/wordmark-edit`)
 
 1. **"No room for that thang" on an empty home is a seed artifact, not fixed in
