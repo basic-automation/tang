@@ -46,6 +46,7 @@ impl Lexicon {
         if let Some(p) = self.get(w) { return p }
         if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&year_words(w).unwrap_or_else(|| number_words(w))) }
         if let Some(d) = decade_words(w) { return self.phrase(&d) }
+        if let Some(o) = ordinal_words(w) { return self.phrase(&o) }
         let low = w.to_lowercase();
         // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
         for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
@@ -169,6 +170,23 @@ pub fn year_words(d: &str) -> Option<String> {
     Some(match lo { 0 => format!("{hi} hundred"), 1..=9 => format!("{hi} oh {}", number_words(&lo.to_string())), _ => format!("{hi} {}", number_words(&lo.to_string())) })
 }
 
+/// Ordinals: "10th" → "tenth", "1st" → "first", "22nd" → "twenty second", "103rd" → "one
+/// hundred third", "40th" → "fortieth", "12th" → "twelfth".
+pub fn ordinal_words(w: &str) -> Option<String> {
+    let low = w.to_ascii_lowercase();
+    let d = ["st", "nd", "rd", "th"].iter().find_map(|s| low.strip_suffix(s))?;
+    if d.is_empty() || d.len() > 9 || !d.chars().all(|c| c.is_ascii_digit()) { return None }
+    let words = number_words(d);
+    let (head, last) = words.rsplit_once(' ').map_or(("", words.as_str()), |(h, l)| (h, l));
+    let ord = match last {
+        "one" => "first".into(), "two" => "second".into(), "three" => "third".into(), "five" => "fifth".into(),
+        "eight" => "eighth".into(), "nine" => "ninth".into(), "twelve" => "twelfth".into(),
+        l if l.ends_with('y') => format!("{}ieth", &l[..l.len() - 1]),
+        l => format!("{l}th"),
+    };
+    Some(if head.is_empty() { ord } else { format!("{head} {ord}") })
+}
+
 /// Decades: "70s" / "'70s" → "seventies", "1970s" → "nineteen seventies", "2000s" →
 /// "two thousands", "1900s" → "nineteen hundreds". The tokenizer drops the leading apostrophe.
 pub fn decade_words(w: &str) -> Option<String> {
@@ -289,6 +307,10 @@ mod tests {
             assert_eq!(decade_words(w).as_deref(), Some(d));
         }
         for q in ["5s", "75s", "s", "abcs"] { assert_eq!(decade_words(q), None) }
+        for (w, o) in [("10th", "tenth"), ("1st", "first"), ("2nd", "second"), ("3rd", "third"), ("22nd", "twenty second"), ("40th", "fortieth"), ("12th", "twelfth"), ("103rd", "one hundred third"), ("100th", "one hundredth")] {
+            assert_eq!(ordinal_words(w).as_deref(), Some(o));
+        }
+        for q in ["th", "5x", "1stx"] { assert_eq!(ordinal_words(q), None) }
     }
 
     #[test]
