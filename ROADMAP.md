@@ -312,20 +312,6 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
 - [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
 
-**Transcription (user, 2026-12-08)**
-- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
-- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
-- [ ] Runs in the background on battery too: at most 1 recording per hour on battery [proposed], no limit while charging; newest first so today's calls are ready soonest; skips when battery ≤ 20 % and not charging (same rule as the Phase 9 summary); no work while a recording is playing
-- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
-- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
-- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
-- [ ] Follow-ups (user, 2026-12-08): the Phase 9 LLM reads each new transcript and pulls out commitments with a time ("I'll send it Friday", "call you back at 3"). Each must quote its transcript line and pass the same slot check (every time and name appears in the transcript), else it's dropped
-  - [ ] They become a Lowdown source, so the Rhai script can rank them and the summary can mention them ("Call Sam back by 3")
-  - [ ] Each also posts a notification "Add to calendar?" with literal **Add to calendar** and **Dismiss** actions; Add opens the calendar app's new-event screen prefilled (`ACTION_INSERT`, no WRITE_CALENDAR), the person confirms there. Uses the POST_NOTIFICATIONS ask from Phase 9 screen-off reminders; off by default under its own setting "Suggest events from calls"
-  - [ ] Transcript text never goes into logs; only counts
-- [ ] Feeds Phase 19 (Ask Tang) once it lands
-- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; on battery ≤ 1 transcription per hour in `batterystats`; a call saying "I'll call you back at 3" → a Lowdown follow-up and an "Add to calendar?" notification that opens a prefilled event
-
 ## Phase 15 — Themed keyboards
 **Goal:** the keyboard follows the shown workspace's look (user, 2026-12-04). Its colours match Tang's: wallpaper colours or the theme preset's. They update on every theme, wallpaper or workspace change, as the system wallpaper already does.
 
@@ -448,6 +434,24 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - TalkBack reads the answers and the source chips.
 
 **Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
+
+## Phase 19.5 — Call transcripts and follow-ups
+**Goal:** call recordings become searchable transcripts, and the promises made on a call turn into Lowdown follow-ups and calendar suggestions. All on the phone.
+
+**Status (2026-12-08): not started.** Needs Phase 17's runtime and Phase 9's LLM; comes after Ask Tang (Phase 19), before the onboarding wizard.
+
+- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
+- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
+- [ ] Runs in the background on battery too: at most 1 recording per hour on battery [proposed], no limit while charging; newest first so today's calls are ready soonest; skips when battery ≤ 20 % and not charging (same rule as the Phase 9 summary); no work while a recording is playing
+- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
+- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
+- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
+- [ ] Follow-ups (user, 2026-12-08): the Phase 9 LLM reads each new transcript and pulls out commitments with a time ("I'll send it Friday", "call you back at 3"). Each must quote its transcript line and pass the same slot check (every time and name appears in the transcript), else it's dropped
+  - [ ] They become a Lowdown source, so the Rhai script can rank them and the summary can mention them ("Call Sam back by 3")
+  - [ ] Each also posts a notification "Add to calendar?" with literal **Add to calendar** and **Dismiss** actions; Add opens the calendar app's new-event screen prefilled (`ACTION_INSERT`, no WRITE_CALENDAR), the person confirms there. Uses the POST_NOTIFICATIONS ask from Phase 9 screen-off reminders; off by default under its own setting "Suggest events from calls"
+  - [ ] Transcript text never goes into logs; only counts
+- [ ] Feeds Ask Tang (Phase 19)
+- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; on battery ≤ 1 transcription per hour in `batterystats`; a call saying "I'll call you back at 3" → a Lowdown follow-up and an "Add to calendar?" notification that opens a prefilled event
 
 ## Phase 20 — Onboarding wizard
 
