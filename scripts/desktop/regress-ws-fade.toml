@@ -1,0 +1,26 @@
+# Phase 8 line-643 (desktop): the Workspaces widget shows its edge fades with
+# 3+ chips. The fades only draw when the estimated chip row is wider than the
+# widget (pager_view.rs workspace_chips: `est > width`), which needs enough or
+# long-enough names to overflow a narrow (cols=2) widget — hence this seed.
+# Also re-proves the label rule on the chips ("<name>, workspace, n of 3").
+# The fades themselves are decorative (no a11y node): review wsfade-home.png —
+# both widget edges carry a 20 dp gradient over the capsule surface.
+# Run against a data dir seeded with this layout:
+#   mkdir -p DIR/files && cp scripts/desktop/ws-fade.layout.toml DIR/files/layout.toml
+#   ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-ws-fade.toml
+[[step]]
+wait = 2500
+shot = "wsfade-home"
+dump = true
+
+# All three chips exist with the workspace label rule, including the long one
+# that pushes the row past the widget edge.
+[[step]]
+expect_text = "Home, workspace, 1 of 3"
+
+[[step]]
+expect_text = "Work, workspace, 2 of 3"
+
+[[step]]
+expect_text = "Groceries and Errands, workspace, 3 of 3"
+shot = "wsfade-chips"
