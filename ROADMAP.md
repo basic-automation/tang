@@ -66,7 +66,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 ## Phase 7 — Feed: RSS reader on the −1 screen ✅
 A right swipe from home opens Tang's own RSS/Atom/JSON feed on the −1 page (`tang-feed` crate + `crates/app/src/feed_view.rs`, device-checked on the 10a in four passes, 2026-11-24). No Google, accounts or tracking. The store is SQLite, with subscriptions mirrored in TOML. It dedupes, prunes at 500 items/feed or 30 days, and round-trips OPML. Fetching is HTTPS only (rustls with the system CA store), and HTTP feeds are refused with a reason. It uses conditional GETs, per-feed backoff, a 5 MB cap, 15 s timeouts and 6 parallel workers. Feeds refresh when the page opens, and in a `FeedJob` (JobScheduler, charging + unmetered, 2 h). Thumbnails are kept in a 50 MB LRU. The page is Discover-style: one hero card, then compact `tang-ui` cards, unread dots, theme colours on a solid `bg`, pull-to-refresh and mark-read on scroll. State cards have one action each. The reader view has links that open Vanadium. You can add by URL with discovery, from curated GitHub OPML lists, from your own Git lists (synced only when Browse opens), or by OPML import. Manage covers rename / re-tag / mute / remove, and `feed = false` turns the page off. Ranking options are Latest, Unread first, Balanced, For you and Digest. For you scores recency, tag weights (−3…+3, plus feed and suggested tags), feed read ratio (learned reading speed 120–500 wpm) and priority, with diversity and a 10 % exploration slice. It adds weight sliders with a live preview, a TOML rules editor with "Test on feed", and per-item "Why you're seeing this" bars. There are 31 tests, including 21 real-world fixture feeds.
 
-Exit passed: the page opens in 118–132 ms with ~660 items. Scrolling was accepted at ~57 fps; the remaining drops are gpui-mobile frame pacing, since Tang's own frame CPU is ~6 ms. A 420-feed OPML imported 349 feeds and refused 71 HTTP-only ones; the full refresh crashed nothing. Instrumentation is `files/feed-log.csv` + `scripts/feed-report.sh`. The week-long reading, battery and network gates moved to Phase 8 (daily-driver soak), and the device checks are in the regression suite (end of this file) under "Feed".
+Exit passed: the page opens in 118–132 ms with ~660 items. Scrolling was accepted at ~57 fps; the remaining drops are gpui-mobile frame pacing, since Tang's own frame CPU is ~6 ms. A 420-feed OPML imported 349 feeds and refused 71 HTTP-only ones; the full refresh crashed nothing. Instrumentation is `files/feed-log.csv` + `scripts/feed-report.sh`. The week-long reading, battery and network gates moved to Phase 8 (daily-driver soak), and the device checks are in the regression suite (Phase 21) under "Feed".
 
 ## Phase 7.5 — Smarter feed ✅
 **Scripts:** you can rank the feed with a Rhai `fn score(a, me)` (`crates/feed/src/script.rs`). The engine has no modules, clock, eval or IO, and a 50 000-op limit per article. Any error or overrun makes the feed fall back to For you, with a card that says why ("Fix that thang"). The editor has line numbers, "Test on top article" / "Run on feed" / "Use script", and `.rhai` share/import. **Smart topics** (opt-in): all-MiniLM-L6-v2 int8 via ort (`load-dynamic`, so the APK carries no ORT) behind one `embed()` boundary, with Tang's own WordPiece tokenizer. The model downloads from the release page with pinned SHA-256s, and vectors stay in the local store. Topic chips use spherical k-means, and there's "More like this thang". Passes run after a refresh while plugged in, or hourly via `SmartJob` when the battery isn't low (≤ 2000 articles / 3 min). Turning it off deletes the model and vectors. There's no generative model and no system AI.
@@ -76,7 +76,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 ## Phase 8 — Polish & release ✅
 One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-in, asks READ_CONTACTS, 2+ chars) and DuckDuckGo web suggestions (off by default, behind a sheet that names what is sent). **One searchable settings screen** gathers the Phase 4–7 settings and reuses the 3.6 catalog matcher; custom pages (Feed, Recordings) keep per-page settings keyed by page id. **Accessibility:** every icon-only control has a TalkBack label, hit areas are 48 dp (search rows raised from 40 dp), text contrast is ≥ 4.5:1 / dim ≥ 3:1 for every bundle and Monet theme (`enforce_contrast` on load), wallpaper text picks its fill by measured contrast, and reduce-motion turns animations into state flips; uiautomator dumps (`scripts/a11y-dump-check.py`) and `scripts/regress/font-audit.sh` came back clean on the 10a at font scale 1.0, 1.3 and 2.0 (2026-12-03 and 2026-12-07). **Config** exports and imports as one `tang-config.toml` with a diff before applying. **Performance** (`docs/perf.md`): cold start 258 ms median (Tang-only), idle 100–106 MB and Feed 143 MB, no growth over a 1 h soak. The **daily-driver soak** passed: 7/7 days as the only home with 0 crash-loop fallbacks (`scripts/soak-report.sh`), Lowdown and Feed battery/network gates clean (`lowdown-battery.sh`, `feed-report.sh`), folders and a week of reading closed by the user on 2026-12-07.
 
-**Release:** renamed to Tang (`dev.physics515.tang`), MIT OR Apache-2.0, no Play Services or trackers (all dex classes are Tang's own), permissions justified in the README. v1.0.0 and v1.0.1 are tagged and the signed APKs are on GitHub (release key cert `5a4aec24…16b0c9`); users install and update through Obtainium. Builds are reproducible: Rust 1.99.0, cargo-ndk 4.1.2, remapped paths, fixed zip times and ONNX Runtime 1.23.2 built from Debian source, inside a pinned Debian trixie container (`scripts/release.sh` builds there and signs on the host; `libtang.so` and `libonnxruntime.so` matched byte for byte across machines). `release.sh` also writes the Accrescent split set (`scripts/aab.sh` → app bundle → bundletool `.apks`), installed and run on the 10a. Store submissions moved to Phase 18. The device checks from this and earlier phases are in the regression suite at the end of this file.
+**Release:** renamed to Tang (`dev.physics515.tang`), MIT OR Apache-2.0, no Play Services or trackers (all dex classes are Tang's own), permissions justified in the README. v1.0.0 and v1.0.1 are tagged and the signed APKs are on GitHub (release key cert `5a4aec24…16b0c9`); users install and update through Obtainium. Builds are reproducible: Rust 1.99.0, cargo-ndk 4.1.2, remapped paths, fixed zip times and ONNX Runtime 1.23.2 built from Debian source, inside a pinned Debian trixie container (`scripts/release.sh` builds there and signs on the host; `libtang.so` and `libonnxruntime.so` matched byte for byte across machines). `release.sh` also writes the Accrescent split set (`scripts/aab.sh` → app bundle → bundletool `.apks`), installed and run on the 10a. Store submissions moved to Phase 18. The device checks from this and earlier phases are in the regression suite in Phase 21.
 
 ## Phase 9 — The Lowdown: your day, ranked
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
@@ -158,7 +158,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
-- [ ] On collapse, add `### The Lowdown` to the regression suite (end of this file) (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P9)
+- [ ] On collapse, add `#### The Lowdown` to the regression suite (Phase 21) (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P9)
 
 **Open questions (owner calls)**
 1. Keep "No generative model", or allow an opt-in small on-device LLM (same release, pinned SHA-256, charging only) that only **rephrases** a filled template, checked so every number/time/name matches a slot? Size/speed/battery go in `docs/perf.md` first
@@ -506,7 +506,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Status (2026-12-07): not started.** Runs after the feature phases; no refactoring before then.
 
 **Rules for the whole phase**
-- No behaviour or look changes unless a step says so. Every step is checked with desktop screenshots before and after (`scripts/desktop.sh --shots`), then the regression suite (end of this file) on the 10a.
+- No behaviour or look changes unless a step says so. Every step is checked with desktop screenshots before and after (`scripts/desktop.sh --shots`), then the regression suite (Phase 21) on the 10a.
 - Small commits, one subsystem at a time; main stays releasable throughout.
 - Every performance change (Tokio, Rayon, SIMD, assembly) lands with a benchmark showing the before and after numbers; a change that doesn't win is dropped.
 - The F-Droid reproducible build (`scripts/release.sh`) must still produce identical APKs.
@@ -552,10 +552,10 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` is clean for the desktop and Android targets; the Java build is clean with `-Werror`.
 - [ ] All unit tests pass; new tests cover the shared layers (net cache, jobs, model installer, storage migrations).
 - [ ] Benchmarks (`cargo bench`) for every Tokio, Rayon, SIMD and assembly change, kept in the repo.
-- [ ] Device: the regression suite (end of this file) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
+- [ ] Device: the regression suite (Phase 21) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
 
 **Open device checks (moved from the regression suite, 2026-12-07)**
-Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules at the end of this file; when one passes, tick it and move it back into its regression-suite section.
+Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules below; when one passes, tick it and move it into its regression-suite section.
 
 *Wallpaper parallax*
 - [ ] Workspace switch with the chip slide → no snap or fight; the new workspace's position lands as the slide ends — 2026-12-04 desktop: offset sent at slide start, one jump; whether it reads as a snap needs the phone
@@ -735,33 +735,26 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Nothing pops: record at 120 fps and step through focus, blur, toolbar and handles
 - [ ] Hardware keyboard (if available) → shift+arrows select, ctrl-c / ctrl-v work — 2026-12-04 desktop: desktop pass (shift+arrows, copy/paste); real keyboard optional
 
-**7. Release**
-- [ ] Tang 2.0: version code and name, changelog, store listing and screenshots, built with `scripts/release.sh` and published like 1.0.1 (user, 2026-12-07).
+**Regression suite (run before every release)**
+Device checks gathered from finished phases (each tagged with its phase) that have passed on the 10a; rerun before each release and after changes to the areas they cover.
 
-**Exit:** Tang 2.0 is released. The workspace builds with no warnings under deny-level all, pedantic and nursery lints. Front-end components and back-end layers are shared, not copied. Every Tokio, Rayon, SIMD or assembly change has a benchmark showing it helped.
-
----
-
-## Regression suite (run before every release)
-Device checks gathered from finished phases (each tagged with its phase). Not a phase: boxes are ticked as runs pass and re-run before each release.
-
-**Automated device run (`scripts/device-regress.sh`, 10a, main @ this commit, 2026-11-30): 27/27 pass** — home role and Home key, search pill, fuzzy and T9 search, no-match, Home clears the query, `>settings dock`, `>zzz` → No command, drawer open/rail/Back, home menu, unified settings + search + Back, app popup + Permissions tab + Back, labelled home nodes, Widget Gang labels and no package-id headers, workspace rename + tap outside (no RefCell panic), relaunch after force-stop, layout survives restart, no crashes. Found and fixed on the way: the settings screen's search field, rows, sliders, back arrow and dock-rows segments had no TalkBack labels, home stayed reachable behind settings, and palette rows were unlabelled. **Guided manual run with the user (2026-11-30).** Batch 1 (contacts toggle + permission, contacts in search, notification access page, default home, web-suggestions sheet): pass; `web_suggestions` ended up on, user to confirm it was chosen. Batch 2 (widgets): three bugs found and fixed: a page added in Wrangle pages vanished after a widget edit (fresh pages now survive the after-drag cleanup), the wordmark / Lowdown didn't slide with page swipes (now ride `page_x`, neighbours slide in), widgets couldn't be dragged diagonally (edit mode claims a free 2-D touch drag; verified on the 10a: diagonal move and bottom-handle resize). User confirmed the slide and page fixes. `scripts/device-regress.sh` now also covers diagonal widget moves and the page-survives check. Batches 3 (feeds, read aloud) and 4 (themes, wallpaper, import) pending. Checks that have not yet passed on the 10a are in Phase 21 under "Open device checks"; each moves back here once it passes.
+**Automated device run (`scripts/device-regress.sh`, 10a, main @ this commit, 2026-11-30): 27/27 pass** — home role and Home key, search pill, fuzzy and T9 search, no-match, Home clears the query, `>settings dock`, `>zzz` → No command, drawer open/rail/Back, home menu, unified settings + search + Back, app popup + Permissions tab + Back, labelled home nodes, Widget Gang labels and no package-id headers, workspace rename + tap outside (no RefCell panic), relaunch after force-stop, layout survives restart, no crashes. Found and fixed on the way: the settings screen's search field, rows, sliders, back arrow and dock-rows segments had no TalkBack labels, home stayed reachable behind settings, and palette rows were unlabelled. **Guided manual run with the user (2026-11-30).** Batch 1 (contacts toggle + permission, contacts in search, notification access page, default home, web-suggestions sheet): pass; `web_suggestions` ended up on, user to confirm it was chosen. Batch 2 (widgets): three bugs found and fixed: a page added in Wrangle pages vanished after a widget edit (fresh pages now survive the after-drag cleanup), the wordmark / Lowdown didn't slide with page swipes (now ride `page_x`, neighbours slide in), widgets couldn't be dragged diagonally (edit mode claims a free 2-D touch drag; verified on the 10a: diagonal move and bottom-handle resize). User confirmed the slide and page fixes. `scripts/device-regress.sh` now also covers diagonal widget moves and the page-survives check. Batches 3 (feeds, read aloud) and 4 (themes, wallpaper, import) pending. Checks that have not yet passed on the 10a are under "Open device checks" above; each moves here once it passes.
 
 Run the full suite before each release. After any change, run the areas that change touches. Device runs follow the phone-sharing protocol: claim the 10a first and release it when done. Back up config.toml, layout.toml, state.toml, feeds.toml, feed.db and weather.json first, then restore them afterwards. Never change the wallpaper. Use the palette setting or a theme switch to see light and dark. Restore the animator, window and transition scales to 1.0 and the font scale to 1.0. Revoke every permission a test granted. Remove temporary profiles and test APKs. Leave `stayon usb` on. Unless a check says otherwise, run it at font scale 1.0 and 2.0, in light and dark.
 
-### Wallpaper parallax
+#### Wallpaper parallax
 - [x] Apply Stone on a 2+ page workspace → the home wallpaper glides across as you swipe pages, both directions, through drag, fling and settle; no jumps at rest — 2026-12-04 desktop: regress-ws-workspaces (offsets stream 0→1→0, eased settle)
 - [x] Apply Tang (plate 1440×2160) → it glides too (~536 px of travel on the 10a); one-page workspace → wallpaper centred, still — 2026-12-04 desktop: one-page workspace sends x=0.500 step=0
 - [x] Feed page slot → the wallpaper keeps moving into it (Tang has no −1 overlay; the Feed paints a solid background) — 2026-12-04 desktop: offsets keep streaming into the Feed slot; Feed paints solid
 
-### Setup & safety rules
+#### Setup & safety rules
 - [x] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0) — 2026-12-03: clean tree at 150ccd7, install + launch 6 s after the build
 - [x] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0) — 2026-12-03 device-regress
 - [x] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2) — 2026-12-04: 839 tests green; preview on a temporary Hyprland output: stone-light theme, home grid + dock, "fir" → Firefox
 - [x] Build with `run.sh --release-apk` and the TANG_* keys set, then run `aapt2 dump` on the manifest → no `android:debuggable`; the build refuses to run without keys; dev builds are still debuggable (P3)
 - [x] After the whole pass, filter logcat for Tang, AndroidRuntime and panic → no crashes or panics, and the crash-loop guard never trips (3.7, P4) — 2026-12-03 phase8-morning: 0 crash-buffer entries, 0 panics
 
-### Home/grid/dock/folders
+#### Home/grid/dock/folders
 - [x] Settings › Default apps › Home app → Tang is listed and selectable, and pressing Home lands on Tang (P1) — 2026-12-03 device-regress: Tang holds the home role, Home lands on Tang
 - [x] Pin apps → each lands in the cell it was dropped on, counted from the top (no fill toward the dock), and the wordmark area stays empty (P4, pixel-parity) — 2026-12-04 desktop: tang-core layout tests
 - [x] Upgrade a phone whose layout was saved by the fill-upward build → every icon and widget is drawn exactly where it was before, and a second launch changes nothing (pixel-parity Stage 1) — 2026-12-04 desktop: tang-core migration tests
@@ -785,7 +778,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Cold start → folder member icons are drawn, not blank (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
 - [x] A folder no page or dock cell holds → on launch it lands in the first free home cell with its apps (543bf60) — 2026-12-04 desktop: tang-core test
 
-### Drawer & search
+#### Drawer & search
 - [x] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (rule since P3: one gap at most, so `sgnl` no longer matches by design; tested as `gthub` → GitHub)
 - [x] On the T9 keypad, type `744` → Signal appears (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (Signal not installed: T9 4484 → GitHub, 46245 → Gmail)
 - [x] Try single letters, word starts, initials, keywords, an exact alias and accented terms → word-start matching only, the alias ranks first, accents fold, no flooding, and reason tags are correct (P3) — 2026-12-04 desktop: regress-fields-search, regress-fields-config (alias "cal" → Camera first)
@@ -798,16 +791,16 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Swipe down starting on the rail → the drawer closes, the rail blocks icon taps, and no icon column runs under it (3.7) — 2026-12-04 desktop: regress-fields-rail (fixed 8c3cae5)
 - [x] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1) — 10a 2026-12-04: fling + HOME → home, drawer closed; swipe up opens it
 
-### Long-press menu & shortcuts
+#### Long-press menu & shortcuts
 - [x] Switch between the Actions and Permissions tabs → the card grows from the notch, the two lists never draw at once, the height is stable, and no render panic (3.7) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
 
-### Settings search & GrapheneOS
+#### Settings search & GrapheneOS
 - [x] Search and tap all 100 `settings_catalog.toml` entries → each opens its page or a known parent, with 0 ActivityNotFound or SecurityException (3.6) — 10a 2026-12-04 scripts/regress/settings-catalog.py: 100/100 open, 2 via fallback, 0 ActivityNotFound/SecurityException
 - [x] Open System update, App Store, Auditor, GrapheneOS info and Memory tagging → each opens directly; System update falls back to About (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
 - [x] Open Exploit protection, Auto reboot, USB-C, auto-off and Duress → Safety Center; PIN scrambling → Security; LTE-only → Mobile network; Scopes → app list (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
 - [x] Search bluetooth, permission manager, certificates, face and system update → each goes to its fallback with no error toast or crash (3.6) — 10a 2026-12-04 settings-catalog.py (fallbacks resolve, no errors)
 
-### Theme/palette/P3
+#### Theme/palette/P3
 - [x] Set palette_mode to dark, light and wallpaper → forced dark/light, wallpaper follows its hints, AA holds; restore (3.5) — 2026-12-04 desktop: tang-palette tests (dark_light_structure, auto_vibrance_mapping)
 - [x] Look at home, drawer and pill → roles take separate hues from the wallpaper, grey seeds stay neutral, light surfaces stay at L ≤ 0.95 (3.5) — 2026-12-04 desktop: tang-palette tests (roles_take_hues…, gray_accent_stays_gray, neutrals_follow_wallpaper_hue)
 - [x] Set vibrance to auto, 0 and 1 → auto is muted on a grey wallpaper, 1 is full punch, 0 near neutral, text stays AA; restore (3.5) — 2026-12-04 desktop: tang-palette tests (auto/fixed vibrance, auto_grey_dominant_caps_vibrance)
@@ -815,7 +808,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Search for a partial match in light and dark → highlighted letters ≥ 4.5:1 on the surface (3.7) — 2026-12-04 desktop: tang-palette test highlight_on_results_card_reaches_aa_with_margin
 - [x] Use a stock Omarchy bundle with no backgrounds/ → a generated ridge wallpaper with the highlight sun appears, and every bundle in the picker has a thumbnail (P5) — 2026-12-04 desktop: regress-ws-import (thumbnail fixed 8e7cbfb)
 
-### Workspaces & pages
+#### Workspaces & pages
 - [x] Create a new workspace → starts as Feed | Grid on the grid page, unavailable pages are skipped, and HOME goes to the default workspace (P5) — 2026-12-04 desktop: regress-ws-workspaces
 - [x] Hold a dragged app over another workspace's chip for about 400 ms → switches, and the app is moved, not duplicated (P5) — 2026-12-04 desktop: regress-ws-chips (moved, not duplicated)
 - [x] Open the theme picker → cards in order, current one outlined, a tap applies instantly (P5) — 2026-12-04 desktop: regress-ws-picker-pages
@@ -826,7 +819,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Turn Search-first on → keyboard and FREQUENT row on HOME, Back hides it; turn it off afterwards (P5) — 2026-12-04 desktop: regress-ws-next-searchfirst
 - [x] Launch with an old config and a schema-1 layout → migrates to schema 2 with no data loss; restore current files (P5) — 2026-12-04 desktop: tang-core migration tests
 
-### Feed
+#### Feed
 - [x] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — 10a 2026-12-06: 111-feed OPML in 8 ms (`feed-report.sh` OPML PASS); 106-feed OPML with 3 http:// + 3 broken → "Imported 103 feeds · 3 HTTP-only refused", error cards for HTTP 404, DNS failure and "no root element", refresh 103 feeds / 3 failed, no crash
 - [x] Look at the cards → photo cards for items with thumbnails (size is a setting), compact cards otherwise, unread dot vs dim read titles, colours follow the theme (P7) — 2026-12-04 desktop: regress-feed-tags/main
 - [x] Pull to refresh, scroll and long-press an item → age shown, items marked read, popup menu (P7) — 2026-12-04 desktop: regress-feed-main
@@ -835,18 +828,23 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Add a feed URL with a non-ASCII character where `https://` ends (e.g. `httpé://…`) → refused with a reason, no crash (0721c2d) — 2026-12-04 desktop: regress-feed-sheets
 - [x] Open a Quanta article → no Home / Share / Copied! / Comments / Read Later lines and no repeated title above the body; a quote or a heading that only starts with "Comments" stays (1f2e689) — 2026-12-04 desktop: unit tests share_bar_and_repeated_title_are_dropped, a_title_repeated_after_the_body_starts_stays
 
-### Smart feed (scripts, smart topics)
+#### Smart feed (scripts, smart topics)
 - [x] New script from the template → Test on top article shows score · ms · ops; Use script reorders the feed; an infinite loop / error → the For you fallback card with "Fix that thang" (P7.5) — 2026-12-04 desktop: regress-feed-sheets (score · ms · ops; Use script)
 
-### Font scale & accessibility
+#### Font scale & accessibility
 - [x] Look at home, drawer and folder labels at 1.0, 1.3 and 2.0 → full name, then ellipsis, then none, never clipped (3.7) — 2026-12-04 desktop: regress-fields-scale (drawer at 1.0/1.3/2.0)
 
-### Robustness (surface race, crash guard, profiles)
+#### Robustness (surface race, crash guard, profiles)
 - [x] Kill Tang with `am kill` or force-stop, then press Home → relaunches with config, layout and usage intact (P1) — 10a 2026-12-04 batch C: am kill / force-stop + HOME → home labels identical, no crash
 - [x] With Don't keep activities on, recreate 10 times plus a reinstall over a running Tang → 10/10 redraws, no main-thread panic; turn the option off (P1/P3) — 10a 2026-12-04: 10/10 redraws + reinstall -r over running Tang, 0 panics, setting restored to 0
 
-### Text fields (docs/design/text-fields.md §9.2)
+#### Text fields (docs/design/text-fields.md §9.2)
 - [x] Double-tap a word → it is selected — 2026-12-04 desktop: regress-fields-text
 - [x] Emoji family plus a flag → Backspace removes whole clusters; the caret never lands inside one — 2026-12-04 desktop: regress-fields-text; unit tests grapheme_emoji_zwj, flag_regional_indicators
 - [x] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the selection menu opens (Cut / Copy / Paste / Select all: buttons are literal) (29bfd88, 2026-11-30) — 10a 2026-12-07: device-regress check, 3/3; the menu's buttons now carry TalkBack labels
 - [x] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4) — 10a 2026-12-07: device-regress 10/10 (name read back from layout.toml)
+
+**7. Release**
+- [ ] Tang 2.0: version code and name, changelog, store listing and screenshots, built with `scripts/release.sh` and published like 1.0.1 (user, 2026-12-07).
+
+**Exit:** Tang 2.0 is released. The workspace builds with no warnings under deny-level all, pedantic and nursery lints. Front-end components and back-end layers are shared, not copied. Every Tokio, Rayon, SIMD or assembly change has a benchmark showing it helped.
