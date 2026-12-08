@@ -45,6 +45,12 @@ Mechanism: the swipe's momentum tail — ~23 `Moved` events decaying over second
 
 Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset()` used at all three reset sites) instead of requiring a `Started` event to arm a pan, because real Linux touch devices deliver wheel/trackpad input as `Moved`-without-`Started` (gpui-pre-linux x11/wayland clients construct `TouchPhase::default()`, which is `Moved`) — arming on `Started` only would break wheel page-swipes.
 
+## 2026-12-08 — Home settings sheets probe: role dialog stays phone-only (roadmap/home-sheets-settings)
+
+ROADMAP's "Long-press empty home → … default-home role dialog opens (cancel it)" cannot be fully verified on desktop headless: the host shim's `request_default_home()` is a no-op and `is_default_home()` is always true, so no role dialog exists to cancel. Judgement call: `regress-home-sheets.toml` asserts everything desktop can — widget picker from the home menu ("The Lowdown" card on screen), Settings › Look & theme rows (Wallpaper records "open wallpaper picker" in the host log, view only), Icon shape picker applies Square and persists `icon_shape = 4` to layout.toml, Hidden apps lists seeded `search.hidden` rows with `Unhide {entry}` buttons and unhiding rewrites config.toml in place keeping the other entry (`hidden = ["thang.two"]` after removing `thang.one`), and Default home & backup shows "Set Tang as default home" reflecting host state. The dialog-open/cancel path itself stays on the device checklist.
+
+Probe note: Settings sections navigate via a "Back to settings" button — tapping one section then another directly fails because the sections list is replaced, not stacked; each cross-section hop needs the back step.
+
 ## 2026-12-08 — Feed tag-sheet a11y labels (roadmap/feed-taglabels)
 
 Judgement calls:
