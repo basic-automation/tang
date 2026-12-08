@@ -207,3 +207,20 @@ stranded rows after release) may be real desktop behaviour worth a look — if i
 reproduces on the phone it is parity-relevant. Needs a deterministic repro before
 it counts as a bug; the synthetic-id fixture (`com.test.appNN` → `AppNN`) and this
 entry are the starting point.
+
+## 2026-12-08 — Loop state: PRs 24–26 merged; device-gated items idle (no phone)
+
+- Merged the three open roadmap probe PRs (#24 drop-matrix b22b4f1, #25
+  folderdrop a2161ee, #26 reflow 5197d55) after reviewing their diffs directly:
+  all are test-script + ROADMAP/DECISIONS-only slices from the previous loop's
+  coordinator work (no worker briefs existed), content checked line by line
+  against repo conventions. #25/#26 needed DECISIONS/ROADMAP merge resolutions
+  after #24 landed (append-vs-append and adjacent-line conflicts); resolutions
+  kept both sides' entries verbatim and ticked lines in the merged state.
+- `adb devices` is empty — no Pixel 10a connected. Every device-gated item
+  (Phase 9 decision-6 gate, all "Device:" test legs, Phase 21 baselines) cannot
+  proceed; they stay under Needs human until a phone is attached.
+
+### Needs human
+- Connect the Pixel 10a (`adb devices`) so the Phase 9 device-check gate and the
+  on-device regression legs can run.
