@@ -2,11 +2,11 @@
 # discs, a user-tag pill's ✕ and the rules/script code mirrors all speak.
 # Data: synthetic seed — two feeds + four articles on *.test.invalid (feeds
 # never resolve, so nothing leaves the box). Prep before running:
-#   d=<fresh dir>; mkdir -p $d/files; cp scripts/desktop/home-contract.layout.toml $d/files/layout.toml
-#   printf '%s\n' '[[feed]]' 'url = "http://test.invalid/r0"' 'title = "Test Feed 0"' 'tags = ["science"]' '' '[[feed]]' 'url = "http://test.invalid/r1"' 'title = "Test Feed 1"' > $d/files/feeds.toml
+#   d=<fresh dir>; mkdir -p $d/files; cp scripts/desktop/home-contract.layout.toml $d/files/layout.toml; mkdir -p $d/files/feed
+#   printf '%s\n' '[[feed]]' 'url = "http://test.invalid/r0"' 'title = "Test Feed 0"' 'tags = ["science"]' '' '[[feed]]' 'url = "http://test.invalid/r1"' 'title = "Test Feed 1"' > $d/files/feed/feeds.toml
 #   python3 - "$d" <<'EOF'
 #   import sqlite3, sys, time, pathlib
-#   p = pathlib.Path(sys.argv[1]) / "files" / "feed.db"
+#   p = pathlib.Path(sys.argv[1]) / "files" / "feed" / "feed.db"
 #   db = sqlite3.connect(p); now = int(time.time())
 #   db.execute("""CREATE TABLE IF NOT EXISTS items(
 #     feed_url TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, link TEXT, published INTEGER,
@@ -21,6 +21,7 @@
 #   for i,(f,k,t) in enumerate(arts):
 #       db.execute("INSERT INTO items(feed_url,key,title,link,published,words,fetched) VALUES(?,?,?,?,?,?,?)",
 #                  (f"http://test.invalid/{f}", k, t, f"http://test.invalid/{k}", now - i*3600, 160, now))
+#   db.execute("UPDATE items SET summary='Quantum dots and solar winds explained' WHERE key='a0'")  # df(solar)=2 so the sheet suggests it too
 #   db.commit()
 #   EOF
 [[step]]
@@ -29,12 +30,16 @@ shot = "boot"
 [[step]]
 drag = [40, 450, 380, 450]
 ms = 250
-wait = 3000
+wait = 1500
 shot = "feed"
 expect_text = "Synthetic article 0 about quantum dots"
+# The two HTTP-refusal error cards insert on page open and shift the rows;
+# settle before pressing so the long-press lands on a static list.
+[[step]]
+wait = 3500
 [[step]]
 long_press = "Synthetic article 0 about quantum dots"
-wait = 1500
+wait = 2000
 expect_text = "Why this is in your feed"
 [[step]]
 tap = "Edit tags"
@@ -80,8 +85,25 @@ shot = "rules-editor"
 dump = true
 expect_text = "Edit rules for Rules 1"
 [[step]]
-key = "back"
+# Save leaves the editor through fr-save (valid template TOML), which lands on
+# the feed list directly - no Back needed, and Back after an editor proved
+# flaky in headless (IME swallows the first press, the sheet re-animates slowly).
+tap = "Save"
+wait = 2000
+shot = "rules-saved"
+expect_text = "Sort feed"
+[[step]]
+tap = "Sort feed"
+wait = 2500
+shot = "sort-sheet-2"
+# The sheet's rows lag its open animation in the a11y tree; settle on both the
+# sheet and the row before resolving the tap against them.
+[[step]]
+wait = 2000
+expect_text = "Sort the gang"
+[[step]]
 wait = 1500
+expect_text = "+ New script"
 [[step]]
 tap = "+ New script"
 wait = 2000
