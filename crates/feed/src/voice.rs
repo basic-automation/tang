@@ -45,6 +45,7 @@ impl Lexicon {
         }
         if let Some(p) = self.get(w) { return p }
         if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&year_words(w).unwrap_or_else(|| number_words(w))) }
+        if let Some(d) = decade_words(w) { return self.phrase(&d) }
         let low = w.to_lowercase();
         // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
         for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
@@ -168,6 +169,19 @@ pub fn year_words(d: &str) -> Option<String> {
     Some(match lo { 0 => format!("{hi} hundred"), 1..=9 => format!("{hi} oh {}", number_words(&lo.to_string())), _ => format!("{hi} {}", number_words(&lo.to_string())) })
 }
 
+/// Decades: "70s" / "'70s" → "seventies", "1970s" → "nineteen seventies", "2000s" →
+/// "two thousands", "1900s" → "nineteen hundreds". The tokenizer drops the leading apostrophe.
+pub fn decade_words(w: &str) -> Option<String> {
+    let d = w.strip_suffix("'s").or_else(|| w.strip_suffix('s'))?;
+    if d.is_empty() || !d.chars().all(|c| c.is_ascii_digit()) { return None }
+    let n: u64 = d.parse().ok()?;
+    let words = match d.len() { 2 if n % 10 == 0 && n >= 10 => number_words(d), 4 => year_words(d).unwrap_or_else(|| number_words(d)), _ => return None };
+    Some(match words.rsplit_once(' ').map_or(words.as_str(), |(_, l)| l) {
+        l if l.ends_with('y') => format!("{}ies", &words[..words.len() - 1]),
+        _ => format!("{words}s"),
+    })
+}
+
 /// Plain English for a digit run (0 to 999 999 999 999); longer runs read digit by digit.
 pub fn number_words(d: &str) -> String {
     const ONES: [&str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
@@ -271,6 +285,10 @@ mod tests {
             assert_eq!(year_words(y).as_deref(), Some(w));
         }
         for q in ["999", "3000", "0970", "12345"] { assert_eq!(year_words(q), None) }
+        for (w, d) in [("70s", "seventies"), ("70's", "seventies"), ("1970s", "nineteen seventies"), ("1900s", "nineteen hundreds"), ("2000s", "two thousands"), ("2010s", "twenty tens"), ("10s", "tens")] {
+            assert_eq!(decade_words(w).as_deref(), Some(d));
+        }
+        for q in ["5s", "75s", "s", "abcs"] { assert_eq!(decade_words(q), None) }
     }
 
     #[test]
