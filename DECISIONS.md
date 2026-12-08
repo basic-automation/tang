@@ -44,3 +44,26 @@ Symptom: on desktop headless, dragging from Home to the Feed page and pressing H
 Mechanism: the swipe's momentum tail — ~23 `Moved` events decaying over seconds, no `Ended` — kept arriving after release (swallowed pre-HOME because `hpan.ended_h` was stamped <3s). The HOME handler cleared the whole `HPan` including `ended_h`, so the first tail event armed a fresh pan; `page_grab()` then zeroed the settling spring mid-slide and the pager accumulated the tail dx while `tracking=true`, which makes `page_tick` idle the animation pump → frozen frame.
 
 Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset()` used at all three reset sites) instead of requiring a `Started` event to arm a pan, because real Linux touch devices deliver wheel/trackpad input as `Moved`-without-`Started` (gpui-pre-linux x11/wayland clients construct `TouchPhase::default()`, which is `Moved`) — arming on `Started` only would break wheel page-swipes.
+
+## 2026-12-08 — Wordmark Edit/Size/Remove regression slice (`roadmap/wordmark-edit`)
+
+1. **"No room for that thang" on an empty home is a seed artifact, not fixed in
+   the app.** A synthetic `layout.toml` without any `[[workspace]]` section makes
+   `layout.workspaces` empty; `place_new_widget`'s guard `ws >= workspaces.len()`
+   then rejects every picker add even on a visually empty home (instrumented run:
+   `ws=0 nws=0`). Decision: fix the probe seed (include a home `[[workspace]]`
+   with one grid page, documented in the script header) instead of changing
+   `place_new_widget`. A real saved layout always carries its workspaces; making
+   the app synthesize one from an empty list is a behaviour change that deserves
+   its own slice and phone verification. Follow-up candidate.
+2. **Ticked the wordmark item with desktop-only evidence.** The item lives in the
+   "Open device checks" section whose own rule says desktop passes count when
+   noted on the line (precedent: the folder-Remove line). `regress-home-wordmark`
+   covers Edit-text persist, Size-tile migration to `rows = 3`, Remove + undo
+   expiry, and picker re-add, with an a11y audit pass; noted "2026-12-08 desktop"
+   on the line. The Shrikhand pixel-parity wording stays satisfied by the same
+   render path; phone confirmation can still happen in a guided batch.
+3. **Edit-text probe expects the append artifact.** Headless `input_text` into the
+   wordmark field appends to the existing value ("Tang" + "Lemon Bang"), so the
+   expect_file needle is `"Lemon Bang"`, not an exact replacement. Pre-existing
+   behaviour, out of scope for this slice.
