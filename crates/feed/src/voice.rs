@@ -47,6 +47,10 @@ impl Lexicon {
         if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&year_words(w).unwrap_or_else(|| number_words(w))) }
         if let Some(d) = decade_words(w) { return self.phrase(&d) }
         if let Some(o) = ordinal_words(w) { return self.phrase(&o) }
+        if let Some(m) = mixed_words(w) {
+            // Lone capitals are letter names ("A 17" is "ay", not the article "uh").
+            return m.split(' ').map(|p| if p.len() == 1 && p.chars().all(|c| c.is_ascii_uppercase()) { self.get(p).unwrap_or_default() } else { self.phrase(p) }).collect::<Vec<_>>().join(" ");
+        }
         let low = w.to_lowercase();
         // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
         for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
@@ -168,6 +172,63 @@ pub fn year_words(d: &str) -> Option<String> {
     if (2000..2010).contains(&n) { return Some(number_words(d)) }
     let hi = number_words(&hi.to_string());
     Some(match lo { 0 => format!("{hi} hundred"), 1..=9 => format!("{hi} oh {}", number_words(&lo.to_string())), _ => format!("{hi} {}", number_words(&lo.to_string())) })
+}
+
+/// Units after a number ("64GB", "120Hz", "5km"), as spoken.
+const UNITS: &[(&str, &str)] = &[
+    ("KB", "kilobytes"), ("MB", "megabytes"), ("GB", "gigabytes"), ("TB", "terabytes"), ("PB", "petabytes"),
+    ("Kb", "kilobits"), ("Mb", "megabits"), ("Gb", "gigabits"), ("kbps", "kilobits per second"), ("Mbps", "megabits per second"), ("Gbps", "gigabits per second"),
+    ("Hz", "hertz"), ("kHz", "kilohertz"), ("MHz", "megahertz"), ("GHz", "gigahertz"),
+    ("mm", "millimetres"), ("cm", "centimetres"), ("km", "kilometres"), ("m", "metres"), ("nm", "nanometres"),
+    ("mg", "milligrams"), ("kg", "kilograms"), ("g", "grams"), ("lb", "pounds"), ("lbs", "pounds"), ("oz", "ounces"),
+    ("ml", "millilitres"), ("mL", "millilitres"), ("L", "litres"),
+    ("mph", "miles per hour"), ("kph", "kilometres per hour"), ("km/h", "kilometres per hour"), ("fps", "frames per second"),
+    ("ms", "milliseconds"), ("ns", "nanoseconds"), ("s", "seconds"), ("sec", "seconds"), ("min", "minutes"), ("hr", "hours"), ("hrs", "hours"), ("h", "hours"),
+    ("mAh", "milliamp hours"), ("Wh", "watt hours"), ("kWh", "kilowatt hours"), ("W", "watts"), ("kW", "kilowatts"), ("MW", "megawatts"), ("GW", "gigawatts"), ("V", "volts"), ("A", "amps"),
+    ("px", "pixels"), ("MP", "megapixels"), ("dB", "decibels"), ("x", "times"), ("X", "times"), ("yo", "year old"),
+    ("am", "A M"), ("pm", "P M"), ("AM", "A M"), ("PM", "P M"), ("k", "thousand"), ("K", "K"), ("bn", "billion"), ("tn", "trillion"),
+];
+
+/// Words that mix digits and letters, said the way people say them: "5G" → "5 G", "4K" → "4 K",
+/// "M2" → "M 2", "64GB" → "64 gigabytes", "1080p" → "ten eighty p", "x86" → "X 86",
+/// "mp3" → "M P 3", "B2B" → "B 2 B", "COVID19" → "COVID 19", "v2" → "version 2".
+/// Returns text for `phrase` (digit runs become their own words), or None if there are no digits.
+pub fn mixed_words(w: &str) -> Option<String> {
+    let w = w.trim_end_matches('\'');
+    if !w.chars().any(|c| c.is_ascii_digit()) || !w.chars().any(|c| c.is_alphabetic()) { return None }
+    // Runs of digits and of letters.
+    let mut runs: Vec<(bool, String)> = vec![];
+    for c in w.chars() {
+        let d = c.is_ascii_digit();
+        match runs.last_mut() { Some((rd, r)) if *rd == d => r.push(c), _ => runs.push((d, c.to_string())) }
+    }
+    // One number then a unit.
+    if runs.len() == 2 && runs[0].0 {
+        let (n, u) = (&runs[0].1, runs[1].1.as_str());
+        if matches!(u, "p" | "i") && ["240", "360", "480", "720", "1080", "1440", "2160", "4320"].contains(&n.as_str()) {
+            let num = if n == "1080" { "ten eighty".to_string() } else if n == "1440" { "fourteen forty".into() } else if n == "2160" { "twenty one sixty".into() } else if n == "4320" { "forty three twenty".into() } else { n.clone() };
+            return Some(format!("{num} {u}"));
+        }
+        if let Some((_, say)) = UNITS.iter().find(|(k, _)| *k == u) {
+            let say = if n == "1" { say.strip_suffix('s').unwrap_or(say) } else { say };
+            return Some(format!("{n} {say}"));
+        }
+    }
+    let mut out = vec![];
+    for (i, (d, r)) in runs.iter().enumerate() {
+        if *d { out.push(r.clone()); continue }
+        let lower = r.to_lowercase();
+        if i == 0 && runs.len() == 2 && lower == "v" { out.push("version".into()); continue }
+        // Short or all-caps letter runs are initials (5G, M2, mp3, B2B); longer ones are words (COVID19, iPhone15).
+        let caps = r.chars().all(|c| c.is_uppercase());
+        let words3 = ["ios", "max", "pro", "air", "one", "lte", "mini", "plus"];
+        if r.chars().count() <= 3 && (caps || !words3.contains(&lower.as_str())) {
+            out.push(r.chars().map(|c| c.to_uppercase().to_string()).collect::<Vec<_>>().join(" "));
+            continue;
+        }
+        out.push(r.clone());
+    }
+    Some(out.join(" "))
 }
 
 /// Ordinals: "10th" → "tenth", "1st" → "first", "22nd" → "twenty second", "103rd" → "one
@@ -311,6 +372,13 @@ mod tests {
             assert_eq!(ordinal_words(w).as_deref(), Some(o));
         }
         for q in ["th", "5x", "1stx"] { assert_eq!(ordinal_words(q), None) }
+        for (w, m) in [("5G", "5 G"), ("4K", "4 K"), ("M2", "M 2"), ("64GB", "64 gigabytes"), ("1GB", "1 gigabyte"), ("120Hz", "120 hertz"), ("1080p", "ten eighty p"),
+            ("720p", "720 p"), ("x86", "X 86"), ("mp3", "M P 3"), ("B2B", "B 2 B"), ("COVID19", "COVID 19"), ("v2", "version 2"), ("3D", "3 D"), ("2FA", "2 F A"),
+            ("10x", "10 times"), ("5km", "5 kilometres"), ("5000mAh", "5000 milliamp hours"), ("7pm", "7 P M"), ("Q3", "Q 3"), ("iPhone15", "iPhone 15"), ("A17", "A 17"), ("50k", "50 thousand")] {
+            assert_eq!(mixed_words(w).as_deref(), Some(m), "{w}");
+        }
+        assert_eq!(mixed_words("hello"), None);
+        assert_eq!(mixed_words("123"), None);
     }
 
     #[test]
