@@ -621,7 +621,7 @@ struct HomeMenu {
 
 /// Read-aloud speed bounds for the slider: 0.1x … 4x by tenths (user, 2026-11-30).
 pub(crate) const RATE_MIN_TENTHS: u32 = 1;
-pub(crate) const RATE_MAX_TENTHS: u32 = 40;
+pub(crate) const RATE_MAX_TENTHS: u32 = 30;
 pub(crate) fn rate_tenths(r: f32) -> u32 { ((r * 10.0).round() as u32).clamp(RATE_MIN_TENTHS, RATE_MAX_TENTHS) }
 pub(crate) fn rate_label_tenths(n: u32) -> String { format!("{:.1}x", n as f32 / 10.0) }
 

@@ -94,7 +94,9 @@ final class ReadAloud {
     static native short[] nativeTangSynth(String filesDir, String text, String voice, float speed);
 
     private static final int RATE_HZ = 24000, AHEAD = 2;
-    private static final float KOKORO_SYNTH_SPEED = 1.0f;
+    /** Playback tops out at 3x: past that Kokoro can't make speech as fast as it plays, so it stalls every sentence. */
+    private static final float MAX_RATE = 3.0f;
+    private static final float KOKORO_SYNTH_SPEED = 1.0f, MAX_STRETCH = 3.0f;
     private static final long READ_AHEAD_FRAMES = RATE_HZ * 600L;
     private static AudioTrack track;
     private static final java.util.ArrayList<long[]> marks = new java.util.ArrayList<>(); // {startFrame, index}
@@ -103,7 +105,7 @@ final class ReadAloud {
 
     /** Tang voice tiers by speed: Kokoro (best) while the phone keeps up, Kitten (several
      *  times cheaper) above that, the phone's own TTS past what either can make in time. */
-    private static final float KOKORO_MAX_RATE = 1.6f, KITTEN_MAX_RATE = 4.0f, KITTEN_SYNTH_SPEED = 1.5f,
+    private static final float KOKORO_MAX_RATE = 3.0f, KITTEN_MAX_RATE = 3.0f, KITTEN_SYNTH_SPEED = 1.5f,
         KITTEN_PACE_F = 1.1f, KITTEN_PACE_M = 0.62f;
     private static boolean kittenReady() { return ctx != null && new java.io.File(ctx.getFilesDir(), "feed/kitten/kitten.onnx").exists(); }
     private static boolean tangMode() {
@@ -138,7 +140,10 @@ final class ReadAloud {
     private static float synthSpeed(String voice, float sp) {
         // One synth speed per engine, whatever the reading speed: the speed itself comes from
         // the track's pitch-keeping stretch, so a speed change never re-makes speech.
-        return voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : KOKORO_SYNTH_SPEED;
+        // Android's stretch refuses more than 3x ("arguments out of range" at 4x on the 10a):
+        // past that the voice makes the rest itself, so only those speeds re-make speech.
+        float base = voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : KOKORO_SYNTH_SPEED;
+        return Math.max(base, sp / MAX_STRETCH);
     }
 
     private static float stretchFor(String voice, float sp, float synthSp) {
@@ -295,7 +300,7 @@ final class ReadAloud {
         final String[] parts = joined.isEmpty() ? new String[0] : joined.split("\u001e", -1);
         handler().post(() -> {
             // Same article and voice, only the speed changed while playing: retune in place.
-            float nr = r <= 0 ? 1f : r;
+            float nr = r <= 0 ? 1f : Math.min(r, MAX_RATE);
             if (state == PLAYING && tangMode() && java.util.Arrays.equals(parts, chunks) && (voice == null ? "" : voice).equals(voiceId) && nr != rate) {
                 float old = rate; rate = nr;
                 if (pcmRetune(nr)) { publish(); return; }
@@ -303,7 +308,7 @@ final class ReadAloud {
             }
             chunks = parts;
             index = Math.max(0, Math.min(from, Math.max(0, parts.length - 1)));
-            rate = r <= 0 ? 1f : r;
+            rate = nr;
             voiceId = voice == null ? "" : voice;
             title = t == null ? "" : t;
             artist = a == null ? "" : a;

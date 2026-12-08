@@ -354,7 +354,7 @@ fn resume_list(store: &crate::store::Store) -> Vec<(String, u64, usize)> {
 // ---------------------------------------------------------------- player
 
 /// Speed steps the mini player cycles through.
-pub const RATES: &[f32] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
+pub const RATES: &[f32] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 pub fn next_rate(r: f32) -> f32 {
     RATES.iter().copied().find(|&x| x > r + 0.01).unwrap_or(RATES[0])
@@ -727,7 +727,7 @@ mod tests {
     fn rates_cycle() {
         assert_eq!(next_rate(1.0), 1.25);
         assert_eq!(next_rate(2.0), 2.5);
-        assert_eq!(next_rate(4.0), 0.75);
+        assert_eq!(next_rate(3.0), 0.75);
         assert_eq!(next_rate(1.1), 1.25);
     }
     #[test]
