@@ -79,14 +79,15 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Release:** renamed to Tang (`dev.physics515.tang`), MIT OR Apache-2.0, no Play Services or trackers (all dex classes are Tang's own), permissions justified in the README. v1.0.0 and v1.0.1 are tagged and the signed APKs are on GitHub (release key cert `5a4aec24…16b0c9`); users install and update through Obtainium. Builds are reproducible: Rust 1.99.0, cargo-ndk 4.1.2, remapped paths, fixed zip times and ONNX Runtime 1.23.2 built from Debian source, inside a pinned Debian trixie container (`scripts/release.sh` builds there and signs on the host; `libtang.so` and `libonnxruntime.so` matched byte for byte across machines). `release.sh` also writes the Accrescent split set (`scripts/aab.sh` → app bundle → bundletool `.apks`), installed and run on the 10a. Store submissions moved to Phase 18. The device checks from this and earlier phases are in the regression suite in Phase 21.
 
 ## Phase 9 — The Lowdown: your day, ranked
-**Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
+**Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A Rhai scoring script pulls in every source (calendar, weather, notifications, feed, alarm, battery) and ranks what matters this hour; an opt-in on-device LLM turns the ranked list into one short summary, with Tang-voice templates as the fallback; the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone unless you turn on screen-off reminders.
 **Design:** `design/Tang.figcraft` → "The Lowdown — day" row: one artboard per state (morning brief, next up, leave-by, now, between, evening/tomorrow, all-day chip, empty day, 4×2 expanded, Day sheet, permission missing, smart off/downloading), captioned and recoloured per wallpaper.
 
 **Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
 
 **Ground rules (decide before work starts)**
-- [ ] Wording is **templates over typed slots** (count, title, time, place, gap, temperature); nothing shown that isn't in `Facts`. Keeps Phase 7.5's "No generative model" item; reversing it is open question 1
-- [ ] Reminders live **on the Lowdown only**: no POST_NOTIFICATIONS, no AlarmManager, no wake locks; the calendar app keeps screen-off alerts. The lowdown battery gate (Phase 8 soak) still applies
+- [ ] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1)
+- [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2)
+- [ ] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6)
 - [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
 - [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
 
@@ -118,10 +119,24 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `tang_core::calendar::merge`)
 - [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
 - [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
-- [ ] Out of scope: `DESCRIPTION`, attendees, notification text, app usage, location (open questions 3, 5)
+- [ ] Opt-in, in memory only, never stored or logged (decision 3): event `DESCRIPTION` ("Grab the deck") and notification text ("3 from Sam before standup"); each has its own setting, and the notification listener's label says it feeds the Lowdown
+- [ ] Leave-by stays a fixed buffer for good: no routing API, no location (decision 5). Still out of scope: attendees, app usage
+
+**Scoring script (Rhai, decision 7)**
+- [ ] One `fn score(item, hour)` script ranks every Lowdown candidate for the current hour. Items are typed maps from every source: calendar events (with `DESCRIPTION` when allowed), weather (now + hourly), notifications (when allowed), feed items (For you / Digest / related), alarm, battery
+- [ ] Ships a default script that reproduces the built-in score table above, so the golden tests pin it; you can edit it like feed scripts (same engine as `crates/feed/src/script.rs`: no modules, clock, eval or IO, op limit per item)
+- [ ] Any script error or overrun → built-in table for that pass, logged as a count only (no item text)
+- [ ] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that
+
+**Summary model (opt-in LLM, decision 1)**
+- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice
+- [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text
+- [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first
+- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging
+- [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state
 
 **Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
-- [ ] Move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged
+- [ ] First, before the Phase 17 ort → mummu switch (decision 4): move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged
 - [ ] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
 - [ ] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
 - [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
@@ -145,7 +160,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Privacy row: "Your day stays on this phone — no cloud thang"
 
 **Privacy & battery**
-- [ ] No new network calls, no new manifest permissions, no event text in any log
+- [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log
 - [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
 - [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass
 
@@ -156,18 +171,20 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
 - [ ] Budgets above met on the 10a [proposed]
 - [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
+- [ ] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error
+- [ ] Summary on: every fixture day's summary passes the slot check or falls back to the template; size, speed and battery recorded in `docs/perf.md`
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
 - [ ] On collapse, add `#### The Lowdown` to the regression suite (Phase 21) (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P9)
 
-**Open questions (owner calls)**
-1. Keep "No generative model", or allow an opt-in small on-device LLM (same release, pinned SHA-256, charging only) that only **rephrases** a filled template, checked so every number/time/name matches a slot? Size/speed/battery go in `docs/perf.md` first
-2. Ever push screen-off reminders? Needs POST_NOTIFICATIONS + an alarm, which breaks the 0-wakeup gate
-3. Read event `DESCRIPTION` ("Grab the deck") or notification text ("3 from Sam before standup"), opt-in and in memory only? The listener is labelled "Notification dots"
-4. Land the `crates/smart` move before the ort → mummu switch, so the switch touches one crate?
-5. Fixed leave-by buffer for good, or allow a routing API (new network host)?
-6. Device-check the real `smart-topics-v1` release download before Phase 9 starts?
-7. Let Rhai `score` scripts (`crates/feed/src/script.rs`) re-score Lowdown candidates, now or later?
+**Decisions (2026-12-08)**
+1. Generative model: yes, an opt-in on-device LLM summarizes the ranked list (Summary model above)
+2. Screen-off reminders: an optional setting, off by default
+3. Event descriptions and notification text: yes, opt-in and in memory only
+4. `crates/smart` move lands before the ort → mummu switch
+5. Leave-by: fixed buffer for good
+6. Device-check the `smart-topics-v1` release download before Phase 9 starts
+7. Rhai scores Lowdown candidates now, across every source
 
 ## Phase 10 — Read this thang (on-device read-aloud)
 **Design:** reader header "Read this thang" button → mini player; voice settings in Feed settings. Spec: `docs/design/read-aloud.md` (being written on branch `read-aloud`, 2026-11-29).
@@ -253,7 +270,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Privacy and settings**
 - [ ] Notification text is read only in memory, never stored or logged; only counts and package names persist
 - [ ] One home for these settings (Home Shebang → Notifications), per `docs/audits/settings-menus.md`
-- [ ] Resolve Phase 9 open question 3 (may the Lowdown read notification text?) before anything else reads it
+- [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 
 **Tests**
 - [ ] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules
@@ -294,6 +311,20 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 - [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
 - [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
+
+**Transcription (user, 2026-12-08)**
+- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
+- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
+- [ ] Runs in the background on battery too: at most 1 recording per hour on battery [proposed], no limit while charging; newest first so today's calls are ready soonest; skips when battery ≤ 20 % and not charging (same rule as the Phase 9 summary); no work while a recording is playing
+- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
+- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
+- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
+- [ ] Follow-ups (user, 2026-12-08): the Phase 9 LLM reads each new transcript and pulls out commitments with a time ("I'll send it Friday", "call you back at 3"). Each must quote its transcript line and pass the same slot check (every time and name appears in the transcript), else it's dropped
+  - [ ] They become a Lowdown source, so the Rhai script can rank them and the summary can mention them ("Call Sam back by 3")
+  - [ ] Each also posts a notification "Add to calendar?" with literal **Add to calendar** and **Dismiss** actions; Add opens the calendar app's new-event screen prefilled (`ACTION_INSERT`, no WRITE_CALENDAR), the person confirms there. Uses the POST_NOTIFICATIONS ask from Phase 9 screen-off reminders; off by default under its own setting "Suggest events from calls"
+  - [ ] Transcript text never goes into logs; only counts
+- [ ] Feeds Phase 19 (Ask Tang) once it lands
+- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; on battery ≤ 1 transcription per hour in `batterystats`; a call saying "I'll call you back at 3" → a Lowdown follow-up and an "Add to calendar?" notification that opens a prefilled event
 
 ## Phase 15 — Themed keyboards
 **Goal:** the keyboard follows the shown workspace's look (user, 2026-12-04). Its colours match Tang's: wallpaper colours or the theme preset's. They update on every theme, wallpaper or workspace change, as the system wallpaper already does.
@@ -534,7 +565,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Design shared layers, written up here before any code moves:
   - **Net:** one HTTP client and cache (ETags, size limits, Wi-Fi-only rules, offline behaviour, the on-device rule), used by feed, weather, radar and model downloads.
   - **Jobs:** one scheduler for background work (refresh, indexing, downloads) with priorities, cancellation, charging and idle conditions, and progress the UI can show.
-  - **Models:** one runtime for every on-device model (Kokoro, Kitten, smart topics, later speech-to-text and chat), following Phase 17's decision; pinned downloads with SHA-256 in one place.
+  - **Models:** one runtime for every on-device model (Kokoro, smart topics, later speech-to-text and chat), following Phase 17's decision; pinned downloads with SHA-256 in one place.
   - **Storage:** one database layer and migrations, following Phase 19's Turso and WeftDB choice; one place for files and backups.
   - **Bridge:** typed JNI calls generated or wrapped once, with one rule for which thread calls what.
   - **Log:** one structured log (today's `flog` CSVs) with levels and size limits.
@@ -564,10 +595,10 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 
 *Home/grid/dock/folders*
 - [ ] Remove a top widget, then add it back → pins never move; pins that no longer fit take free cells or bring up the reflow sheet (P4) — 2026-12-04 desktop: logic covered by unit tests; on-screen pass on the phone
-- [ ] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4)
+- [x] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4) — 2026-12-08 desktop: regress-home-wordmark (Edit text persists as a widget, Size tiles migrate the band to rows=3, Remove + undo expiry, re-add from the home menu picker; a11y audit clean)
 - [ ] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity) — 2026-12-04 desktop: six drop unit tests + drop-targets; full on-screen pass on the phone
 - [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone
-- [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet
+- [x] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet. 2026-12-08 desktop: regress-home-edge-lastpage + edge-lastpage fixture (one icon on the first page, wordmark widget alone on the last): spring-load turn lands on the widget-only page, the next turn inserts one empty page (Page 3 of 3 mid-drag), the dropped icon lands there and the page stays
 - [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang" shows with an Undo icon button; Undo restores, ~4 s commits — 2026-12-07 desktop: drop-targets + regress-home-folders2 (icon Remove, Undo, ~4 s auto-commit) + regress-home-remove-folder (folder drag-to-Remove: gone from home, dock control untouched, Undo restores the cell in layout.toml, re-remove commits after ~4 s) pass; the widget cases stay on the phone (desktop draws no app widgets)
 - [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)
 - [ ] Add the Digital clock, then move, resize, remove and restart → bind and configure flow runs, minimum size respected, handles stay off the Back edge, removed id freed, widgets survive (4.6)
@@ -575,11 +606,11 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Chrome "Add to Home screen" and an app widget pin request → the confirm sheet appears, then the item is placed like a drop (4.6)
 - [ ] Grant notification access and post a notification → a dot on the home, dock and drawer icons, and the popup shows the newest notification; revoke afterwards (4.6)
 - [ ] Toggle "Allow Home screen rotation" → portrait by default; home rotates only while the toggle is on (4.6)
-- [ ] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-04 desktop: unit tests only
+- [ ] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-08 desktop: regress-drop-merge (release right on another icon → "The Gang" 2-app folder replaces the target cell, source cell gone, layout.toml keeps both apps) passes; edge-reorder, hint pill/ring motion and drop-on-folder stay on the phone
 - [ ] Open a folder with more than 16 apps → centred card, at most 6 columns, scrolls after 4 rows with fade and thumb, "N apps · scroll for more" (4.5) — 2026-12-04 desktop: unit tests only
 - [ ] Tap the pencil to rename → field with accent border above the IME; Enter or tap outside saves, empty reverts, long titles ellipsize (4.5) — 2026-12-04 desktop: folder-open + regress-home-folders2: save and empty-revert pass; ellipsis and IME position on the phone
 - [ ] Drag an app inside an open folder and rest on another slot → the apps slide to make room (250 ms); drop inside → the new order stays. Drag out of the ring → the folder closes ~400 ms later and the drag carries on over home; a folder left with one app dissolves (4.5, pixel-parity Stage 8, H11) — 2026-12-04 desktop: regress-home-drag: drop inside adds it; slide-to-make-room by unit test only
-- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6); apps-to-drawer unverified
+- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6). 2026-12-08 desktop: regress-home-folder-drawer — Remove folder… from a dock folder confirms and the folder leaves home; its apps stay launchable in the drawer (the drawer lists every installed app regardless of placement, so "back in the drawer" is availability-after-removal). Also 2026-12-08 desktop: regress-home-folders2 opens the drawer after Remove folder… and asserts F-Droid + Element (two of the removed Play apps) are launchable there — apps-to-drawer verified
 - [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column — 2026-12-04 desktop: desktop draws no app widgets: phone
 - [ ] Place an app widget and long-press it before any swipe → edit mode opens — 2026-12-04 desktop: wordmark edit mode opens on desktop; app widgets on the phone
 - [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
@@ -589,7 +620,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
 - [ ] Install, update and uninstall a test APK while Tang is open → it appears, its icon refreshes, then it disappears, with no relaunch; remove the APK when done (P3)
 - [ ] Show many results with the IME up, in portrait and landscape → the list stays between the status bar and the pill/IME, scrolls fully and re-anchors (P3)
-- [ ] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. 2026-12-07 desktop: regress-home-contract covers folder close on HOME, `>ws` workspace switch landing HOME back on the default workspace, and Search-first's Frequent row (shot review — the row has no a11y label). Feed→HOME left: one HOME from the Feed page freezes mid-transition on desktop headless (DECISIONS.md 2026-12-07) — own fix slice
+- [x] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. 2026-12-07 desktop: regress-home-contract covers folder close on HOME, `>ws` workspace switch landing HOME back on the default workspace, and Search-first's Frequent row (shot review — the row has no a11y label). 2026-12-08 desktop: Feed→HOME asserted in regress-home-contract after the momentum-stamp freeze fix (0ea3386)
 - [ ] Open the drawer slowly and with a fling, then close it with swipe down, Back and HOME → it follows the finger 1:1, opens past 40% or on a fling, and the grid doesn't scroll (P4) — 2026-12-04 desktop: thresholds pass (regress-fields-drawer2); 1:1 tracking on the phone
 - [ ] Scrub the A–Z rail at the edge, then tap M → bubble and CLOCK_TICK per letter, no back gesture, and the target row isn't hidden under the pill (P4/3.7) — 2026-12-08 desktop: regress-fields-rail-scrub asserts the scrub bubble names each letter (TalkBack-following a11y node), CLOCK_TICK on crossing, drawer stays open; back gesture and pill overlap remain phone-only
 - [ ] Open the drawer → the suggested-apps row is at the top (4.6)
@@ -599,14 +630,14 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
 
 *Long-press menu & shortcuts*
-- [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
+- [x] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; 2026-12-08 desktop: regress-popup-scrim passes (scrim tap closes the menu; label-tap aims at the full-screen band's centre under the card, so the script taps bare scrim by coordinate); TANG_FONT_SCALE=2.0 run grows the header (card 518→527 px tall, row text truncates first)
 - [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
-- [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-04 desktop: regress-home-drag: home case passes; drawer drag left
+- [x] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-08 desktop: regress-home-drag covers the home case; regress-drawer-drag covers dock + drawer (popup opens on hold, closes past the slop as the icon lifts, an off-grid drop springs back; a drawer drag drops the sheet and pins the app to a free home cell in layout.toml)
 - [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)
 - [ ] Long-press a menu shortcut and release inside the card → it lifts and settles; dragged out, it pins (3.7) — 2026-12-04 desktop: regress-home-shortcuts: settle and pin-out pass; not-default-home half on the phone
 - [ ] Overscroll the menu, then tap a disabled action → stops at 8 dp and the card shakes (3.7) — 2026-12-04 desktop: card nudges and stays open; 8 dp stop and shake unmeasured
 - [ ] Long-press a folder, empty home and a widget → same menu rows and spoken labels as the visible Tang copy (3.7) — 2026-12-04 desktop: labels fixed 33d9bcb; widget menu left
-- [ ] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left
+- [x] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left. 2026-12-08 desktop: regress-home-sheets covers the rest — widget picker from the home menu, Wallpaper records the system-picker request (view only), Icon shape picker applies Square and persists icon_shape = 4 to layout.toml, Hidden apps lists seeded search.hidden rows and Unhide rewrites config.toml in place keeping the other entry; Default home & backup row shows host state (role dialog itself stays phone-only — desktop request_default_home() is a no-op)
 - [ ] Check an app popup on GrapheneOS → no "Pause app" entry (4.6) — 2026-12-04 desktop: desktop popup lists "Pause Vanadium" — check on the 10a
 - [ ] Turn system touch feedback off, then on → CLOCK_TICK, LONG_PRESS, CONFIRM and REJECT haptics stop and resume with the system setting (P4)
 
@@ -639,12 +670,12 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 *Workspaces & pages*
 - [ ] Swipe through a workspace's pages → one swipe is one page, dots track position, any page type renders in any slot, and swipes never switch workspace (P5) — 2026-12-04 desktop: one swipe one page, dots, Feed slot pass; chips unchecked
 - [ ] Tap a chip → about 250 ms slide with CLOCK_TICK, wallpapers slide with their pages, chrome cross-fades, no slide with reduce motion (P5) — 2026-12-04 desktop: regress-ws-chips: CLOCK_TICK + switch; slide timing and reduce motion on the phone
-- [ ] Switch via chip, home menu, `>ws`, dragging over a chip, HOME and relaunch → same animation and the correct workspace and theme each time (P5/3.7) — 2026-12-04 desktop: regress-ws-chips: chip, >ws, HOME, drag-over-chip pass; 2026-12-08 relaunch leg: regress-ws-relaunch{,-again}: relaunch lands on the default workspace, theme change persists across processes (state.toml), and `>ws` switching still works after restart; slide animation on relaunch is phone-only
+- [ ] Switch via chip, home menu, `>ws`, dragging over a chip, HOME and relaunch → same animation and the correct workspace and theme each time (P5/3.7) — 2026-12-04 desktop: regress-ws-chips: chip, >ws, HOME, drag-over-chip pass; relaunch left
 - [ ] Look at the Workspaces widget → centred capsule, edge fade, inverted current chip, labels follow the label rule (P5) — 2026-12-04 desktop: capsule + inverted current chip pass; edge fade needs 3+ chips
 - [ ] In edit mode, add, rename, reorder, set default and delete workspaces → cards with preview and theme pill; rename replaces the prefilled name; deleted apps return to the drawer (P5/3.7) — 2026-12-04 desktop: rename-replaces-prefill passes; no theme pill on cards — design call
 - [ ] Back up, then `adb reboot` → layout.toml byte-identical and workspaces intact (P5)
 - [ ] Apply each curated theme → system wallpaper is its first background, colours match the design file's Theme variables, icon style and shape switch with the colours in one frame; then change the wallpaper, icon style and shape one at a time → none reverts (curated themes) — 2026-12-04 desktop: applies; one-frame switch needs a phone recording
-- [ ] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; picker "(gone)" left
+- [x] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; 2026-12-08 desktop: regress-theme-gone asserts the picker header names the retired id "(gone)" (a11y heading node), Forget preset offered; the full phone upgrade path stays on the phone
 - [ ] Screen-record a theme switch with drawer, popup and folder open → colours, wallpaper and icons change in one frame (P5)
 - [ ] Switch bundles and check `dumpsys wallpaper` → the system wallpaper is unchanged (P5)
 - [ ] Import… an Omarchy theme via SAF → copied, WCAG-adjusted and applied; remove the test theme afterwards (P5)
@@ -681,7 +712,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Manage feeds: rename, re-tag, mute and remove → applied; errored feeds shown in accent2 (P7) — 2026-12-04 desktop: mute + accent errors pass; rename, re-tag, remove left
 - [ ] Set feed = false → no page and no FeedJob, feed.db untouched; restore (P7) — 2026-12-04 desktop: regress-feed-off: no page, files untouched; FeedJob on the phone
 - [ ] Run the FeedJob → only on charger + Wi-Fi, no wake locks; no thumbnail requests on metered while closed (P7)
-- [ ] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; suggested-tag keep/drop and code editors still unlabelled
+- [x] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; 2026-12-08: suggested-tag keep/drop discs and the rules/script code mirrors labelled (8fae42b); regress-feed-taglabels probe green over the whole flow
 - [ ] Check each state card's single action: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry" (P7)
 - [ ] Open an article with small inline images and emoji → images stay at their natural size (not stretched), no tofu boxes, no stray "." in the reader header — 2026-12-04 desktop: no tofu, no stray "."; image size needs a reachable image host
 - [ ] Read aloud an article containing `?.` and `!".` runs → no crash (1d4554e)

@@ -1,9 +1,8 @@
 # Phase 8 line-204 HOME contract (desktop): a folder closes on HOME, `>ws`
 # lands on the workspace and HOME returns to the default workspace's home
 # page, a second HOME is a no-op, and Search-first's Frequent row shows on
-# HOME. Feed→HOME is NOT asserted here: on desktop headless one HOME from
-# the Feed page leaves a frozen mid-transition frame (see DECISIONS.md);
-# that needs its own fix slice.
+# HOME. Feed→HOME is asserted too since the momentum-stamp freeze fix
+# (0ea3386): one HOME from the Feed page lands back on the grid.
 # Run against a data dir seeded with this layout:
 #   mkdir -p DIR/files && cp scripts/desktop/home-contract.layout.toml DIR/files/layout.toml
 #   ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-home-contract.toml
@@ -59,7 +58,41 @@ expect_text = "Folder, Tools"
 expect_no_text = "Rename Tools"
 shot = "hc-second-home"
 
+# Feed→HOME: swipe to the Feed page, then one HOME lands back on the default
+# workspace's grid. The pre-fix frozen mid-transition frame lost the a11y
+# grid nodes entirely, so this expect_text is the freeze detector.
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 1500
+expect_text = "Page 1 of 2, Feed"
+shot = "hc-feed"
+
+[[step]]
+key = "home"
+wait = 4000
+expect_text = "Folder, Tools"
+dump = true
+shot = "hc-home-after-feed"
+
 # Search-first on (Settings → Drawer & search): HOME shows the Frequent row.
+# Feed→HOME (freeze regression): swipe into the Feed page so the swipe's
+# momentum tail is live when HOME lands, wait well past the old freeze window,
+# then assert we are back on the grid.
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 1500
+expect_text = "Page 1 of 2, Feed"
+shot = "hc-feed"
+
+[[step]]
+key = "home"
+wait = 4000
+expect_text = "Folder, Tools"
+dump = true
+shot = "hc-after-feed-home"
+
 [[step]]
 long_press = [205, 450]
 wait = 1000

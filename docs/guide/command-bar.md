@@ -61,8 +61,8 @@ for the dock.
 
 ## How results are ranked
 
-- **Labels** match by word-prefix chunks, so initials work ("gfi" finds
-  *Google Fi*). Words typed out of order still match, with a small penalty.
+- **Labels** match by word-prefix chunks, so initials work ("orma" finds
+  *Organic Maps*). Words typed out of order still match, with a small penalty.
 - **Typos**: from 3 characters, a fuzzy fallback catches them. The match must
   start at a word start and allows at most one gap.
 - **Keywords** come from these sources:
