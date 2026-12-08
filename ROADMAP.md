@@ -362,7 +362,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Soft seams: better sources fade in over a 28 px feather; edges with nothing below fade to clear
 - [x] Animation: motion-tracked morph between frames; the first forecast hour eases from extrapolated radar into HRRR (no jump at "now")
 - [x] Snow drawn in its own themed colours where the source flags it
-- [ ] Motion tracking across tile borders
+- [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
 - [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.

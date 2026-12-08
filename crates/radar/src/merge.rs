@@ -8,6 +8,7 @@
 use crate::http::Fetch;
 use crate::sources::{Frame, Kind, Source};
 use crate::{blend, motion, Tile};
+use crate::motion::Flow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -182,6 +183,30 @@ impl Radar {
     /// morphs along the echoes' motion instead of cross-fading, and the first forecast
     /// hour eases from the extrapolated last radar frame into a model forecast (HRRR),
     /// so the loop never jumps at "now".
+    /// Like [`motion::flow`] but builds a [`motion::Neighbourhood`] for `b` from
+    /// cached adjacent tiles in the same slot, so edge-block matching sees past
+    /// the tile border.  Falls back to [`motion::flow`] when no neighbours are cached.
+    fn flow_with_neighbours(&self, a: &Tile, b: &Tile, tl: &Timeline, b_slot: usize, z: u8, x: u32, y: u32) -> Flow {
+        let bk = slot_key(tl, b_slot);
+        let slots = self.slots.lock().unwrap();
+        let left = if x > 0 { slots.get(&(bk, z, x - 1, y)) } else { None };
+        let right = slots.get(&(bk, z, x + 1, y));
+        let up = if y > 0 { slots.get(&(bk, z, x, y - 1)) } else { None };
+        let down = slots.get(&(bk, z, x, y + 1));
+        if left.is_none() && right.is_none() && up.is_none() && down.is_none() {
+            drop(slots);
+            return motion::flow(a, b);
+        }
+        let mut hood = motion::Neighbourhood::new(b);
+        if let Some(t) = left { hood = hood.with_left(t); }
+        if let Some(t) = right { hood = hood.with_right(t); }
+        if let Some(t) = up { hood = hood.with_up(t); }
+        if let Some(t) = down { hood = hood.with_down(t); }
+        let f = motion::flow_stitched(a, &hood);
+        drop(slots);
+        f
+    }
+
     pub fn frame(&self, tl: &Timeline, pos: f32, z: u8, x: u32, y: u32) -> Tile {
         let n = tl.slots.len();
         if n == 0 { return Tile::empty(z, x, y) }
@@ -194,7 +219,7 @@ impl Radar {
         let key = (slot_key(tl, i) ^ slot_key(tl, i + 1).rotate_left(1), z, x, y);
         let cached = self.flows.lock().unwrap().get(&key).cloned();
         let flow = cached.unwrap_or_else(|| {
-            let f = motion::flow(&a, &b);
+            let f = self.flow_with_neighbours(&a, &b, tl, i + 1, z, x, y);
             let mut c = self.flows.lock().unwrap();
             if c.len() >= SLOT_CAP { c.clear() }
             c.insert(key, f.clone());
@@ -217,7 +242,7 @@ impl Radar {
                 let prev = self.slot_tile(tl, tl.now_index - 2, z, x, y);
                 let obs = self.slot_tile(tl, tl.now_index - 1, z, x, y);
                 let step = (last.time - tl.slots[tl.now_index - 2].time).max(1) as f32;
-                let flow = motion::flow(&prev, &obs);
+                let flow = self.flow_with_neighbours(&prev, &obs, tl, tl.now_index - 1, z, x, y);
                 let ext = motion::advect(&obs, &flow, lead / step);
                 t = blend::mix(&ext, &t, blend::smooth(lead / HANDOFF_SECS));
             }

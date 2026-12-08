@@ -207,3 +207,33 @@ stranded rows after release) may be real desktop behaviour worth a look — if i
 reproduces on the phone it is parity-relevant. Needs a deterministic repro before
 it counts as a bug; the synthetic-id fixture (`com.test.appNN` → `AppNN`) and this
 entry are the starting point.
+
+## 2026-12-08 — Motion tracking across tile borders (radar-tile-motions)
+
+1. **Design choice: neighbour-aware pixel access in `flow_stitched`** instead of
+   post-hoc edge blending. A `Neighbourhood` struct holds references to up to four
+   same-zoom adjacent tiles (left, right, up, down); `flow_stitched` routes
+   out-of-centre-tile pixel lookups to the correct neighbour. This keeps the SAD
+   block-matching algorithm identical across the whole stitched canvas, so edge
+   blocks see the same data as their counterpart across the border. Post-hoc
+   reconciliation (blending edge vectors after independent per-tile flow) was
+   rejected because it can average two wrong vectors into one still-wrong vector.
+
+2. **API shape: backward-compatible `flow()` + new `flow_stitched()`.** Existing
+   callers that cannot supply neighbours (`motion::flow` used in isolation) stay
+   unchanged. `merge.rs`'s `flow_with_neighbours` helper looks up cached neighbour
+   tiles from the `slots` cache and builds a `Neighbourhood`; when none are cached
+   it falls back to the old `flow()`. This is zero-cost when the viewport only shows
+   one tile.
+
+3. **Tolerance values**: the consistency test asserts vectors agree within 1.0 px,
+   matching the existing `tracks_a_moving_storm` tolerance. `flow_stitched` passes
+   this; the isolated `flow()` produces vectors differing by 3 px (1 vs 4 in x) for
+   the same physical motion.
+
+4. **No diagonal neighbours.** Corners where both x and y are out of bounds (a block
+   centred near the corner of a tile) still read as 0, matching the old isolated
+   behaviour. In practice the 12 px search radius means a block centre ≥12 px from
+   the corner never needs diagonals; blocks closer than that are edge cases that
+   produce a slightly biased vector on both sides, which is still far better than
+   today's wholesale border bias.
