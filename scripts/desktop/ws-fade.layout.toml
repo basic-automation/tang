@@ -1,0 +1,76 @@
+# Seed for regress-ws-fade.toml: three workspaces (the long third name forces
+# the Workspaces widget's chip row past its cols=2 width so the edge fades
+# draw) and nothing else on the grid, so the shot shows the widget cleanly.
+schema = 3
+columns = 5
+seeded = true
+stack_placed = true
+bottom_fitted = true
+top_anchored = true
+
+[home]
+haptics = true
+swipe_drawer = true
+rail = true
+icon_shape = 2
+add_new_apps = true
+swipe_down_notifications = true
+wordmark_rows = 0
+allow_rotation = false
+lowdown = false
+feed = true
+labels = false
+drawer_labels = true
+
+[[workspace]]
+id = "home"
+name = "Home"
+order = 0
+default = true
+theme = "default"
+home_page = 0
+
+[[workspace.page]]
+id = "home"
+kind = "grid"
+
+[[workspace]]
+id = "work"
+name = "Work"
+order = 1
+default = false
+theme = "default"
+home_page = 0
+
+[[workspace.page]]
+id = "work-1"
+kind = "grid"
+
+[[workspace]]
+id = "groceries"
+name = "Groceries and Errands"
+order = 2
+default = false
+theme = "default"
+home_page = 0
+
+[[workspace.page]]
+id = "groceries-1"
+kind = "grid"
+
+[[widget]]
+id = -3
+provider = "tang:workspaces"
+rows = 1
+min_rows = 1
+cols = 2
+page = "home"
+
+[widget.at]
+row = 1
+col = 0
+
+[weather]
+enabled = false
+place = ""
+lat = 0.0

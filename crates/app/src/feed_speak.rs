@@ -58,7 +58,8 @@ struct Dl { done: AtomicU64, cancel: AtomicBool, result: Mutex<Option<Result<(),
 
 fn feed_dir() -> std::path::PathBuf { br::dir(&actions::files_dir()) }
 fn resume_key(feed_url: &str, key: &str) -> String { format!("{feed_url}\u{1f}{key}") }
-fn rate_label(r: f32) -> String { format!("{}x", (r * 100.0).round() / 100.0) }
+// A speed saved before the 3x cap reads (and plays) as 3x.
+fn rate_label(r: f32) -> String { format!("{}x", (r.min(3.0) * 100.0).round() / 100.0) }
 
 
 impl SpeakUi {
@@ -153,7 +154,7 @@ impl LauncherView {
                 let Some(s) = self.feed.speak.script.clone() else { return };
                 let chunks: Vec<String> = s.chunks.iter().map(|c| c.text.clone()).collect();
                 let name = self.feed.speak.key.as_ref().map(|(f, _)| self.feed_subs().iter().find(|s| s.url == *f).map(|s| s.title.clone()).unwrap_or_else(|| host_of(f))).unwrap_or_default();
-                let (rate, mut voice, title) = (self.feed.prefs.read_rate, self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
+                let (rate, mut voice, title) = (self.feed.prefs.read_rate.min(3.0), self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
                 if voice.starts_with(sp::TANG_PREFIX) && !sp::voice_installed(&feed_dir()) { voice.clear() }
                 send(move || { eng::start(&chunks, i, rate, &voice, &title, &name); });
             }
@@ -411,7 +412,7 @@ impl LauncherView {
 
     /// Slider (and anything else) setting the read-aloud speed.
     pub(crate) fn feed_set_read_rate(&mut self, r: f32, cx: &mut Context<Self>) {
-        self.feed.prefs.read_rate = r.clamp(0.1, 4.0);
+        self.feed.prefs.read_rate = r.clamp(0.1, 3.0);
         self.feed_save_prefs();
         self.feed_speak_cmd(|p| p.rate_changed(), cx);
     }
@@ -492,7 +493,7 @@ impl LauncherView {
             );
         }
         let mut d = d
-            .child(self.slider(crate::ui::SliderKey::ReadRate, crate::ui::RATE_MIN_TENTHS, crate::ui::RATE_MAX_TENTHS, crate::ui::rate_tenths(p.read_rate), "Reading speed", "0.1x to 4x · the player changes this same one", cx))
+            .child(self.slider(crate::ui::SliderKey::ReadRate, crate::ui::RATE_MIN_TENTHS, crate::ui::RATE_MAX_TENTHS, crate::ui::rate_tenths(p.read_rate), "Reading speed", "0.1x to 3x · the player changes this same one", cx))
             .child(self.sheet_row(t, "fra-code", "Read code blocks aloud".into(), "Off: skips them with a short cue".into(), false).child(self.toggle_view("feed-read-code", p.read_code))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.read_code = !v.feed.prefs.read_code; v.feed_save_prefs(); cx.notify(); })));
         if let Some(e) = self.feed.speak.err.clone().or(self.feed.speak.dl_err.clone()) {
@@ -517,12 +518,6 @@ impl LauncherView {
                 .into_any_element();
         }
         if sp::voice_installed(&feed_dir()) {
-            // Installed before the fast voice shipped: offer just the missing part (the fetch skips files already there).
-            let d = if sp::kitten_installed(&feed_dir()) { d } else {
-                let kb: u64 = sp::KITTEN_FILES.iter().map(|f| f.bytes).sum();
-                d.child(self.sheet_button(t, "fra-kitten-get", format!("Get the fast voice for 1.75x and up ({}, Wi-Fi only)", mb(kb)))
-                    .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_download(cx); cx.notify(); })))
-            };
             d.child(self.sheet_row(t, "fra-tang-del", "Delete the Tang voice".into(), format!("Installed, {} · back to the phone voice", mb(total)), false)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err();

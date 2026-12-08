@@ -1,0 +1,40 @@
+# ROADMAP 4.5 Stage 3 (desktop part): release a dragged app DIRECTLY on
+# another app's icon — no hover wait — and the two merge into a category
+# folder ("The Gang" when neither manifest carries a Category keyword, as in
+# this fixture). The target cell becomes the folder tile; the source cell is
+# gone; layout.toml keeps the new folder with both apps.
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-drop-merge.toml
+[[step]]
+wait = 2500
+expect_text = "Firefox"
+shot = "before"
+dump = true
+# Lift Firefox (row 4, col 4 ≈ 357,318) and release right on Element
+# (row 4, col 1 ≈ 130,318) without resting on it.
+[[step]]
+drag = [357, 318, 240, 318]
+hold = 700
+ms = 300
+release = false
+wait = 300
+[[step]]
+move_held = [130, 318]
+ms = 120
+wait = 150
+shot = "over-element"
+[[step]]
+release_at = [130, 318]
+ms = 16
+wait = 900
+shot = "merged"
+# The merged tile replaces Element's cell: a 2-app "The Gang" folder.
+expect_text = "Folder, The Gang, 2 apps"
+dump = true
+[[step]]
+# Firefox's own cell is gone — no lone icon left behind on the grid.
+expect_no_text = "Firefox"
+[[step]]
+key = "back"
+wait = 400
+expect_file = ["layout.toml", "name = \"The Gang\""]

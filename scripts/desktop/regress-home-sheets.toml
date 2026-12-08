@@ -1,0 +1,94 @@
+# Regression (ROADMAP: long-press empty home → Widgets, Wallpaper & style (view only),
+# Icon shape and Home settings). Covers the four entries 8c3cae5 left: the widget
+# picker opens from the home menu; Settings › Look & theme › Wallpaper records the
+# system-picker request; Icon shape opens the shape/{n} picker and applying Square writes
+# icon_shape = 4 to layout.toml; Settings › Hidden apps lists search.hidden rows and
+# Unhide removes one (config.toml rewritten in place, the other kept); Settings ›
+# Default home & backup shows the default-home row (the role dialog itself is
+# phone-only — desktop request_default_home() is a no-op).
+# Sections navigate with "Back to settings" between them.
+# Prep: d=/tmp/tang-data-homesheets; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   printf '[search]\nhidden = ["thang.one", "thang.two"]\n' > $d/files/config.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-sheets.toml --shots /tmp/homesheets-shots
+[[step]]
+wait = 2500
+shot = "home"
+# Home menu: the Widgets entry opens the picker.
+[[step]]
+long_press = [205, 600]
+wait = 1000
+dump = true
+[[step]]
+tap = "Widgets"
+wait = 1500
+expect_text = "The Lowdown"
+dump = true
+shot = "widget-picker"
+[[step]]
+key = "back"
+wait = 1200
+[[step]]
+# Settings opens from the same menu.
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+dump = true
+shot = "settings-sections"
+[[step]]
+# Look & theme: Wallpaper records the system-picker request (host log), view only.
+tap = "Look & theme"
+wait = 1200
+expect_text = "Icon shape"
+dump = true
+shot = "look"
+[[step]]
+tap = "Wallpaper"
+wait = 900
+expect_log = "open wallpaper picker"
+[[step]]
+# Icon shape opens the shape/{n} picker; Square is index 4.
+tap = "Icon shape"
+wait = 1200
+expect_text = "Square"
+dump = true
+shot = "shape-picker"
+[[step]]
+tap = "Square"
+wait = 1000
+expect_file = ["layout.toml", "icon_shape = 4"]
+shot = "shape-applied"
+[[step]]
+tap = "Back to settings"
+wait = 1200
+[[step]]
+# Hidden apps: the two seeded search.hidden entries list as Unhide rows.
+tap = "Hidden apps"
+wait = 1200
+expect_text = "Unhide thang.one"
+dump = true
+shot = "hidden-apps"
+[[step]]
+tap = "Unhide thang.one"
+wait = 1000
+expect_no_text = "Unhide thang.one"
+expect_text = "Unhide thang.two"
+expect_file = ["config.toml", "thang.two"]
+shot = "unhidden"
+[[step]]
+tap = "Back to settings"
+wait = 1200
+[[step]]
+# Default home & backup: the default-home row shows its state (role dialog itself
+# is phone-only — desktop request_default_home() is a no-op, host is_default_home()
+# is true).
+tap = "Default home & backup"
+wait = 1200
+expect_text = "Set Tang as default home"
+dump = true
+shot = "system-default"
+[[step]]
+key = "home"
+wait = 1500
