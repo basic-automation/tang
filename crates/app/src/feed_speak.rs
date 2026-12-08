@@ -518,12 +518,6 @@ impl LauncherView {
                 .into_any_element();
         }
         if sp::voice_installed(&feed_dir()) {
-            // Installed before the fast voice shipped: offer just the missing part (the fetch skips files already there).
-            let d = if sp::kitten_installed(&feed_dir()) { d } else {
-                let kb: u64 = sp::KITTEN_FILES.iter().map(|f| f.bytes).sum();
-                d.child(self.sheet_button(t, "fra-kitten-get", format!("Get the fast voice for 1.75x and up ({}, Wi-Fi only)", mb(kb)))
-                    .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_download(cx); cx.notify(); })))
-            };
             d.child(self.sheet_row(t, "fra-tang-del", "Delete the Tang voice".into(), format!("Installed, {} · back to the phone voice", mb(total)), false)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err();

@@ -106,21 +106,9 @@ final class ReadAloud {
     private static long framesQueued;
     private static Thread synthT, writeT;
 
-    /** Tang voice tiers by speed: Kokoro (best) while the phone keeps up, Kitten (several
-     *  times cheaper) above that, the phone's own TTS past what either can make in time. */
-    private static final float KOKORO_MAX_RATE = 3.0f, KITTEN_MAX_RATE = 3.0f, KITTEN_SYNTH_SPEED = 1.5f,
-        KITTEN_PACE_F = 1.1f, KITTEN_PACE_M = 0.62f;
-    private static boolean kittenReady() { return ctx != null && new java.io.File(ctx.getFilesDir(), "feed/kitten/kitten.onnx").exists(); }
-    private static boolean tangMode() {
-        return voiceId.startsWith("tang:") && rate <= KITTEN_MAX_RATE && (rate <= KOKORO_MAX_RATE || kittenReady());
-    }
-    /** The engine voice for this rate: "tang:af_heart" or Kitten's matching voice. */
-    private static String engineVoice() {
-        if (rate <= KOKORO_MAX_RATE) return voiceId;
-        String name = voiceId.substring("tang:".length());
-        boolean male = name.length() > 1 && name.charAt(1) == 'm';
-        return male ? "kitten:expr-voice-2-m" : "kitten:expr-voice-2-f";
-    }
+    /** Tang voice (Kokoro) for "tang:" voices at every speed up to MAX_RATE; others use the phone's TTS. */
+    private static boolean tangMode() { return voiceId.startsWith("tang:"); }
+    private static String engineVoice() { return voiceId; }
 
     private static void pcmStop() {
         // Retire the old synth workers too: without this a restart (speed, voice, jump) left
@@ -144,16 +132,11 @@ final class ReadAloud {
         // One synth speed per engine, whatever the reading speed: the speed itself comes from
         // the track's pitch-keeping stretch, so a speed change never re-makes speech.
         // Past MAX_STRETCH the voice makes the rest itself, so only those speeds re-make speech.
-        float base = voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : KOKORO_SYNTH_SPEED;
-        return Math.max(base, sp / MAX_STRETCH);
+        return Math.max(KOKORO_SYNTH_SPEED, sp / MAX_STRETCH);
     }
 
     private static float stretchFor(String voice, float sp, float synthSp) {
-        // Kitten's own pace isn't Kokoro's: at its synth speed 1.5 the female voice takes ~1.1x
-        // as long as Kokoro (af_heart) at 1x and the male ~0.62x (am_michael), measured on the
-        // same text. Stretch by that so "3x" means three times the 1x the reader just heard.
-        if (!voice.startsWith("kitten:")) return sp / synthSp;
-        return sp * (voice.endsWith("-m") ? KITTEN_PACE_M : KITTEN_PACE_F) * KITTEN_SYNTH_SPEED / synthSp;
+        return sp / synthSp;
     }
 
     /** A speed change that keeps the synth speed: retune the playing track, keep everything

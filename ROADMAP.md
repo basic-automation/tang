@@ -534,7 +534,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Design shared layers, written up here before any code moves:
   - **Net:** one HTTP client and cache (ETags, size limits, Wi-Fi-only rules, offline behaviour, the on-device rule), used by feed, weather, radar and model downloads.
   - **Jobs:** one scheduler for background work (refresh, indexing, downloads) with priorities, cancellation, charging and idle conditions, and progress the UI can show.
-  - **Models:** one runtime for every on-device model (Kokoro, Kitten, smart topics, later speech-to-text and chat), following Phase 17's decision; pinned downloads with SHA-256 in one place.
+  - **Models:** one runtime for every on-device model (Kokoro, smart topics, later speech-to-text and chat), following Phase 17's decision; pinned downloads with SHA-256 in one place.
   - **Storage:** one database layer and migrations, following Phase 19's Turso and WeftDB choice; one place for files and backups.
   - **Bridge:** typed JNI calls generated or wrapped once, with one rule for which thread calls what.
   - **Log:** one structured log (today's `flog` CSVs) with levels and size limits.
