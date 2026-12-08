@@ -44,7 +44,7 @@ impl Lexicon {
             }
         }
         if let Some(p) = self.get(w) { return p }
-        if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&number_words(w)) }
+        if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&year_words(w).unwrap_or_else(|| number_words(w))) }
         let low = w.to_lowercase();
         // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
         for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
@@ -149,6 +149,19 @@ fn suffix_sound(stem: &str, add: &'static str) -> &'static str {
     }
 }
 
+/// A bare four-digit run from 1100 to 2099 read as a year: "1970" → "nineteen seventy",
+/// "1905" → "nineteen oh five", "1900" → "nineteen hundred", "2005" → "two thousand five",
+/// "2026" → "twenty twenty six". Quantities are usually written with a comma ("1,970").
+pub fn year_words(d: &str) -> Option<String> {
+    if d.len() != 4 || d.starts_with('0') { return None }
+    let n: u64 = d.parse().ok()?;
+    if !(1100..=2099).contains(&n) { return None }
+    let (hi, lo) = (n / 100, n % 100);
+    if (2000..2010).contains(&n) { return Some(number_words(d)) }
+    let hi = number_words(&hi.to_string());
+    Some(match lo { 0 => format!("{hi} hundred"), 1..=9 => format!("{hi} oh {}", number_words(&lo.to_string())), _ => format!("{hi} {}", number_words(&lo.to_string())) })
+}
+
 /// Plain English for a digit run (0 to 999 999 999 999); longer runs read digit by digit.
 pub fn number_words(d: &str) -> String {
     const ONES: [&str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
@@ -244,6 +257,10 @@ mod tests {
         assert_eq!(number_words("2026"), "two thousand twenty six");
         assert_eq!(number_words("1000000"), "one million");
         assert_eq!(number_words("007"), "zero zero seven");
+        for (y, w) in [("1970", "nineteen seventy"), ("1905", "nineteen oh five"), ("1900", "nineteen hundred"), ("2005", "two thousand five"), ("2000", "two thousand"), ("2026", "twenty twenty six"), ("1492", "fourteen ninety two")] {
+            assert_eq!(year_words(y).as_deref(), Some(w));
+        }
+        for q in ["999", "3000", "0970", "12345"] { assert_eq!(year_words(q), None) }
     }
 
     #[test]
