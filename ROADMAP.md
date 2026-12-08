@@ -681,7 +681,7 @@ Run the full suite before each release. After any change, run the areas that cha
 
 **Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
 
-## Phase 19 — Onboarding wizard
+## Phase 20 — Onboarding wizard
 
 **Goal:** a full first-run wizard that takes a new user from install to a Tang set up their way: default launcher, permissions, look, layout, pages and on-device features. It can be re-run any time from settings, and after an update it shows only what's new (user, 2026-12-07).
 
@@ -762,7 +762,7 @@ Run the full suite before each release. After any change, run the areas that cha
 
 **Exit:** on the 10a, a fresh install reaches a fully set-up home through the wizard in a few minutes; every step can be skipped, revisited and re-run; refusing any permission never breaks setup.
 
-## Phase 20 — Refactor: clean code, strict lints, a general back end, then Tang 2.0
+## Phase 21 — Refactor: clean code, strict lints, a general back end, then Tang 2.0
 
 **Goal:** zero errors and warnings with `clippy::all`, `clippy::pedantic` and `clippy::nursery` set to deny; tidy, reusable front-end components; and a back end redesigned as a whole around shared, general pieces, using a Tokio multi-threaded runtime, Rayon, SIMD and inline assembly where measurements show they help. It ends with the Tang 2.0 release (user, 2026-12-07).
 
@@ -798,7 +798,7 @@ Run the full suite before each release. After any change, run the areas that cha
   - **Net:** one HTTP client and cache (ETags, size limits, Wi-Fi-only rules, offline behaviour, the on-device rule), used by feed, weather, radar and model downloads.
   - **Jobs:** one scheduler for background work (refresh, indexing, downloads) with priorities, cancellation, charging and idle conditions, and progress the UI can show.
   - **Models:** one runtime for every on-device model (Kokoro, Kitten, smart topics, later speech-to-text and chat), following Phase 17's decision; pinned downloads with SHA-256 in one place.
-  - **Storage:** one database layer and migrations, following Phase 18's Turso and WeftDB choice; one place for files and backups.
+  - **Storage:** one database layer and migrations, following Phase 19's Turso and WeftDB choice; one place for files and backups.
   - **Bridge:** typed JNI calls generated or wrapped once, with one rule for which thread calls what.
   - **Log:** one structured log (today's `flog` CSVs) with levels and size limits.
 - [ ] Generalize where several features do the same thing: page types share a trait for state, settings and lifecycle; downloads share one installer; caches share one eviction policy.
