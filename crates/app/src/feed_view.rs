@@ -474,6 +474,7 @@ impl LauncherView {
             flog::init(files.join("feed-log.csv"), "ui");
             match Engine::open(&br::dir(&files)) {
                 Ok(e) => {
+                    tang_feed::speak::drop_legacy(&br::dir(&files));
                     self.feed.prefs_page = self.pager_state().1;
                     self.feed.prefs = Prefs::load_for(&e.store, &self.feed.prefs_page);
                     if self.feed.prefs.smart_topics { br::configure_smart_job(true) }

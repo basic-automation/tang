@@ -621,7 +621,7 @@ struct HomeMenu {
 
 /// Read-aloud speed bounds for the slider: 0.1x … 4x by tenths (user, 2026-11-30).
 pub(crate) const RATE_MIN_TENTHS: u32 = 1;
-pub(crate) const RATE_MAX_TENTHS: u32 = 40;
+pub(crate) const RATE_MAX_TENTHS: u32 = 30;
 pub(crate) fn rate_tenths(r: f32) -> u32 { ((r * 10.0).round() as u32).clamp(RATE_MIN_TENTHS, RATE_MAX_TENTHS) }
 pub(crate) fn rate_label_tenths(n: u32) -> String { format!("{:.1}x", n as f32 / 10.0) }
 
@@ -5962,6 +5962,8 @@ impl LauncherView {
                 .w(px(w))
                 .py_1()
                 .occlude()
+                // What the popup is, for TalkBack (the rows mark themselves).
+                .children(self.a11y.mark("widget-menu-pane", tang_core::a11y::Role::Pane, format!("{title}, widget menu"), 0))
                 .flex()
                 .flex_col()
                 .child(div().px_4().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child(title))
@@ -5969,12 +5971,15 @@ impl LauncherView {
                 // could overlap neighbours); it stays for the stack fallback.
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(!placed, |d| d.child(
-                    div().h(px(48.0)).px_4().flex().items_center().gap_3()
-                        .child(div().flex_1().text_color(c(t.text())).child("Size (rows)"))
+                    div().h(px(56.0)).px_4().flex().items_center().gap_3()
+                        .child(div().flex_1().min_w_0().text_color(c(t.text())).child("Size (rows)"))
                         .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                             range.map(|n| {
                                 let on = cur == n;
-                                div().id(("wm-rows", n as usize)).w(px(40.0)).h(px(32.0)).flex().items_center().justify_center()
+                                // Full 48 dp tiles like the dock-rows segments (the audit
+                                // minimum): the inset-0 node IS the hit area, no slop.
+                                div().id(("wm-rows", n as usize)).relative().flex_none().w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
+                                    .children(self.a11y.mark(format!("widget-rows/{n}"), tang_core::a11y::Role::Button, format!("Size {n} rows"), tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 }))
                                     .when(on, |d| d.bg(c(t.accent())))
                                     .text_color(c(if on { t.bg() } else { t.text() }))
                                     .child(n.to_string())
@@ -6001,19 +6006,25 @@ impl LauncherView {
                             v.widget_menu = None;
                             v.open_settings(Some(tang_core::tang_settings::Section::Lowdown));
                             cx.notify();
-                        })))
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("gl-settings", tang_core::a11y::Role::Button, "Settings", tang_core::a11y::flag::CLICKABLE)))
                     .child(popup::row(t, "gl-weather", popup::Row::new(popup::Glyph::Cloud, "Weather…"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.open_weather_sheet();
                             cx.notify();
-                        })))
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("gl-weather", tang_core::a11y::Role::Button, "Weather…", tang_core::a11y::flag::CLICKABLE)))
                     .child(popup::row(t, "gl-calendars", popup::Row::new(popup::Glyph::Calendar, "Calendars…"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.open_calendars(cx);
                             cx.notify();
-                        }))))
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("gl-calendars", tang_core::a11y::Role::Button, "Calendars…", tang_core::a11y::flag::CLICKABLE))))
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_wordmark, |d| d.child(
                     popup::row(t, "wm-edit", popup::Row::new(popup::Glyph::Keyboard, "Edit text"))
@@ -6026,7 +6037,9 @@ impl LauncherView {
                             v.editing_wordmark = true;
                             v.focus_field(FocusedField::Wordmark);
                             cx.notify();
-                        })),
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("wm-edit", tang_core::a11y::Role::Button, "Edit text", tang_core::a11y::flag::CLICKABLE)),
                 ))
                 // Deep link into the unified settings screen (Phase 8).
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
@@ -6037,7 +6050,9 @@ impl LauncherView {
                             v.widget_menu = None;
                             v.open_settings(Some(sec));
                             cx.notify();
-                        })))
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("wm-settings", tang_core::a11y::Role::Button, "Settings", tang_core::a11y::flag::CLICKABLE)))
                 })
                 .child(
                     popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Remove").danger())
@@ -6051,7 +6066,9 @@ impl LauncherView {
                                 Some(id) => v.remove_widget_with_undo(id, cx),
                             }
                             cx.notify();
-                        })),
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("wm-remove", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)),
                 )
                 .into_any_element(),
         ]

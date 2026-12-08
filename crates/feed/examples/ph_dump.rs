@@ -5,8 +5,5 @@ fn main() {
     if let Ok(b) = std::fs::read(dir.join("g2p.bin")) { lex = lex.with_g2p(tang_feed::g2p::G2p::from_bytes(&b).unwrap()) }
     let spoken = tang_feed::speak::clean(&text);
     println!("clean: {spoken}");
-    let ph = lex.phrase(&spoken); println!("ph:    {ph}"); let k = tang_feed::voice_ort::kitten_ipa(&ph); println!("kitten:{k}"); let miss: String = k.chars().filter(|c| !tang_feed::voice_ort::KITTEN_SYMBOLS.contains(*c)).collect(); println!("missing: {miss:?}");
+    let ph = lex.phrase(&spoken); println!("ph:    {ph}");
 }
-// kitten view
-#[allow(dead_code)]
-fn _k() {}

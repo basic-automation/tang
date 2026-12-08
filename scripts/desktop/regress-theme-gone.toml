@@ -1,0 +1,33 @@
+# Phase 8 regression 283 remainder: a saved look whose preset theme no longer
+# ships shows the old id as "(gone)" in the theme picker header (ROADMAP:
+# "picker '(gone)' left"). The retired curated ids are retro-stripe/outrun and
+# friends (6f5c1d3 replaced them with Stone, Wood, Steel, Craft, Tang).
+# Prep: d=/tmp/tang-data-gone; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   Seed state.toml from any run, then give ws-home its own retired-preset
+#   look (the picker resolves the workspace key, and a plain [looks.default]
+#   seed gets re-stamped with config.theme at boot):
+#     [looks.ws-home]  inherit = false
+#     [looks.ws-home.preset]  id = "retro-stripe"  (bg/fingerprint may be omitted)
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-theme-gone.toml --shots /tmp/gone-shots
+[[step]]
+wait = 2500
+shot = "home"
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1200
+dump = true
+shot = "look"
+[[step]]
+# The Theme row opens the picker (a11y HM_THEMES sheet).
+tap = "Theme,"
+wait = 1500
+expect_text = "(gone)"
+dump = true
+shot = "picker-gone"
