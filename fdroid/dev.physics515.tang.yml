@@ -1,41 +1,39 @@
-# Draft fdroiddata metadata (metadata/dev.physics515.tang.yml). Builds Tang
-# and ONNX Runtime from source (Debian's onnxruntime 1.23.2+dfsg source
-# package, SHA-256 pinned: upstream GitHub has returned 404 since ~2026-11-18); no Gradle (scripts/run.sh drives cargo-ndk,
-# aapt2, d8 and apksigner directly), so the build uses `build:` lines.
+# fdroiddata metadata (metadata/dev.physics515.tang.yml), mirrored from the
+# fdroiddata MR branch. Reproducible: F-Droid rebuilds unsigned and ships our
+# signed APK from Binaries: when the bytes match (see scripts/release.sh).
 Categories:
   - Theming
 License: MIT OR Apache-2.0
+AuthorName: foolishpupil
 SourceCode: https://github.com/basic-automation/tang
 IssueTracker: https://github.com/basic-automation/tang/issues
 
 AutoName: Tang
-Summary: Loud retro home screen for GrapheneOS, in Rust
-Description: |-
-  A Pixel-style home screen with workspaces, wallpaper-derived themes,
-  fuzzy/T9 search over apps, settings and (opt-in) contacts, an on-device
-  RSS reader and The Lowdown widget. No Play Services, no trackers.
 
 RepoType: git
 Repo: https://github.com/basic-automation/tang.git
 
 Builds:
-  - versionName: 1.0.0
-    versionCode: 1
-    commit: v1.0.0
+  - versionName: 1.0.1
+    versionCode: 2
+    commit: f0edbf98cddbdf9f0d9986ce765a0599e2f43212
     sudo:
       - apt-get update
-      - apt-get install -y cmake python3 zip curl xz-utils
+      - apt-get install -y cmake python3 zip unzip curl xz-utils ninja-build openjdk-21-jdk-headless
     output: target/apk/tang-unsigned.apk
     srclibs:
       - rustup@1.28.2
     prebuild:
-      - $$rustup$$/rustup-init.sh -y --default-toolchain stable --target aarch64-linux-android
-      - source $HOME/.cargo/env && cargo install cargo-ndk --locked
+      - $$rustup$$/rustup-init.sh -y --default-toolchain 1.99.0 --target aarch64-linux-android
+      - source $HOME/.cargo/env && cargo install cargo-ndk --version 4.1.2 --locked
     build:
-      - source $HOME/.cargo/env
-      - scripts/build-onnxruntime.sh $PWD/build/ort
-      - TANG_ORT_SO=$PWD/build/ort/libonnxruntime.so TANG_TARGET_DIR=$PWD/target scripts/run.sh --unsigned-apk
+      - source $HOME/.cargo/env && export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 PATH=/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH
+      - TANG_TARGET_DIR=$PWD/target scripts/run.sh --unsigned-apk
     ndk: r30
+
+AllowedAPKSigningKeys: 5a4aec24f55e0f5b5bae2dc3da5002261c3459721f42cd3cefcd568dd916b0c9
+
+Binaries: https://github.com/basic-automation/tang/releases/download/v%v/tang-%v.apk
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
