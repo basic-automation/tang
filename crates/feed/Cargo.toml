@@ -46,3 +46,7 @@ required-features = ["ort"]
 [[example]]
 name = "ph_dump"
 required-features = ["ort"]
+
+[[example]]
+name = "chunk_bench"
+required-features = ["ort"]
