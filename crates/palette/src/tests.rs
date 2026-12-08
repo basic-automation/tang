@@ -244,6 +244,30 @@ mod desktop_tests {
     }
 }
 
+/// Every keyboard label/surface pair from [`KeyboardPalette`] clears WCAG AA
+/// (>= 4.5:1) for every synthetic preset in both light and dark modes.
+#[test]
+fn keyboard_palette_key_pairs_reach_wcag_aa_for_all_presets() {
+    for h in (0..360).step_by(30) {
+        for c in [0.02, 0.12, 0.3] {
+            for mode in [Mode::Dark, Mode::Light] {
+                let palette = generate(&synthetic(h as f64, c), mode);
+                let kb = KeyboardPalette::from(palette);
+                let ctx = format!("h{} c{} {mode:?}", h, c);
+                for (pair_name, label, surface) in &kb.key_pairs() {
+                    let label_rgb = label.to_rgb();
+                    let surface_rgb = surface.to_rgb();
+                    let r = tang_theme::contrast_ratio(label_rgb, surface_rgb);
+                    assert!(
+                        r >= 4.5,
+                        "{ctx}: {pair_name} label {label} vs surface {surface} = {r:.3} (need >= 4.5)"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn mean_named_chroma(p: &Palette) -> f64 {
     let cs: Vec<f64> = p.colors().into_iter().filter(|(n, _)| NAMED.iter().any(|(m, _)| m == n)).map(|(_, c)| c.c).collect();
     cs.iter().sum::<f64>() / cs.len() as f64
