@@ -58,6 +58,11 @@ pub struct Step {
     pub expect_text: Option<String>,
     /// Fail if an on-screen node's label contains this.
     pub expect_no_text: Option<String>,
+    /// Fail unless the page dots have reached at least this page number (the
+    /// "Page N of M" node). Spring-loaded turns fire on a wall-clock cadence,
+    /// so check overhead can only make the count higher, never lower: assert a
+    /// floor, not an exact page, or the expectation races the turn alarm.
+    pub expect_page_min: Option<u32>,
     /// `["layout.toml", "needle"]`: fail unless files/<path> contains needle
     /// (what Tang persisted; read after the step's wait).
     pub expect_file: Option<[String; 2]>,
@@ -71,6 +76,18 @@ pub struct Step {
 }
 
 /// Problems [`Step::a11y_audit`] finds, one line each.
+/// The highest page number among the on-screen "Page N of M" dot nodes.
+fn max_page_shown() -> Option<u32> {
+    tang_android_bridge::a11y::nodes()
+        .into_iter()
+        .filter_map(|n| {
+            let rest = n.text.strip_prefix("Page ")?;
+            let num: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            num.parse().ok()
+        })
+        .max()
+}
+
 pub fn a11y_audit(nodes: &[tang_android_bridge::a11y::Node]) -> Vec<String> {
     const CLICK: u16 = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE;
     let click: Vec<_> = nodes.iter().filter(|n| n.flags & CLICK != 0).collect();
@@ -399,6 +416,15 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 if tang_android_bridge::a11y::find(bad).is_some() {
                     log::error!("step {i}: FAIL {bad:?} is on screen");
                     failed += 1;
+                }
+            }
+            if let Some(min) = s.expect_page_min {
+                match max_page_shown() {
+                    Some(n) if n >= min => log::info!("step {i}: ok, page dots reached {n} ≥ {min}"),
+                    seen => {
+                        log::error!("step {i}: FAIL page dots at {seen:?}, need ≥ {min}");
+                        failed += 1;
+                    }
                 }
             }
             if let Some([f, needle]) = &s.expect_file {
