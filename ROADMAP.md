@@ -683,41 +683,84 @@ Run the full suite before each release. After any change, run the areas that cha
 
 ## Phase 19 — Onboarding wizard
 
-**Goal:** a full first-run wizard that takes a new user from install to a Tang set up their way: default launcher, permissions, look, layout, pages and on-device features. It can be re-run any time from settings (user, 2026-12-07).
+**Goal:** a full first-run wizard that takes a new user from install to a Tang set up their way: default launcher, permissions, look, layout, pages and on-device features. It can be re-run any time from settings, and after an update it shows only what's new (user, 2026-12-07).
 
-**Status (2026-12-07): not started.**
+**Status (2026-12-07): designing.** Design starts in the design file (page "Onboarding"); code waits for the design.
 
 **Rules**
-- Every step can be skipped, and Back always works; skipping leaves a sensible default, and nothing is lost if the wizard is closed halfway (it resumes where it stopped).
-- Permissions are asked only on the step that needs them, with one plain sentence on why; a refusal never blocks the rest.
-- Nothing pops: steps slide in and out; theme colours come from the wallpaper chosen so far.
-- Text uses the Tang voice (-ang rhymes); buttons are literal (Next, Back, Skip, Done); every form has a visible submit button and ✓ submits.
-- Works with TalkBack and large fonts; nothing needs the network except the downloads the user picks.
+- Every step can be skipped and Back always works. Skipping leaves the default listed for that step. Closing the wizard halfway keeps what was chosen, and it resumes at that step next time.
+- Permissions are asked only on the step that needs them, after one plain sentence on why. A refusal never blocks the rest; the step shows how to grant it later.
+- Nothing pops: steps slide sideways (Back slides the other way), cards and previews animate in and out, at 120 Hz with no dropped frames.
+- Colours come from the wallpaper picked so far (Tang Light and Dark until one is picked).
+- Text uses the Tang voice (loud -ang rhymes); buttons, menus and settings rows stay literal (Next, Back, Skip, Done, Allow). Icon buttons for close and back, with literal accessibility labels.
+- Every form has a visible submit button, and ✓ on the keyboard submits.
+- On-device rule: nothing uses the network except downloads the user picks (Tang voice, models, feed sources), each with its size shown and Wi-Fi only by default.
+- Works with TalkBack, large fonts (up to 200 %), landscape and tablets, and gesture or 3-button navigation.
+
+**Frame (every step)**
+- Top: progress dots (current step filled) and a close (✕) icon button that asks "Finish later?" with Finish later / Keep going.
+- Middle: a title (Tang voice), one short line, and the step's content; long content scrolls under a fixed footer.
+- Footer: Back (text button, left), Skip (text button), Next or the step's action (filled button, right). The last step's button is Finish.
 
 **Steps**
-- [ ] **Welcome:** the Tang wordmark, one line on what Tang is, and Get started. Detect whether this is a fresh install or an update and offer only the new steps after an update.
-- [ ] **Bring your stuff:** import the home layout from the current launcher where Android allows it, or from a Tang backup file; otherwise start from a clean grid.
-- [ ] **Look:** pick a theme preset (wallpaper set, icon style, icon shape, colours), a wallpaper from it, and light, dark or auto; a live preview of home updates as they choose, and the system wallpaper is set on Done.
-- [ ] **Home and grid:** grid size, dock (a grid row on every page, like Pixel), icon labels on or off, and the command bar ("Do that thang…").
-- [ ] **Workspaces and pages:** create workspaces and choose each one's page set (Home, Feed, Recordings, Radar, Lowdown, later Chat) from page-type cards, in order.
-- [ ] **Feed:** pick topics or starter sources, or add a site or OPML file; turn on smart topics (on-device) or not.
-- [ ] **Read aloud:** pick a voice and Hear it; offer the Tang voice download (size shown, Wi-Fi only) or the phone's voice.
-- [ ] **Lowdown and weather:** choose a place (location permission, or a typed place), units, and which cards show (calendar, reminders, weather).
-- [ ] **Calls and recordings:** explain call recording and its rules, ask the needed permissions, and pick where recordings go; off by default.
-- [ ] **Notifications and gestures:** notification access for badges and the Lowdown, gesture navigation hints, swipe actions.
-- [ ] **Make Tang your home:** request the Home role (`RoleManager`); if refused, explain how to set it later, and Tang keeps working as an app.
-- [ ] **Done:** a summary of what was set, with an Edit link to each step, and a Finish button that lands on home with an animated reveal.
+1. **Welcome**
+   - The Tang wordmark animates in over the current system wallpaper; title "Welcome to Tang, let's get this thang hangin'." and one line on what Tang is (a private, on-device home screen).
+   - Buttons: Get started; Restore from backup (opens step 2 in restore mode).
+   - Detects fresh install, update, or restored data. After an update, it lists only the new steps since the version last set up ("What's new" mode) and starts there.
+2. **Bring your stuff** (default: clean grid with the apps Android suggests for the dock)
+   - Options as cards: Start fresh; Copy my current home (where the old launcher's layout can be read: Pixel Launcher and Launcher3 backups, otherwise a best guess from most-used apps); Restore a Tang backup (file picker for a Tang `.tar` or `layout.toml`).
+   - A preview of the grid that will result, before anything is applied.
+3. **Look** (default: Tang theme, auto light/dark)
+   - Theme preset cards (wallpaper set, icon style, icon shape, colours); then a wallpaper from that set; then Light, Dark or Auto.
+   - A live, scaled home preview updates as they pick; applying copies the preset's values so each part can be changed later on its own.
+   - Sets the system wallpaper on Next (there's no Tang backdrop).
+4. **Home and grid** (default: 5×5, dock on, labels on)
+   - Grid size stepper (columns × rows) with the live preview; dock on every page (a grid row, no suggestions); icon labels on or off; icon size.
+   - Command bar: on or off and its position; placeholder "Do that thang…".
+5. **Workspaces and pages** (default: one workspace, Home + Feed)
+   - Workspace list (name, wallpaper) with Add workspace; for each, a row of page slots filled from page-type cards: Home, Feed, Recordings, Radar, Lowdown, later Chat. Drag to reorder, tap ✕ to remove.
+   - Shows what each page type does in one line; page types that need a later step (Radar needs a place) are marked.
+6. **Feed** (default: off until sources are picked)
+   - Topic chips for starter sources (curated list in the repo, no tracking), Add a site (URL field, Add button), Import OPML.
+   - Smart topics: on-device on or off, with its download size if the model isn't present.
+   - Refresh: Wi-Fi only on or off, how often.
+7. **Read aloud** (default: the phone's voice)
+   - Voice list: Tang voices (with Hear it) and the phone's offline voices; the Tang voice download card (size, Wi-Fi only, progress, Cancel), including the fast voice.
+   - Reading speed slider with Hear it at that speed.
+8. **Lowdown and weather** (default: no place, so no weather)
+   - Place: Use my location (asks location permission, coarse only) or type a place (search field, ✓ submits).
+   - Units (°C/°F, km/mi, 24 h/12 h, prefilled from the phone's locale); which cards show (calendar, reminders, weather) and the permissions each needs, asked when switched on.
+9. **Calls and recordings** (default: off)
+   - Plain explanation of call recording, the law reminder, and what's stored on the phone only.
+   - Switch on → asks the needed permissions; pick where recordings go and how long they're kept.
+10. **Notifications and gestures** (default: badges off)
+    - Notification access for badges and the Lowdown (opens the system screen; the step detects the result on return).
+    - Gestures: swipe down for notifications or search, double-tap to lock (needs Accessibility, explained before opening).
+11. **Make Tang your home**
+    - Requests the Home role (`RoleManager.ROLE_HOME`); on refusal, shows how to set it from Android settings later, and Tang keeps working as an app until then.
+    - On GrapheneOS and phones without Google services, the same flow with no Play-only APIs.
+12. **Done**
+    - A summary list of what was set, each row with an Edit link back to its step; Finish lands on home with an animated reveal (the preview grows into the real home).
 
 **Build**
-- [ ] One wizard component (step list, progress dots, Back, Skip, Next) made from the shared components; steps are data, so new features add a step without new wizard code.
-- [ ] Wizard state saved after every step; a "Set up Tang again" row in settings re-runs it, keeping current choices as the defaults.
-- [ ] Design: one artboard per step in the design file, Tang Light and Dark, all states captioned.
+- [ ] Wizard component from the shared components: frame, progress dots, footer, slide transitions. Steps are data (`Step { id, title, needs, default, view }`), so a new feature adds a step without new wizard code, and "What's new" mode is the steps added since a version.
+- [ ] Wizard state in its own file, saved after every step; choices are applied at the end of each step, so closing early keeps them. Restored data skips straight to the summary.
+- [ ] Settings → "Set up Tang again" re-runs it with current choices as defaults; "Show what's new" re-runs only new steps.
+- [ ] Permission helper shared by all steps: rationale, request, result, how to grant later; never asks twice in a row after a refusal.
+- [ ] Home preview component (scaled live home) shared by Look, Home and grid, and Done.
+- [ ] Copy: every title and line in one table in the repo, checked against the voice rules.
+
+**Design (FigCraft, page "Onboarding")**
+- [ ] Artboard per step in Tang Light and Tang Dark, every state captioned (default, filled, permission asked, refused, downloading, error, landscape, large font).
+- [ ] Wizard frame, progress dots, footer and option cards as library components on the Components page.
+- [ ] Motion notes: step slide, preview updates, final reveal.
 
 **Tests**
-- [ ] Desktop: script a full run, a run that skips everything, and a run closed halfway and resumed; screenshots per step.
-- [ ] Device (10a, on a backed-up copy of the data): fresh state through to home; each permission refused; Home role refused then granted from settings; re-running keeps existing layout and settings; TalkBack reads every step; 120 Hz with no dropped frames on step changes.
+- [ ] Unit: step ordering, "What's new" selection by version, state save and resume, defaults applied on Skip.
+- [ ] Desktop (`scripts/desktop.sh` scripts, screenshots per step): a full run; skip everything; close at step 6 and resume; Back from every step; restore from a backup.
+- [ ] Device (10a, data backed up first and restored after): fresh state through to home; each permission refused, then granted later; Home role refused, then set from Android settings; re-running keeps the layout and settings; update mode shows only new steps; TalkBack reads every step and control; 200 % font and landscape fit; 120 Hz with no drops on step changes.
 
-**Exit:** on the 10a, a fresh install reaches a fully set-up home through the wizard in a few minutes, every step can be skipped or revisited, and running it again from settings changes only what the user changes.
+**Exit:** on the 10a, a fresh install reaches a fully set-up home through the wizard in a few minutes; every step can be skipped, revisited and re-run; refusing any permission never breaks setup.
 
 ## Phase 20 — Refactor: clean code, strict lints, a general back end, then Tang 2.0
 
