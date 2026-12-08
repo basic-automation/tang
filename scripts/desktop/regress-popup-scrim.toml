@@ -1,0 +1,35 @@
+# Regression (ROADMAP 3.7 line remainder: "the scrim closes it; the header
+# grows at 2.0" — placement and notch flip already pass in regress-home-menus).
+# Run this script TWICE: once plain, once with TANG_FONT_SCALE=2.0. The second
+# run asserts the same labels (they don't move) and its dump shows the menu's
+# rows/header taller (popup.rs LABEL_H * font_scale()).
+# Prep: d=/tmp/tang-data-scrim; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   TANG_DESKTOP_TARGET_DIR=... bash scripts/desktop.sh --headless --data $d \
+#     --script scripts/desktop/regress-popup-scrim.toml --shots /tmp/scrim-shots
+[[step]]
+wait = 2500
+shot = "home"
+
+[[step]]
+long_press = "Calendar"
+wait = 1000
+shot = "popup-menu"
+dump = true
+
+[[step]]
+expect_text = "App info"
+
+[[step]]
+# Tap the scrim away from the card: every menu scrim band is an a11y Button
+# (ui.rs dismiss(popup::scrim…).children(mark(SCRIM, Button, CLOSE_MENU))),
+# but tapping by label aims at the FIRST "Close menu" node's centre — the
+# full-screen band's centre sits under the card and the tap hits the card.
+# A point right of the card (x≈370) lands on bare scrim at both font scales.
+tap = [370, 640]
+wait = 900
+shot = "scrim-closed"
+
+[[step]]
+expect_no_text = "App info"
+dump = true
