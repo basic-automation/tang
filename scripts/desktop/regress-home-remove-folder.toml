@@ -1,0 +1,69 @@
+# ROADMAP 166 (desktop, folder case): drag a placed FOLDER onto Remove →
+# it fades out, "Gone with a bang" rises with an Undo button; Undo restores
+# it (the control dock folder Play must stay put). Removing again and leaving
+# the snackbar alone commits after ~4 s (Undo fades, cell stays gone).
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-remove-folder.toml
+[[step]]
+wait = 2500
+expect_text = "Folder, Tools"
+shot = "before"
+# Lift the Tools folder card (home grid row 3 col 0) and hold it mid-screen.
+[[step]]
+drag = [50, 261, 280, 600]
+hold = 700
+ms = 400
+release = false
+wait = 800
+shot = "lifted"
+# Over Remove (left half of the bottom band): tint + tick.
+[[step]]
+move_held = [100, 862]
+ms = 300
+wait = 600
+shot = "over-remove"
+[[step]]
+release_at = [100, 862]
+ms = 16
+wait = 1500
+shot = "removed"
+expect_no_text = "Folder, Tools"
+# The control: the dock folder Play was not touched.
+[[step]]
+wait = 100
+expect_text = "Folder, Play"
+# The snackbar bar itself carries no a11y node for its "Gone with a bang"
+# text (only the Undo button does), so the bar is proven by Undo + the shot.
+[[step]]
+wait = 100
+expect_text = "Undo"
+# Undo restores the folder to its cell.
+[[step]]
+tap = "Undo"
+wait = 1500
+shot = "undone"
+expect_text = "Folder, Tools"
+expect_file = ["layout.toml", "folder = \"f1\""]
+# Remove it once more and let the snackbar expire → committed (~4 s).
+[[step]]
+drag = [50, 261, 280, 600]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [100, 862]
+ms = 300
+wait = 600
+[[step]]
+release_at = [100, 862]
+ms = 16
+wait = 1000
+expect_no_text = "Folder, Tools"
+[[step]]
+wait = 100
+expect_text = "Undo"
+[[step]]
+wait = 5000
+shot = "snackbar-gone"
+expect_no_text = "Undo"
