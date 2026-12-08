@@ -96,6 +96,12 @@ impl Lexicon {
                     let prev = toks[..i].iter().rev().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(p) = t { Some(p.to_lowercase()) } else { None });
                     let next = toks[i + 1..].iter().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(n) = t { Some(n.to_lowercase()) } else { None });
                     if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+                    // "US" is the country ("you ess") unless the whole line is shouting ("TELL US").
+                    if w == "US" {
+                        let caps = |t: Option<&T>| matches!(t, Some(T::W(n)) if n.len() > 1 && n.chars().all(|c| c.is_ascii_uppercase()));
+                        let shout = caps(toks[..i].iter().rev().find(|t| !matches!(t, T::S))) || caps(toks[i + 1..].iter().find(|t| !matches!(t, T::S)));
+                        if !shout { out.push_str(&["U", "S"].iter().map(|c| self.get(c).unwrap_or_default()).collect::<Vec<_>>().join(" ")); continue }
+                    }
                     out.push_str(&homograph(w, prev.as_deref(), next.as_deref()).map(str::to_string).unwrap_or_else(|| self.word(w)));
                 }
                 T::P(c) => { while out.ends_with(' ') { out.pop(); } out.push(*c); out.push(' ') }
@@ -229,7 +235,7 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn lex() -> Lexicon { Lexicon::from_tsv("capability\tkˌApəbˈɪləɾi\nhello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\n") }
+    fn lex() -> Lexicon { Lexicon::from_tsv("capability\tkˌApəbˈɪləɾi\nhello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\nU\tjˈu\nS\tˈɛs\nus\tˈʌs\n") }
 
     #[test]
     fn phrases() {
@@ -248,6 +254,10 @@ mod tests {
         assert!(l.phrase("a live show").contains("lˈIv"));
         assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
         assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
+        let us = format!("{} {}", l.get("U").unwrap(), l.get("S").unwrap());
+        assert!(l.phrase("the US economy").contains(&us));
+        assert!(!l.phrase("tell us now").contains(&us));
+        assert!(!l.phrase("TELL US NOW").contains(&us));
     }
 
     #[test]
