@@ -312,6 +312,16 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
 - [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
 
+**Transcription (user, 2026-12-08)**
+- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
+- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
+- [ ] Runs in the background only while charging, oldest-unseen first; new recordings queue up; no work on resume or while playing
+- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
+- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
+- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
+- [ ] Feeds Phase 19 (Ask Tang) and the Phase 9 Lowdown sources once those land
+- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; 0 work off charger in `batterystats`
+
 ## Phase 15 — Themed keyboards
 **Goal:** the keyboard follows the shown workspace's look (user, 2026-12-04). Its colours match Tang's: wallpaper colours or the theme preset's. They update on every theme, wallpaper or workspace change, as the system wallpaper already does.
 
