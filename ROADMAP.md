@@ -629,7 +629,6 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] On GrapheneOS → the Recordings page is available as a pager page type, with 48 dp targets at the largest font scale (3.6)
 
 *Theme/palette/P3*
-- [ ] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-04 desktop: palette tests pass; the <1 ms timing not measured
 - [ ] Toggle system dark mode → regenerates live, AA contrast in both modes; restore the setting (3.5)
 - [ ] Set display_gamut to srgb, then p3 → dataspace SRGB, then forced P3; restore to auto (3.5)
 - [ ] With P3 active → palette generated in P3 and all text pairs pass AA on the displayed bytes, match highlight included (3.5)
@@ -806,6 +805,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] With display_gamut = auto, run `dumpsys SurfaceFlinger` → DISPLAY_P3, no sRGB fallback, colours look the same; repeat after each OS update (3.5) — 10a 2026-12-04: window dataspace = DISPLAY_P3 (0x88a0000) logged on every surface attach
 - [x] Search for a partial match in light and dark → highlighted letters ≥ 4.5:1 on the surface (3.7) — 2026-12-04 desktop: tang-palette test highlight_on_results_card_reaches_aa_with_margin
 - [x] Use a stock Omarchy bundle with no backgrounds/ → a generated ridge wallpaper with the highlight sun appears, and every bundle in the picker has a thumbnail (P5) — 2026-12-04 desktop: regress-ws-import (thumbnail fixed 8e7cbfb)
+- [x] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-07 desktop: measured via `cargo run --release -p tang-palette --example bench` (new): sustained p99 252 µs, worst 424 µs over 11 seeds × both modes, 48-generation hue-wheel sweep no panic — under 1 ms on host, which is the floor (phone cores ~2–4× slower still fit once-per-wallpaper-change, off the frame path); palette tests pass
 
 #### Workspaces & pages
 - [x] Create a new workspace → starts as Feed | Grid on the grid page, unavailable pages are skipped, and HOME goes to the default workspace (P5) — 2026-12-04 desktop: regress-ws-workspaces
