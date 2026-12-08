@@ -680,3 +680,36 @@ Run the full suite before each release. After any change, run the areas that cha
   - TalkBack reads the answers and the source chips.
 
 **Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
+
+## Phase 19 — Refactor: clean code, strict lints, a general back end
+
+**Goal:** zero errors and warnings with `clippy::all`, `clippy::pedantic` and `clippy::nursery` set to deny; tidy, reusable front-end components; and a back end redesigned as a whole around shared, general pieces, using Tokio, Rayon, SIMD and inline assembly where measurements show they help (user, 2026-12-07).
+
+**Status (2026-12-07): not started.**
+
+**Lints**
+- [ ] Workspace `[workspace.lints.clippy]`: `all`, `pedantic` and `nursery` at `deny`; any `allow` is local, with a comment saying why.
+- [ ] Clear every rustc and clippy warning in every crate, for the desktop and Android targets; Java warnings (`-Xlint:all`) too.
+- [ ] CI and `scripts/run.sh` fail on any warning.
+
+**Front end**
+- [ ] Inventory the GPUI views; pull repeated pieces (sheets, rows, chips, buttons, sliders, overflow menus, page chrome) into one component module, each with one artboard in the design file (component docs pattern).
+- [ ] Split the big view files (`feed_view.rs`, `feed_speak.rs` and others) by component; no behaviour or look changes, checked with desktop screenshots before and after.
+
+**Back end**
+- [ ] Map every subsystem (feed, read aloud, smart topics, weather, radar, recordings, Lowdown, settings, android-bridge) and what each does by hand: fetching, caching, scheduling, model loading, logging, persistence.
+- [ ] Design shared layers once: one HTTP and cache layer, one job and scheduling layer, one model runtime (fits Phase 17's AI-layer decision), one storage layer (fits Phase 18), one log. Record the design here before moving code.
+- [ ] Tokio multi-threaded runtime for I/O and timers, replacing ad-hoc threads and blocking calls; the UI thread never blocks on it.
+- [ ] Rayon for CPU-bound batches (article extraction, embeddings, radar frame decoding, index builds), below UI priority.
+- [ ] SIMD (`std::simd` or `wide`) for hot numeric loops: audio resampling and mixing, vector similarity, image and radar decoding. Benchmark each before and after.
+- [ ] Inline assembly only where a measured hot spot beats safe SIMD on the 10a, behind `cfg(target_arch)`, with a portable Rust fallback and a test that the two agree. It must keep the build reproducible.
+
+**Tests**
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` is clean for desktop and Android.
+- [ ] All unit tests pass; the Phase 8 regression suite passes on the 10a.
+- [ ] Device: no new frame drops at 120 Hz, cold start no slower, battery no worse.
+
+**Release**
+- [ ] Tang 2.0: version, changelog and store listing, built with `scripts/release.sh` and published like 1.0.1 (user, 2026-12-07).
+
+**Exit:** Tang 2.0 is released; the workspace builds with no warnings under deny-level all, pedantic and nursery lints; front-end components and back-end layers are shared, not copied; every Tokio, Rayon, SIMD or assembly change has a benchmark showing it helped.
