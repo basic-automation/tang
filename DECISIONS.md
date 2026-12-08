@@ -60,3 +60,5 @@ Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset
    only under `est > width` (no a11y node), and on the same-colour capsule they
    are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
    the line, following the section's "desktop pass, noted on the line" rule.
+
+**Resolved same day (roadmap/ws-chip-rest):** an overflowing chip row now anchors at the leading edge (`justify_start` when `est > width`, still centred when it fits), so chip 1 — and with it the current workspace's inverted chip — is on screen at rest. Probe updated to assert all three chips; green 4/4.

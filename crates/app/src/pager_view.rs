@@ -458,7 +458,11 @@ impl LauncherView {
             .relative()
             .w_full()
             // 10 dp room above and below (pulled back) so the chips' 48 dp hits aren't clipped.
-            .child(div().id("ws-widget").w_full().py(px(10.0)).my(px(-10.0)).overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            // When the row overflows, anchor it at the leading edge: `justify_center`
+            // centres the over-wide content, which parks chip 1 off-screen left (the
+            // current workspace's chip hidden at rest, a11y culls it — DECISIONS.md
+            // 2026-12-08 ws-edge-fade follow-up). Fitting rows stay centred.
+            .child(div().id("ws-widget").w_full().py(px(10.0)).my(px(-10.0)).overflow_x_scroll().child(div().min_w_full().flex().justify_center().when(est > width, |d| d.justify_start()).child(b)))
             // motion: static (edge fades follow the chip row layout)
             .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
