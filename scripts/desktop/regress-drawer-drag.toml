@@ -1,0 +1,81 @@
+# ROADMAP 604: long-press a home, dock or drawer icon and move past the slop →
+# the popup closes and the icon lifts; a drag from the drawer drops the sheet.
+# Home case: regress-home-drag (popup-to-drag). Dock and drawer cases here.
+# The dock drop is released off-grid (over the command bar) → a failed drop
+# that springs back, so layout.toml stays untouched by this half.
+# Prep: d=/tmp/tang-data-ddrawer; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-drawer-drag.toml --shots /tmp/ddrawer-shots
+# 1. Dock: AntennaPod node centre (127,794). Hold opens its popup; assert it.
+[[step]]
+wait = 2500
+[[step]]
+long_press = "AntennaPod"
+ms = 900
+[[step]]
+wait = 600
+shot = "dock-popup"
+expect_text = "AntennaPod options"
+# 2. Back closes the popup; then a fresh gesture on the icon: the hold reopens
+# it and moving past the slop closes it again and lifts the icon (ui.rs lift).
+[[step]]
+key = "back"
+wait = 700
+expect_no_text = "AntennaPod options"
+[[step]]
+drag = [127, 794, 300, 500]
+hold = 800
+ms = 400
+release = false
+wait = 700
+shot = "dock-past-slop"
+expect_no_text = "AntennaPod options"
+# 3. Release off-grid (command bar) → failed drop, springs back to the dock.
+[[step]]
+move_held = [205, 857]
+ms = 300
+wait = 400
+[[step]]
+release_at = [205, 857]
+ms = 16
+wait = 1200
+shot = "dock-sprung-back"
+# 4. Open the drawer (~55% up, slow).
+[[step]]
+drag = [205, 800, 205, 290]
+ms = 12000
+wait = 1400
+shot = "drawer-open"
+expect_text = "Filter apps"
+dump = true
+# 5. Vanadium node centre (118,664): hold opens the popup; assert it while held.
+[[step]]
+drag = [118, 664, 120, 664]
+hold = 900
+ms = 50
+release = false
+wait = 500
+shot = "drawer-popup-open"
+expect_text = "Vanadium options"
+# 6. Move past the slop → popup closes, icon lifts, the drawer springs closed
+# under the drag (Source::External keeps the app when dragged out).
+[[step]]
+move_held = [205, 190]
+ms = 400
+wait = 900
+shot = "past-slop"
+expect_no_text = "Vanadium options"
+dump = true
+# 7. The sheet dropped with the drag: the drawer's search field is gone.
+[[step]]
+wait = 400
+shot = "drawer-dropped"
+expect_no_text = "Filter apps"
+dump = true
+# 8. Drop on a free home cell (row 2, col 2) → the app pins there and saves.
+[[step]]
+release_at = [205, 190]
+ms = 16
+wait = 1800
+shot = "dropped-on-home"
+expect_file = ["layout.toml", "app.vanadium.browser"]
