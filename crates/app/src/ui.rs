@@ -8968,6 +8968,15 @@ impl LauncherView {
                             .text_size(tang_ui::rem(24.0))
                             .text_color(c(t.bg()))
                             .child(l.to_string())
+                            // L209: TalkBack follows the scrub letter by letter — the
+                            // bubble names the letter under the finger, re-announced
+                            // per letter as it crosses them.
+                            .children(self.a11y.mark(
+                                "rail/scrub-bubble",
+                                tang_core::a11y::Role::View,
+                                tang_core::a11y::rail_scrub_bubble(l),
+                                0,
+                            ))
                     })),
             )
             .when(self.tog(145, 0, filtering && match_count > 0) > 0.0, |d| {
