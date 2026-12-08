@@ -96,7 +96,10 @@ final class ReadAloud {
     private static final int RATE_HZ = 24000, AHEAD = 2;
     /** Playback tops out at 3x: past that Kokoro can't make speech as fast as it plays, so it stalls every sentence. */
     private static final float MAX_RATE = 3.0f;
-    private static final float KOKORO_SYNTH_SPEED = 1.0f, MAX_STRETCH = 3.0f;
+    private static final float KOKORO_SYNTH_SPEED = 1.0f;
+    /** Most the AudioTrack stretches. Kokoro on the 10a makes ~2x realtime, so past 2x the voice
+     *  speaks faster itself (3x: 55 underruns at 1x synth, none at 1.5x). Android also refuses >3x. */
+    private static final float MAX_STRETCH = 2.0f;
     private static final long READ_AHEAD_FRAMES = RATE_HZ * 600L;
     private static AudioTrack track;
     private static final java.util.ArrayList<long[]> marks = new java.util.ArrayList<>(); // {startFrame, index}
@@ -140,8 +143,7 @@ final class ReadAloud {
     private static float synthSpeed(String voice, float sp) {
         // One synth speed per engine, whatever the reading speed: the speed itself comes from
         // the track's pitch-keeping stretch, so a speed change never re-makes speech.
-        // Android's stretch refuses more than 3x ("arguments out of range" at 4x on the 10a):
-        // past that the voice makes the rest itself, so only those speeds re-make speech.
+        // Past MAX_STRETCH the voice makes the rest itself, so only those speeds re-make speech.
         float base = voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : KOKORO_SYNTH_SPEED;
         return Math.max(base, sp / MAX_STRETCH);
     }
