@@ -7872,6 +7872,305 @@ def radar_spec(b, x, y):
         yy += 15 + 16 * (1 + len(d) // 50) + 14
 
 
+# ---------------- Phase 19: onboarding wizard ----------------
+OB_STEPS = ["Welcome", "Bring your stuff", "Look", "Home and grid", "Workspaces and pages", "Feed", "Read aloud",
+            "Lowdown and weather", "Calls and recordings", "Notifications and gestures", "Make Tang your home", "Done"]
+
+
+def ob_dots(b, f, t, cur, y=56):
+    n = len(OB_STEPS); gap = 14; w = (n - 1) * gap
+    x0 = W / 2 - w / 2
+    for k in range(n):
+        if k == cur: b.rect(f, x0 + k * gap - 9, y - 4, 18, 8, t["text"], 4)
+        else: b.ell(f, x0 + k * gap, y, 3.2, t["text"], opacity=1.0 if k < cur else 0.35)
+
+
+def ob_close(b, f, t):
+    b.ell(f, W - 36, 56, 20, t["surface"], opacity=0.9)
+    b.path(f, [(W - 42, 50), (W - 30, 62)], t["text"], 2.2); b.path(f, [(W - 30, 50), (W - 42, 62)], t["text"], 2.2)
+
+
+def ob_footer(b, f, t, action="Next", back=True, skip=True):
+    y = H - 92
+    b.rect(f, 0, y - 16, W, 108, t["bg"], 0, opacity=0.96)
+    if back: b.text(f, "Back", 24, y + 11, SUBF, 14, t["text"])
+    if skip: b.text(f, "Skip", 104, y + 11, SUBF, 14, t["dim"])
+    w = max(112, len(action) * 10 + 40)
+    btn(b, f, t, W - 24 - w, y, w, action)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+
+
+def ob_frame(b, name, x, y, i, title, line, action="Next", back=True, skip=True, tag=None):
+    t = THEMES[name]
+    f = b.frame(f"Onboarding · {i + 1:02d} {OB_STEPS[i]}" + (f" · {tag}" if tag else ""), x, y, W, H, t["bg"], clip=True)
+    ob_dots(b, f, t, i); ob_close(b, f, t)
+    b.text(f, title, 24, 96, SUBF, 24, t["text"], w=W - 48)
+    b.text(f, line, 24, 96 + 34 * (1 + len(title) // 26), BODY, 12, t["dim"], w=W - 48)
+    ob_footer(b, f, t, action, back, skip)
+    return t, f
+
+
+def ob_card(b, f, t, x, y, w, h, head, sub, sel=False, glyph=None):
+    b.rect(f, x, y, w, h, t["surface"], 16, stroke=t["accent"] if sel else t["text"], sw=3 if sel else 1.5, shadow=(t["accent"], 3, 3) if sel else None)
+    gx = x + 16
+    if glyph: b.ell(f, gx + 14, y + h / 2, 14, t["muted"]); glyph(b, f, gx + 4, y + h / 2 - 10, t["text"]); gx += 40
+    b.text(f, head, gx, y + 14, SUBF, 15, t["text"], w=w - (gx - x) - 40)
+    if sub: b.text(f, sub, gx, y + 38, BODY, 10.5, t["dim"], w=w - (gx - x) - 40)
+    b.ell(f, x + w - 22, y + 22, 8, t["accent"] if sel else "none", stroke=t["text"], sw=1.5)
+
+
+def ob_mini_home(b, f, t, x, y, w, h, name=None, cols=5, rows=5, labels=True):
+    """Scaled live home preview: wallpaper, wordmark, grid, dock row, command bar."""
+    fr = b.frame("home preview", x, y, w, h, t["bg"], parent=f, clip=True, radii=(18, 18, 18, 18))
+    wp_fill(b, fr, name or ("Tang Light" if t["mode"] == "light" else "Tang Dark"))
+    b.rect(f, x, y, w, h, "none", 18, stroke=t["text"], sw=1.5)
+    for col, o in ((t["accent"], 3), (t["text"], 0)): b.text(fr, "Tang", 12 + o, 14 + o, DISP, 26, col)
+    s = min((w - 24) / cols * 0.62, 26); gx = (w - 24) / cols; top = 64
+    for r_ in range(rows):
+        for c_ in range(cols):
+            if (r_ * cols + c_) % 3 == 1: continue
+            tile(b, fr, 12 + c_ * gx + (gx - s) / 2, top + r_ * (s + (16 if labels else 8)), s, "ABCDEFGHJKMNPRST"[(r_ * cols + c_) % 16], t, t["accent2"])
+    dy = h - 74
+    for c_ in range(cols): tile(b, fr, 12 + c_ * gx + (gx - s) / 2, dy, s, "PMCSB"[c_ % 5], t, t["accent"])
+    b.rect(fr, 10, h - 36, w - 20, 26, t["surface"], 13)
+    b.text(fr, "Do that thang…", 22, h - 30, BODY, 9, t["dim"])
+    return fr
+
+
+def ob_toggle_row(b, f, t, y, head, sub, on):
+    b.text(f, head, 24, y, SUBF, 14, t["text"], w=W - 110)
+    if sub: b.text(f, sub, 24, y + 22, BODY, 10, t["dim"], w=W - 110)
+    toggle(b, f, t, W - 60, y + 4, on)
+
+
+def ob_welcome(b, x, y):
+    t = THEMES["Tang Dark"]
+    f = b.frame("Onboarding · 01 Welcome", x, y, W, H, t["bg"], clip=True)
+    wp_fill(b, f, "Tang Dark")
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.25)
+    wordmark(b, f, t, 40, 250, 96)
+    b.rect(f, 24, 420, W - 48, 150, t["surface"], 20, opacity=0.95)
+    b.text(f, "Welcome to Tang, let's get this thang hangin'.", 44, 440, SUBF, 20, t["text"], w=W - 88)
+    b.text(f, "A private home screen. Everything it learns stays on this phone.", 44, 512, BODY, 11.5, t["dim"], w=W - 88)
+    btn(b, f, t, 24, H - 168, W - 48, "Get started")
+    btn(b, f, t, 24, H - 114, W - 48, "Restore from backup", primary=False)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "onboarding · welcome")
+
+
+def ob_bring(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 1, "Bring your stuff", "Start clean or bring your old home along. Nothing changes until you tap Next.")
+    yy = 176
+    for head, sub, sel in (("Start fresh", "A clean grid, with your most-used apps in the dock", False),
+                           ("Copy my current home", "Pixel Launcher layout found: 4 pages, 38 apps", True),
+                           ("Restore a Tang backup", "A Tang .tar or layout.toml file", False)):
+        ob_card(b, f, t, 24, yy, W - 48, 76, head, sub, sel); yy += 88
+    b.text(f, "PREVIEW", 24, yy + 6, BODY, 10, t["dim"], ls=2)
+    ob_mini_home(b, f, t, W / 2 - 92, yy + 26, 184, 300)
+    theme_tag(b, f, t, "onboarding · bring")
+
+
+def ob_look(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 2, "Pick your look", "A theme sets wallpapers, icons and colours. Change any part later on its own.")
+    ws = (W - 48 - 16) / 3
+    for j, (th, k) in enumerate((("Tang", 1), ("Stone", 1), ("Craft", 1))):
+        theme_card(b, f, t, 24 + j * (ws + 8), 168, ws, 150, th, th, k, "dark" if th == "Tang" else "light", sel=j == 0)
+    for j, lab in enumerate(("Light", "Dark", "Auto")):
+        on = lab == "Auto"
+        b.rect(f, 24 + j * 92, 340, 84, 36, t["text"] if on else t["muted"], 18)
+        b.text(f, lab, 24 + j * 92, 349, SUBF, 13, t["bg"] if on else t["text"], w=84, align="center")
+    ob_mini_home(b, f, t, W / 2 - 92, 396, 184, 360, "Tang Dark")
+    theme_tag(b, f, t, "onboarding · look")
+
+
+def ob_grid(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 3, "Set up your home", "Size the grid and the dock. The preview updates as you go.")
+    b.text(f, "Grid", 24, 170, SUBF, 14, t["text"])
+    for j, (lab, val) in enumerate((("Columns", "5"), ("Rows", "5"))):
+        xx = 24 + j * 186
+        b.text(f, lab, xx, 196, BODY, 10, t["dim"])
+        b.rect(f, xx, 214, 172, 40, t["muted"], 20)
+        b.text(f, "−", xx + 14, 222, SUBF, 16, t["text"]); b.text(f, val, xx, 222, SUBF, 16, t["text"], w=172, align="center"); b.text(f, "+", xx + 146, 222, SUBF, 16, t["text"])
+    ob_toggle_row(b, f, t, 276, "Icon labels", "Names under icons", True)
+    ob_toggle_row(b, f, t, 326, "Command bar", "Search and actions below the dock", True)
+    ob_mini_home(b, f, t, W / 2 - 92, 386, 184, 380)
+    theme_tag(b, f, t, "onboarding · grid")
+
+
+def ob_pages(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 4, "Workspaces and pages", "Each workspace is a set of pages. Drag to reorder, ✕ to remove.")
+    yy = 170
+    for ws_, pages_ in (("Home", ["Feed", "Home", "Radar"]), ("Work", ["Home", "Recordings"])):
+        b.rect(f, 24, yy, W - 48, 140, t["surface"], 18, stroke=t["text"], sw=1.5)
+        b.text(f, ws_, 40, yy + 14, SUBF, 16, t["text"])
+        for j, p_ in enumerate(pages_):
+            px = 40 + j * 82
+            b.rect(f, px, yy + 46, 74, 78, t["muted"], 12)
+            b.text(f, p_, px, yy + 76, SUBF, 11, t["text"], w=74, align="center")
+            b.text(f, "✕", px + 58, yy + 50, BODY, 10, t["dim"])
+        b.rect(f, 40 + len(pages_) * 82, yy + 46, 74, 78, "none", 12, stroke=t["dim"], sw=1.5)
+        b.text(f, "+", 40 + len(pages_) * 82, yy + 70, SUBF, 22, t["dim"], w=74, align="center")
+        yy += 156
+    b.text(f, "Add workspace", 24, yy + 4, SUBF, 14, t["accent"])
+    b.text(f, "PAGE TYPES", 24, yy + 44, BODY, 10, t["dim"], ls=2)
+    for j, (p_, d_) in enumerate((("Lowdown", "Today at a glance"), ("Radar", "Needs a place · step 8"), ("Chat", "Coming later"))):
+        b.rect(f, 24, yy + 64 + j * 52, W - 48, 44, t["surface"], 12)
+        b.text(f, p_, 40, yy + 76 + j * 52, SUBF, 13, t["text"]); b.text(f, d_, 150, yy + 79 + j * 52, BODY, 10, t["dim"])
+    theme_tag(b, f, t, "onboarding · pages")
+
+
+def ob_feed(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 5, "What you into?", "Pick topics to start your feed. Everything is fetched by this phone, no account.")
+    chips = ["Tech", "Science", "Crypto", "Design", "World", "Business", "Gaming", "Linux", "Privacy", "Space", "Food", "Sport"]
+    xx, yy = 24, 170
+    for j, c_ in enumerate(chips):
+        w_ = len(c_) * 9 + 32
+        if xx + w_ > W - 24: xx = 24; yy += 44
+        on = j in (0, 2, 7, 8)
+        b.rect(f, xx, yy, w_, 34, t["text"] if on else t["surface"], 17, stroke=t["text"], sw=1.5)
+        b.text(f, c_, xx, yy + 8, BODY, 12, t["bg"] if on else t["text"], w=w_, align="center")
+        xx += w_ + 8
+    yy += 60
+    b.text(f, "Add a site", 24, yy, SUBF, 14, t["text"])
+    b.rect(f, 24, yy + 24, W - 48 - 80, 44, t["muted"], 12); b.text(f, "example.com", 38, yy + 38, BODY, 12, t["dim"])
+    btn(b, f, t, W - 24 - 72, yy + 25, 72, "Add")
+    b.text(f, "Import OPML", 24, yy + 84, SUBF, 13, t["accent"])
+    ob_toggle_row(b, f, t, yy + 124, "Smart topics", "Sorts stories on this phone · 23 MB download", True)
+    ob_toggle_row(b, f, t, yy + 178, "Refresh on Wi-Fi only", None, True)
+    theme_tag(b, f, t, "onboarding · feed")
+
+
+def ob_voice(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 6, "Pick a voice", "Tang can read articles to you. The Tang voice runs on this phone.")
+    yy = 170
+    for nm, sub, sel in (("Tang · Heart", "Tang voice", True), ("Tang · Michael", "Tang voice", False), ("Phone voice", "English (US) · offline", False)):
+        b.rect(f, 24, yy, W - 48, 60, t["surface"], 14, stroke=t["accent"] if sel else t["text"], sw=3 if sel else 1.5)
+        b.text(f, nm, 40, yy + 10, SUBF, 14, t["text"]); b.text(f, sub, 40, yy + 34, BODY, 10, t["dim"])
+        b.rect(f, W - 24 - 96, yy + 13, 84, 34, t["muted"], 17); b.text(f, "Hear it", W - 24 - 96, yy + 21, SUBF, 12, t["text"], w=84, align="center")
+        yy += 70
+    b.rect(f, 24, yy + 8, W - 48, 118, t["surface"], 16)
+    b.text(f, "Get the Tang voice", 40, yy + 22, SUBF, 15, t["text"])
+    b.text(f, "139 MB + fast voice 25 MB · Wi-Fi only", 40, yy + 46, BODY, 10, t["dim"])
+    b.rect(f, 40, yy + 74, W - 80 - 92, 8, t["muted"], 4); b.rect(f, 40, yy + 74, (W - 80 - 92) * 0.42, 8, t["accent"], 4)
+    b.text(f, "42 %", 40, yy + 90, BODY, 10, t["dim"])
+    b.text(f, "Cancel", W - 24 - 76, yy + 70, SUBF, 13, t["text"])
+    slider_row(b, f, t, 24, yy + 150, W - 48, "Reading speed", 0.4, "0.5x", "4x")
+    theme_tag(b, f, t, "onboarding · voice")
+
+
+def ob_place(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 7, "Where you hangin'?", "A place gives the Lowdown its weather and the Radar its map.")
+    b.rect(f, 24, 168, W - 48, 48, t["surface"], 24, stroke=t["text"], sw=1.5)
+    glyph_pin(b, f, 40, 180, t["text"]); b.text(f, "Use my location", 70, 182, SUBF, 14, t["text"])
+    b.text(f, "or", 24, 230, BODY, 11, t["dim"], w=W - 48, align="center")
+    b.rect(f, 24, 254, W - 48 - 80, 44, t["muted"], 12); b.text(f, "Des Moi▏", 38, 268, BODY, 13, t["text"])
+    btn(b, f, t, W - 24 - 72, 255, 72, "Set")
+    b.rect(f, 24, 304, W - 48 - 80, 44, t["surface"], 12, stroke=t["text"], sw=1); b.text(f, "Des Moines, Iowa", 38, 318, BODY, 12, t["text"])
+    b.text(f, "Units", 24, 372, SUBF, 14, t["text"])
+    for j, lab in enumerate(("°F", "°C")):
+        on = j == 0
+        b.rect(f, 24 + j * 64, 398, 56, 34, t["text"] if on else t["muted"], 17); b.text(f, lab, 24 + j * 64, 406, SUBF, 13, t["bg"] if on else t["text"], w=56, align="center")
+    b.text(f, "From your phone's region", 160, 408, BODY, 10, t["dim"])
+    b.text(f, "On the Lowdown", 24, 458, SUBF, 14, t["text"])
+    ob_toggle_row(b, f, t, 488, "Weather", None, True)
+    ob_toggle_row(b, f, t, 528, "Calendar", "Asks for calendar access", True)
+    ob_toggle_row(b, f, t, 584, "Reminders", None, False)
+    theme_tag(b, f, t, "onboarding · place")
+
+
+def ob_calls(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 8, "Call recordings", "GrapheneOS can record calls. Tang lists them, plays them and keeps them on this phone.")
+    b.rect(f, 24, 176, W - 48, 130, t["surface"], 16)
+    b.text(f, "Before you record", 40, 192, SUBF, 15, t["text"])
+    b.text(f, "Some places need everyone on the call to agree. Check the law where you and they are.", 40, 220, BODY, 10.5, t["dim"], w=W - 80)
+    ob_toggle_row(b, f, t, 330, "Show call recordings", "Off by default", False)
+    b.text(f, "Keep for", 24, 388, SUBF, 14, t["dim"])
+    b.rect(f, 24, 412, W - 48, 44, t["muted"], 12, opacity=0.5); b.text(f, "Forever", 38, 426, BODY, 12, t["dim"])
+    theme_tag(b, f, t, "onboarding · calls")
+
+
+def ob_notify(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 9, "Notifications and gestures", "Badges and the Lowdown need notification access. Gestures are yours to pick.")
+    ob_toggle_row(b, f, t, 216, "App badges", "Opens Android's notification access", False)
+    b.text(f, "Swipe down on home", 24, 286, SUBF, 14, t["text"])
+    for j, lab in enumerate(("Notifications", "Search")):
+        on = j == 0
+        b.rect(f, 24 + j * 136, 312, 128, 36, t["text"] if on else t["muted"], 18); b.text(f, lab, 24 + j * 136, 321, SUBF, 12, t["bg"] if on else t["text"], w=128, align="center")
+    ob_toggle_row(b, f, t, 376, "Double-tap to lock", "Needs Accessibility. Tang only uses it to lock the screen.", False)
+    theme_tag(b, f, t, "onboarding · notifications")
+
+
+def ob_role(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 10, "Make Tang your home", "Then the home button brangs you here.", action="Set as home")
+    ob_mini_home(b, f, t, W / 2 - 110, 190, 220, 400, "Tang Dark")
+    theme_tag(b, f, t, "onboarding · home role")
+
+
+def ob_done(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 11, "All set, thang!", "Here's what you picked. Tap Edit to change any of it.", action="Finish", skip=False)
+    yy = 168
+    for k_, v_ in (("Home", "Copied from Pixel Launcher"), ("Look", "Tang · Auto"), ("Grid", "5 × 5 · labels on"), ("Pages", "2 workspaces · 5 pages"),
+                   ("Feed", "4 topics · smart topics on"), ("Voice", "Tang · Heart · 1.5x"), ("Place", "Des Moines · °F"), ("Calls", "Off"),
+                   ("Badges", "Off"), ("Home app", "Tang")):
+        b.text(f, k_, 24, yy, SUBF, 13, t["text"]); b.text(f, v_, 120, yy + 2, BODY, 11, t["dim"], w=210)
+        b.text(f, "Edit", W - 60, yy, SUBF, 12, t["accent"])
+        yy += 50
+    theme_tag(b, f, t, "onboarding · done")
+
+
+def ob_state_refused(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 7, "Where you hangin'?", "A place gives the Lowdown its weather and the Radar its map.", tag="location refused")
+    b.rect(f, 24, 168, W - 48, 120, t["surface"], 16, stroke=t["text"], sw=1.5)
+    b.text(f, "No location, no problem", 40, 184, SUBF, 15, t["text"])
+    b.text(f, "Type a place instead. To use your location later: Settings › Apps › Tang › Permissions.", 40, 212, BODY, 10.5, t["dim"], w=W - 80)
+    b.rect(f, 24, 304, W - 48 - 80, 44, t["muted"], 12); b.text(f, "Type a place", 38, 318, BODY, 13, t["dim"])
+    btn(b, f, t, W - 24 - 72, 305, 72, "Set")
+    theme_tag(b, f, t, "onboarding · refused")
+
+
+def ob_state_later(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 5, "What you into?", "", tag="finish later")
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.4)
+    b.rect(f, 32, H / 2 - 110, W - 64, 200, t["surface"], 22, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.text(f, "Finish later?", 56, H / 2 - 88, SUBF, 19, t["text"])
+    b.text(f, "Tang keeps what you picked and comes back to this step next time.", 56, H / 2 - 56, BODY, 11, t["dim"], w=W - 112)
+    btn(b, f, t, 56, H / 2 + 20, 132, "Finish later", primary=False)
+    btn(b, f, t, W - 56 - 132, H / 2 + 20, 132, "Keep going")
+    theme_tag(b, f, t, "onboarding · ✕")
+
+
+def ob_state_new(b, x, y):
+    t = THEMES["Tang Dark"]
+    f = b.frame("Onboarding · What's new", x, y, W, H, t["bg"], clip=True)
+    ob_close(b, f, t)
+    b.text(f, "New in Tang 1.2", 24, 96, SUBF, 24, t["text"])
+    b.text(f, "Two new thangs to set up. Your other choices stay as they are.", 24, 132, BODY, 12, t["dim"], w=W - 48)
+    for j, (h_, s_) in enumerate((("Radar page", "Live rain and snow for your place"), ("Read aloud", "The Tang voice reads articles to you"))):
+        ob_card(b, f, t, 24, 186 + j * 88, W - 48, 76, h_, s_, j == 0)
+    ob_footer(b, f, t, "Set up", back=False, skip=True)
+    theme_tag(b, f, t, "onboarding · update")
+
+
+def ob_spec(b, x, y):
+    f = b.frame("Phase 19 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 19 — Onboarding wizard", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("When", "First launch; after an update, only new steps (What's new); any time from Settings › Set up Tang again."),
+        ("Frame", "Progress dots (current is a bar) · ✕ asks Finish later? · title (Tang voice) · one line · content scrolls under a fixed footer: Back, Skip, Next (or the step's action)."),
+        ("Skip", "Every step. Skipping keeps the step's default; closing keeps choices made so far and resumes at that step."),
+        ("Permissions", "Asked on the step that needs them, after a one-line reason. A refusal shows how to grant it later; nothing blocks."),
+        ("Motion", "Steps slide sideways (Back the other way); previews and cards fade and move, nothing pops. 120 Hz."),
+        ("Colour", "From the wallpaper picked in Look; Tang Light / Dark before that."),
+        ("Network", "Only downloads the user picks (Tang voice, smart topics, feeds), with sizes, Wi-Fi only by default."),
+        ("Access", "TalkBack reads every step; 200 % fonts and landscape fit (content scrolls)."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 18, BODY, 11, P["navy"], w=364)
+        yy += 30 + 15 * (len(d) // 46 + 1)
+
+
 if __name__ == "__main__":
     sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80
     if sec == "wallpapers":
@@ -8146,6 +8445,16 @@ if __name__ == "__main__":
         p6_icon_style(b, X0 + 12 * GAP, Y, "pack", "Craft Dark")
         p6_pack_picker(b, X0 + 13 * GAP, Y)
         p6_spec(b, X0 + 14 * GAP, Y)
+    elif sec == "onboarding":
+        Y = 0
+        label(b, "Phase 19 — Onboarding wizard", X0, Y - 60)
+        for j, fn in enumerate((ob_welcome, ob_bring, ob_look, ob_grid, ob_pages, ob_feed, ob_voice, ob_place, ob_calls, ob_notify, ob_role, ob_done)):
+            fn(b, X0 + j * GAP, Y)
+        label(b, "States", X0, Y + H + 140)
+        ob_state_refused(b, X0, Y + H + 200)
+        ob_state_later(b, X0 + GAP, Y + H + 200)
+        ob_state_new(b, X0 + 2 * GAP, Y + H + 200)
+        ob_spec(b, X0 + 3 * GAP, Y + H + 200)
     elif sec == "radar":
         Y = 0
         label(b, "Phase 16 — Radar page", X0, Y - 60)

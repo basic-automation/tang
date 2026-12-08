@@ -140,6 +140,7 @@ PAGES = {
     "Feed": ["phase7", "ranking", "feedgaps", "feedgaps2"],
     "GrapheneOS": ["recordings", "recgaps"],
     "Radar": ["radar"],
+    "Onboarding": ["onboarding"],
 }
 
 
