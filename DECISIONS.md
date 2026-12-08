@@ -1,0 +1,38 @@
+# DECISIONS
+
+Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
+what was chosen, and why.
+
+## 2026-12-07 — HOME contract regression slice (`roadmap/home-contract`)
+
+1. **Feed→HOME freeze recorded, not fixed in this slice.** On desktop headless,
+   one `key=home` from the Feed page leaves a frozen mid-transition frame: the
+   pump logs `frames=2 dropped=6 janky=75%` and then stops requesting frames;
+   screenshots are byte-identical for 10 s and the a11y tree loses the pill and
+   grid nodes. BACK from Feed settles fine, and a second HOME recovers fully, so
+   the bug is specific to the `BridgeEvent::Home` handler path
+   (`crates/app/src/ui.rs` ~1570-1610 → `go_page_animated`,
+   `crates/app/src/pager_view.rs:150`). Root cause not found after instrumented
+   probes; fixing it needs its own slice (oracle candidate). Decision: do NOT
+   assert Feed→HOME in `scripts/desktop/regress-home-contract.toml` — an honest
+   partial regression is better than a flaky or skipped one. Evidence: probe runs
+   FH2/FH3/BF (`/tmp/probeFH*.log`, `/tmp/probeBF.log`), shots 16-18, 22-25, 29.
+
+2. **Workspace-switch assertions via log, not text.** After `>ws work`, the Work
+   grid's single cell does not expose an a11y label within 3.5 s headless (icon
+   resolution lag after the slide). Following the established
+   `scripts/desktop/regress-ws-chips.toml` pattern, the script asserts
+   `expect_log = "workspace → Work"` / `"workspace → Home"` plus shots for review.
+
+3. **Frequent row verified by shot+dump.** Search-first's Frequent row renders a
+   styled "FREQUENT" card (`crates/app/src/ui.rs:9819`) with no a11y label, so
+   `expect_text` can never match it. Chose dump+shot review over adding an aria
+   label (scope creep); adding the label is a cheap follow-up slice if wanted.
+
+4. **Hand-written layout fixture committed.** The feed regression scripts in
+   `scripts/desktop/` depend on personal phone backups (`~/tang-backups/*`,
+   `*.example.invalid` seeds) that are not checked in, so a fresh CI checkout
+   cannot run them. `scripts/desktop/home-contract.layout.toml` is a synthetic
+   hand-written layout (Feed page + grid with folders, a "Work" workspace with
+   one cell, dock, wordmark widget) so the HOME contract script runs anywhere;
+   its header documents the exact data-dir setup command.
