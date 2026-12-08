@@ -132,6 +132,45 @@ Judgement calls:
    are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
    the line, following the section's "desktop pass, noted on the line" rule.
 
+## 2026-12-08 — Drop-matrix probe: folder-join vs reorder is release position, not a bug (roadmap/drop-matrix)
+
+The first drop-matrix probe run "failed" cases 2–5 because every occupied-cell
+release landed exactly on an icon centre. That is by design (Launcher3
+`mMaxDistanceForFolderCreation`, Tang port in `crates/app/src/ui.rs`
+`drag_move`/`near_icon_centre` + `lay::within_folder_distance`): within
+0.55×icon of an occupied icon's centre a release makes/joins a folder;
+anywhere else over an occupied cell it reorders (neighbours slide aside when
+there is room, Reject when the dock is full and the item comes from home or
+the drawer — `crates/core/src/layout.rs` `drop_item_at`, unit tests
+`full_dock_rejects_and_nothing_moves_to_home` / `drawer_drop_onto_full_dock_rejects`).
+
+Judgement call: fix the probe's release points (32 px off-centre — past the
+~26 px folder radius at icon 48, inside the target cell), not the app. The
+six-case matrix now asserts the design split from the resolution log:
+empty-slot land, occupied-slot push (dock→dock reorder works even on a full
+dock since the source slot frees), full-dock REJECT for a home item, free-home
+land, occupied-home push, outside-grid REJECT. All green headless
+(`regress-home-drop-matrix.toml`, shots in /tmp/dm-shots). Phone leg (haptics,
+spring-back feel) split into its own ROADMAP device-check item for Claude.
+
+## 2026-12-08 — Folder-release split probe: complement, don't duplicate regress-drop-merge (roadmap/folderdrop)
+
+bc7e8e9 landed `regress-drop-merge.toml` for the centre-release merge leg of
+ROADMAP 4.5 Stage 3 while this slice was in flight; its a11y finding — folder
+tiles expose "Folder, <name>, N apps" badge text — is what the new probe uses.
+
+Judgement call: `regress-home-folderdrop.toml` covers only the two legs that
+probe left open (edge release → reorder with no folder, asserted from the
+resolution log; drop on a folder icon → app added, badge 4→5 and source cell
+gone) instead of re-asserting the merge. Case C first tried Element but the
+themes-polish fixture already lists im.vector.app inside Play and `insert_app`
+dedupes — the duplicate release only removed the source cell (badge stayed at
+4), so the probe drags Firefox instead; the trap is documented in the script
+header. Hint pill / hover ring have no a11y label (`hint_el` draws text), so
+they stay shot-review only, like the Frequent row precedent. Green: 8 steps.
+ROADMAP line ticked with both probes' annotations appended to the existing
+note; pill/ring motion noted as the remaining phone leg.
+
 ## 2026-12-08 — ROADMAP 604: landing leg ticked via drop-matrix case 5; a
 ## full-page reflow probe was attempted and abandoned (flaky), findings kept here.
 

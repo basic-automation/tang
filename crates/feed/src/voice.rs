@@ -44,7 +44,9 @@ impl Lexicon {
             }
         }
         if let Some(p) = self.get(w) { return p }
-        if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&number_words(w)) }
+        if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&year_words(w).unwrap_or_else(|| number_words(w))) }
+        if let Some(d) = decade_words(w) { return self.phrase(&d) }
+        if let Some(o) = ordinal_words(w) { return self.phrase(&o) }
         let low = w.to_lowercase();
         // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
         for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
@@ -96,6 +98,12 @@ impl Lexicon {
                     let prev = toks[..i].iter().rev().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(p) = t { Some(p.to_lowercase()) } else { None });
                     let next = toks[i + 1..].iter().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(n) = t { Some(n.to_lowercase()) } else { None });
                     if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+                    // "US" is the country ("you ess") unless the whole line is shouting ("TELL US").
+                    if w == "US" {
+                        let caps = |t: Option<&T>| matches!(t, Some(T::W(n)) if n.len() > 1 && n.chars().all(|c| c.is_ascii_uppercase()));
+                        let shout = caps(toks[..i].iter().rev().find(|t| !matches!(t, T::S))) || caps(toks[i + 1..].iter().find(|t| !matches!(t, T::S)));
+                        if !shout { out.push_str(&["U", "S"].iter().map(|c| self.get(c).unwrap_or_default()).collect::<Vec<_>>().join(" ")); continue }
+                    }
                     out.push_str(&homograph(w, prev.as_deref(), next.as_deref()).map(str::to_string).unwrap_or_else(|| self.word(w)));
                 }
                 T::P(c) => { while out.ends_with(' ') { out.pop(); } out.push(*c); out.push(' ') }
@@ -147,6 +155,49 @@ fn suffix_sound(stem: &str, add: &'static str) -> &'static str {
         "d" if matches!(last, 'p' | 'k' | 'f' | 's' | 'ʃ' | 'ʧ' | 'θ') => "t",
         _ => add,
     }
+}
+
+/// A bare four-digit run from 1100 to 2099 read as a year: "1970" → "nineteen seventy",
+/// "1905" → "nineteen oh five", "1900" → "nineteen hundred", "2005" → "two thousand five",
+/// "2026" → "twenty twenty six". Quantities are usually written with a comma ("1,970").
+pub fn year_words(d: &str) -> Option<String> {
+    if d.len() != 4 || d.starts_with('0') { return None }
+    let n: u64 = d.parse().ok()?;
+    if !(1100..=2099).contains(&n) { return None }
+    let (hi, lo) = (n / 100, n % 100);
+    if (2000..2010).contains(&n) { return Some(number_words(d)) }
+    let hi = number_words(&hi.to_string());
+    Some(match lo { 0 => format!("{hi} hundred"), 1..=9 => format!("{hi} oh {}", number_words(&lo.to_string())), _ => format!("{hi} {}", number_words(&lo.to_string())) })
+}
+
+/// Ordinals: "10th" → "tenth", "1st" → "first", "22nd" → "twenty second", "103rd" → "one
+/// hundred third", "40th" → "fortieth", "12th" → "twelfth".
+pub fn ordinal_words(w: &str) -> Option<String> {
+    let low = w.to_ascii_lowercase();
+    let d = ["st", "nd", "rd", "th"].iter().find_map(|s| low.strip_suffix(s))?;
+    if d.is_empty() || d.len() > 9 || !d.chars().all(|c| c.is_ascii_digit()) { return None }
+    let words = number_words(d);
+    let (head, last) = words.rsplit_once(' ').map_or(("", words.as_str()), |(h, l)| (h, l));
+    let ord = match last {
+        "one" => "first".into(), "two" => "second".into(), "three" => "third".into(), "five" => "fifth".into(),
+        "eight" => "eighth".into(), "nine" => "ninth".into(), "twelve" => "twelfth".into(),
+        l if l.ends_with('y') => format!("{}ieth", &l[..l.len() - 1]),
+        l => format!("{l}th"),
+    };
+    Some(if head.is_empty() { ord } else { format!("{head} {ord}") })
+}
+
+/// Decades: "70s" / "'70s" → "seventies", "1970s" → "nineteen seventies", "2000s" →
+/// "two thousands", "1900s" → "nineteen hundreds". The tokenizer drops the leading apostrophe.
+pub fn decade_words(w: &str) -> Option<String> {
+    let d = w.strip_suffix("'s").or_else(|| w.strip_suffix('s'))?;
+    if d.is_empty() || !d.chars().all(|c| c.is_ascii_digit()) { return None }
+    let n: u64 = d.parse().ok()?;
+    let words = match d.len() { 2 if n % 10 == 0 && n >= 10 => number_words(d), 4 => year_words(d).unwrap_or_else(|| number_words(d)), _ => return None };
+    Some(match words.rsplit_once(' ').map_or(words.as_str(), |(_, l)| l) {
+        l if l.ends_with('y') => format!("{}ies", &words[..words.len() - 1]),
+        _ => format!("{words}s"),
+    })
 }
 
 /// Plain English for a digit run (0 to 999 999 999 999); longer runs read digit by digit.
@@ -216,7 +267,7 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn lex() -> Lexicon { Lexicon::from_tsv("capability\tkˌApəbˈɪləɾi\nhello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\n") }
+    fn lex() -> Lexicon { Lexicon::from_tsv("capability\tkˌApəbˈɪləɾi\nhello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\nU\tjˈu\nS\tˈɛs\nus\tˈʌs\n") }
 
     #[test]
     fn phrases() {
@@ -235,6 +286,10 @@ mod tests {
         assert!(l.phrase("a live show").contains("lˈIv"));
         assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
         assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
+        let us = format!("{} {}", l.get("U").unwrap(), l.get("S").unwrap());
+        assert!(l.phrase("the US economy").contains(&us));
+        assert!(!l.phrase("tell us now").contains(&us));
+        assert!(!l.phrase("TELL US NOW").contains(&us));
     }
 
     #[test]
@@ -244,6 +299,18 @@ mod tests {
         assert_eq!(number_words("2026"), "two thousand twenty six");
         assert_eq!(number_words("1000000"), "one million");
         assert_eq!(number_words("007"), "zero zero seven");
+        for (y, w) in [("1970", "nineteen seventy"), ("1905", "nineteen oh five"), ("1900", "nineteen hundred"), ("2005", "two thousand five"), ("2000", "two thousand"), ("2026", "twenty twenty six"), ("1492", "fourteen ninety two")] {
+            assert_eq!(year_words(y).as_deref(), Some(w));
+        }
+        for q in ["999", "3000", "0970", "12345"] { assert_eq!(year_words(q), None) }
+        for (w, d) in [("70s", "seventies"), ("70's", "seventies"), ("1970s", "nineteen seventies"), ("1900s", "nineteen hundreds"), ("2000s", "two thousands"), ("2010s", "twenty tens"), ("10s", "tens")] {
+            assert_eq!(decade_words(w).as_deref(), Some(d));
+        }
+        for q in ["5s", "75s", "s", "abcs"] { assert_eq!(decade_words(q), None) }
+        for (w, o) in [("10th", "tenth"), ("1st", "first"), ("2nd", "second"), ("3rd", "third"), ("22nd", "twenty second"), ("40th", "fortieth"), ("12th", "twelfth"), ("103rd", "one hundred third"), ("100th", "one hundredth")] {
+            assert_eq!(ordinal_words(w).as_deref(), Some(o));
+        }
+        for q in ["th", "5x", "1stx"] { assert_eq!(ordinal_words(q), None) }
     }
 
     #[test]
