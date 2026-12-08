@@ -67,3 +67,19 @@ Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset
    wordmark field appends to the existing value ("Tang" + "Lemon Bang"), so the
    expect_file needle is `"Lemon Bang"`, not an exact replacement. Pre-existing
    behaviour, out of scope for this slice.
+
+## 2026-12-08 — Workspaces-widget edge-fade probe slice (`roadmap/ws-edge-fade`)
+
+1. **Chip row hides the current workspace's chip at rest when it overflows.**
+   With the row wider than a narrow widget, `min_w_full().justify_center()`
+   inside `overflow_x_scroll` centres the over-wide content (pager_view.rs
+   `workspace_chips`), so chip 1 rests off-screen left and TalkBack culls it —
+   the probe's first run FAILED asserting "Home, workspace, 1 of 3" while
+   chips 2–3 were present. Decision: do NOT fix inside this slice; assert only
+   the visible chips and record the follow-up here — the row should rest at
+   scroll 0 (justify_start when overflowing) or auto-scroll to the current
+   chip. Repro shots: /tmp/wsf-shots, seed `scripts/desktop/ws-fade.layout.toml`.
+2. **Fade evidence is shot review, not an assertion.** The gradient divs mount
+   only under `est > width` (no a11y node), and on the same-colour capsule they
+   are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
+   the line, following the section's "desktop pass, noted on the line" rule.

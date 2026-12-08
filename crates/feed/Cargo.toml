@@ -36,10 +36,6 @@ ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"
 ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["download-binaries", "std"] }
 
 [[example]]
-name = "kitten_say"
-required-features = ["ort"]
-
-[[example]]
 name = "kokoro_say"
 required-features = ["ort"]
 
