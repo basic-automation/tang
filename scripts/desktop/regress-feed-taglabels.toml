@@ -1,0 +1,90 @@
+# 3.7 (ROADMAP line 684 remainder): the Feed tag sheet's suggested-tag ✓/✕
+# discs, a user-tag pill's ✕ and the rules/script code mirrors all speak.
+# Data: synthetic seed — two feeds + four articles on *.test.invalid (feeds
+# never resolve, so nothing leaves the box). Prep before running:
+#   d=<fresh dir>; mkdir -p $d/files; cp scripts/desktop/home-contract.layout.toml $d/files/layout.toml
+#   printf '%s\n' '[[feed]]' 'url = "http://test.invalid/r0"' 'title = "Test Feed 0"' 'tags = ["science"]' '' '[[feed]]' 'url = "http://test.invalid/r1"' 'title = "Test Feed 1"' > $d/files/feeds.toml
+#   python3 - "$d" <<'EOF'
+#   import sqlite3, sys, time, pathlib
+#   p = pathlib.Path(sys.argv[1]) / "files" / "feed.db"
+#   db = sqlite3.connect(p); now = int(time.time())
+#   db.execute("""CREATE TABLE IF NOT EXISTS items(
+#     feed_url TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, link TEXT, published INTEGER,
+#     summary TEXT, thumbnail TEXT, categories TEXT NOT NULL DEFAULT '', content TEXT,
+#     words INTEGER NOT NULL DEFAULT 0, fetched INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+#     opened INTEGER NOT NULL DEFAULT 0, read_secs REAL NOT NULL DEFAULT 0, depth REAL NOT NULL DEFAULT 0,
+#     scrolled_past INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, less_like INTEGER NOT NULL DEFAULT 0,
+#     user_tags TEXT NOT NULL DEFAULT '', rejected_tags TEXT NOT NULL DEFAULT '', author TEXT,
+#     PRIMARY KEY(feed_url, key))""")
+#   arts = [("r0","a0","Synthetic article 0 about quantum dots"),("r0","a1","Synthetic article 1 about batteries"),
+#           ("r1","a2","Synthetic article 2 about quantum noise"),("r1","a3","Synthetic article 3 about solar winds")]
+#   for i,(f,k,t) in enumerate(arts):
+#       db.execute("INSERT INTO items(feed_url,key,title,link,published,words,fetched) VALUES(?,?,?,?,?,?,?)",
+#                  (f"http://test.invalid/{f}", k, t, f"http://test.invalid/{k}", now - i*3600, 160, now))
+#   db.commit()
+#   EOF
+[[step]]
+wait = 2500
+shot = "boot"
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+shot = "feed"
+expect_text = "Synthetic article 0 about quantum dots"
+[[step]]
+long_press = "Synthetic article 0 about quantum dots"
+wait = 1500
+expect_text = "Why this is in your feed"
+[[step]]
+tap = "Edit tags"
+wait = 2000
+shot = "tag-sheet"
+dump = true
+[[step]]
+wait = 300
+expect_text = "Keep the quantum tag"
+[[step]]
+wait = 300
+expect_text = "Drop the solar tag"
+[[step]]
+tap = "Keep the quantum tag"
+wait = 1200
+shot = "kept"
+dump = true
+[[step]]
+wait = 300
+expect_text = "Remove the quantum tag"
+[[step]]
+wait = 300
+expect_text = "Drop the solar tag"
+[[step]]
+tap = "Drop the solar tag"
+wait = 1200
+shot = "dropped"
+dump = true
+[[step]]
+wait = 300
+expect_no_text = "Drop the solar tag"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+tap = "Sort feed"
+wait = 2000
+shot = "sort-sheet"
+[[step]]
+tap = "+ New rules file"
+wait = 2000
+shot = "rules-editor"
+dump = true
+expect_text = "Edit rules for Rules 1"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+tap = "+ New script"
+wait = 2000
+shot = "script-editor"
+dump = true
+expect_text = "Edit script for Script 1"

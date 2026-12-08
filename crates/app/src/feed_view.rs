@@ -2656,10 +2656,12 @@ impl LauncherView {
 
     fn feed_sheet_script(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
         let ok = self.feed.rules_status.starts_with('✓');
+        // 3.7: the code mirror is the sheet's main clickable — it speaks what tapping it opens.
+        let ax_edit = self.a11y.mark(format!("fsc-edit/{name}"), tang_core::a11y::Role::Button, format!("Edit script for {name}"), tang_core::a11y::flag::CLICKABLE);
         let (n2, n3) = (name.clone(), name.clone());
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "Rhai · fn score(a, me) → number, or () to hide. No network, no files, no clock but hour(). 50,000 ops per article."))
-            .child(self.feed_code_view(t, cx).id("fsc-editor").on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(self.feed_code_view(t, cx).id("fsc-editor").relative().children(ax_edit).on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
             .child(div().flex()
@@ -2710,11 +2712,13 @@ impl LauncherView {
     fn feed_sheet_rules(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
         let n_lines = self.feed.input.text().lines().count().max(1);
         let lines = self.feed_code_view(t, cx);
+        // 3.7: the code mirror is the sheet's main clickable — it speaks what tapping it opens.
+        let ax_edit = self.a11y.mark(format!("fr-edit/{name}"), tang_core::a11y::Role::Button, format!("Edit rules for {name}"), tang_core::a11y::flag::CLICKABLE);
         let ok = self.feed.rules_status.starts_with('✓');
         let n2 = name.clone();
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
-            .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(lines.id("fr-editor").relative().children(ax_edit).on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children({
                 // D5 (P4 + P5): the rules test result grows in and rolls when re-run.
@@ -2794,20 +2798,25 @@ impl LauncherView {
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
+            // 3.7: the pill's ✕ is an icon-only button — it speaks what it removes.
+            let ax_rm = self.a11y.mark(format!("ft-remove/{tg}"), tang_core::a11y::Role::Button, format!("Remove the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(t.bg()), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let u: Vec<String> = x.user_tags.into_iter().filter(|t| *t != tg2).collect(); v.feed_save_tags(i, u, x.rejected_tags, cx); }
                 cx.notify();
-            })));
+            })).relative().children(ax_rm));
         }
         let mut feed = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.item.categories.iter().enumerate() { feed = feed.child(pill(("ft-feed", k), tg.clone(), false)) }
         let mut sugg = div().px_5().flex().flex_wrap().gap_2();
         for (k, tg) in self.feed.suggestions.clone().into_iter().enumerate() {
             let (a, b) = (tg.clone(), tg.clone());
+            // 3.7: the suggested-tag ✓/✕ discs speak their action and the tag.
+            let ax_keep = self.a11y.mark(format!("ft-keep/{tg}"), tang_core::a11y::Role::Button, format!("Keep the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
+            let ax_drop = self.a11y.mark(format!("ft-drop/{tg}"), tang_core::a11y::Role::Button, format!("Drop the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             sugg = sugg.child(div().flex().items_center().gap_1().child(dm(Type::Details, c(t.text()), tg.clone()))
-                .child(div().id(("ft-keep", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
+                .child(div().id(("ft-keep", k)).relative().children(ax_keep).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut u = x.user_tags; u.push(a.clone()); v.feed_save_tags(i, u, x.rejected_tags, cx); } cx.notify(); })))
-                .child(div().id(("ft-drop", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
+                .child(div().id(("ft-drop", k)).relative().children(ax_drop).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut rj = x.rejected_tags; rj.push(b.clone()); v.feed_save_tags(i, x.user_tags, rj, cx); } cx.notify(); }))));
         }
         div().flex().flex_col().gap_2()
