@@ -1,12 +1,26 @@
+# Seed for regress-ws-fade.toml: three workspaces (the long third name forces
+# the Workspaces widget's chip row past its cols=2 width so the edge fades
+# draw) and nothing else on the grid, so the shot shows the widget cleanly.
 schema = 3
 columns = 5
-folder = [{ id = "f1", name = "Tools", apps = ["org.fossify.calendar/org.fossify.calendar.MainActivity", "app.grapheneos.camera/app.grapheneos.camera.MainActivity", "com.android.deskclock/com.android.deskclock.MainActivity", "com.android.contacts/com.android.contacts.MainActivity"] }, { id = "f2", name = "Play", apps = ["com.google.android.apps.docs/com.google.android.apps.docs.MainActivity@10", "im.vector.app/im.vector.app.MainActivity", "org.fdroid.fdroid/org.fdroid.fdroid.MainActivity", "com.android.documentsui/com.android.documentsui.MainActivity"] }]
 seeded = true
-wordmark_text = ""
-icon_style = ""
 stack_placed = true
 bottom_fitted = true
 top_anchored = true
+
+[home]
+haptics = true
+swipe_drawer = true
+rail = true
+icon_shape = 2
+add_new_apps = true
+swipe_down_notifications = true
+wordmark_rows = 0
+allow_rotation = false
+lowdown = false
+feed = true
+labels = false
+drawer_labels = true
 
 [[workspace]]
 id = "home"
@@ -14,66 +28,11 @@ name = "Home"
 order = 0
 default = true
 theme = "default"
-home_page = 1
-
-[[workspace.page]]
-id = "feed-1"
-kind = "feed"
+home_page = 0
 
 [[workspace.page]]
 id = "home"
 kind = "grid"
-
-[[workspace.page.cells]]
-row = 3
-col = 0
-folder = "f1"
-
-[[workspace.page.cells]]
-row = 3
-col = 1
-app = "org.fossify.calendar/org.fossify.calendar.MainActivity"
-
-[[workspace.page.cells]]
-row = 3
-col = 2
-app = "app.grapheneos.camera/app.grapheneos.camera.MainActivity"
-
-[[workspace.page.cells]]
-row = 3
-col = 3
-app = "com.android.deskclock/com.android.deskclock.MainActivity"
-
-[[workspace.page.cells]]
-row = 3
-col = 4
-app = "com.android.contacts/com.android.contacts.MainActivity"
-
-[[workspace.page.cells]]
-row = 4
-col = 0
-app = "com.google.android.apps.docs/com.google.android.apps.docs.MainActivity@10"
-
-[[workspace.page.cells]]
-row = 4
-col = 1
-app = "im.vector.app/im.vector.app.MainActivity"
-
-[[workspace.page.cells]]
-row = 4
-col = 2
-app = "org.fdroid.fdroid/org.fdroid.fdroid.MainActivity"
-
-[[workspace.page.cells]]
-row = 4
-col = 3
-app = "com.android.documentsui/com.android.documentsui.MainActivity"
-
-[[workspace.page.cells]]
-row = 4
-col = 4
-app = "org.mozilla.firefox/org.mozilla.firefox.MainActivity"
-
 
 [[workspace]]
 id = "work"
@@ -87,11 +46,6 @@ home_page = 0
 id = "work-1"
 kind = "grid"
 
-[[workspace.page.cells]]
-row = 3
-col = 2
-app = "app.vanadium.browser"
-
 [[workspace]]
 id = "groceries"
 name = "Groceries and Errands"
@@ -104,68 +58,6 @@ home_page = 0
 id = "groceries-1"
 kind = "grid"
 
-[dock]
-icons_per_row = 5
-rows = 1
-
-[[dock.cell]]
-slot = 0
-folder = "f2"
-
-[[dock.cell]]
-slot = 1
-app = "de.danoeh.antennapod/de.danoeh.antennapod.MainActivity"
-
-[[dock.cell]]
-slot = 2
-app = "app.attestation.auditor/app.attestation.auditor.MainActivity"
-
-[[dock.cell]]
-slot = 3
-app = "com.aurora.store/com.aurora.store.MainActivity"
-
-[[dock.cell]]
-slot = 4
-app = "com.x8bit.bitwarden/com.x8bit.bitwarden.MainActivity"
-
-[home]
-haptics = true
-swipe_drawer = true
-rail = true
-icon_shape = 2
-add_new_apps = true
-swipe_down_notifications = true
-wordmark_rows = 0
-allow_rotation = false
-lowdown = true
-feed = true
-labels = false
-drawer_labels = true
-
-[[widget]]
-id = -1
-provider = "tang:wordmark"
-rows = 2
-min_rows = 1
-cols = 5
-page = "home"
-
-[widget.at]
-row = 0
-col = 0
-
-[[widget]]
-id = -2
-provider = "tang:lowdown"
-rows = 1
-min_rows = 1
-cols = 5
-page = "home"
-
-[widget.at]
-row = 2
-col = 0
-
 [[widget]]
 id = -3
 provider = "tang:workspaces"
@@ -175,13 +67,10 @@ cols = 2
 page = "home"
 
 [widget.at]
-row = 4
+row = 1
 col = 0
 
 [weather]
 enabled = false
 place = ""
 lat = 0.0
-lon = 0.0
-units = "celsius"
-refresh_h = 2
