@@ -76,6 +76,43 @@ ROADMAP's "Long-press empty home → … default-home role dialog opens (cancel 
 
 Probe note: Settings sections navigate via a "Back to settings" button — tapping one section then another directly fails because the sections list is replaced, not stacked; each cross-section hop needs the back step.
 
+## 2026-12-08 — Keyboard theming research (roadmap/keyboards-research)
+
+Judgement calls made while researching the 8 keyboards for docs/keyboards.md.
+
+1. **HeliBoard colour keys marked "silent theming impossible" despite known keys.**
+   The SharedPreferences colour keys are known from source code inspection (accent,
+   background, keys, functional_keys, spacebar, spacebar_text, etc.), but they are
+   in HeliBoard's app-private prefs file. No content provider or Settings.System key
+   was found. Decision: classify as guided-sheet-only unless Shizuku/root is
+   accepted as a project dependency, which Phase 15 does not assume.
+
+2. **FUTO Keyboard marked "largely unknown" due to blocked source.**
+   The primary repository on GitLab is behind Cloudflare PoW; the GitHub mirror
+   is only an issue tracker. Decision: document honestly as "unverified" rather than
+   guessing. Revisit if source becomes accessible or if FUTO publishes a design doc.
+
+3. **Ranking uses estimated install counts × openness, with GrapheneOS relevance
+   weighted by platform fit rather than raw numbers.** Gboard (10B+) ranks lower
+   than FlorisBoard (100k) because it is completely closed; HeliBoard ranks higher
+   than AnySoftKeyboard despite lower installs because it has known colour keys.
+   This maps to ROADMAP's explicit priority for open-source keyboards.
+
+4. **Gboard/SwiftKey deep-link intents marked "unverified".** The documented
+   activity names were found in community posts but no reliable reproduction was
+   confirmed with a recent Gboard/SwiftKey version. Decision: do not ship the
+   intent strings as working deep-links until device-confirmed. The guided sheet
+   works without them.
+
+5. **Samsung Keyboard rated low priority despite ~1B installs.** Tang targets
+   GrapheneOS; Samsung Keyboard is exclusive to Samsung phones and tied to the
+   Samsung Theme Store + Good Lock ecosystem. Not relevant to Tang's users.
+
+6. **AnySoftKeyboard rated low despite being open-source.** Its theme system is
+   add-on APKs only, which requires full APK installation per theme — impractical
+   for a real-time palette push from a launcher. The per-app tint feature is
+   internal only.
+
 ## 2026-12-08 — Feed tag-sheet a11y labels (roadmap/feed-taglabels)
 
 Judgement calls:
