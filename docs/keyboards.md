@@ -50,7 +50,7 @@ Researched 2026-12-08. Sources: GitHub repo analysis, Wikipedia, F-Droid, commun
 | Package | `dev.patrickgold.florisboard` |
 | Licence | Apache-2.0 (GPL-3.0 for app) |
 | F-Droid | [`dev.patrickgold.florisboard`](https://f-droid.org/packages/dev.patrickgold.florisboard/) |
-| Install base | ~100k (F-Droid + GitHub); ~3.3k GitHub stars |
+| Install base | ~100k (F-Droid + GitHub); ~8.8k GitHub stars (2026-12-08) |
 | Can another app set its theme? | **Yes — partially.** FlorisBoard uses an extension-based theme system. Themes are [snygg/v2 JSON stylesheets](https://schemas.florisboard.org/snygg/v2/stylesheet) packaged as extensions (`.` + `extension.json` descriptor + stylesheets). Extensions live under `app/src/main/assets/extensions/org.florisboard.themes/stylesheets/` in the source tree. |
 | Mechanism | A JSON stylesheet defines CSS-like variables (`--background`, `--surface`, `--primary`, `--on-background`, `--on-surface`, etc.) and scoped selectors (`window { background }`, `key { ... }`). The built-in [Material You extension](https://github.com/florisboard/florisboard/tree/main/app/src/main/assets/extensions/org.florisboard.themes.my) demonstrates the schema. |
 | Can a launcher write a theme file? | **Potentially yes**, if the theme extension directory is writable or the extension can be added programmatically. The extension loading directory and install mechanism needs investigation (possible via `Settings.Global` / content provider or extension import screen). An app that knows the stylesheet path could write a `.json` file into the right location — but that location is app-private. |
@@ -62,9 +62,9 @@ Researched 2026-12-08. Sources: GitHub repo analysis, Wikipedia, F-Droid, commun
 
 | Aspect | Detail |
 |---|---|
-| Package | `org.helios.kb` (suggested; actual from source: `helium314.keyboard`) |
+| Package | `helium314.keyboard` |
 | Licence | GPL-3.0 |
-| F-Droid | [`org.helios.kb`](https://f-droid.org/packages/org.helios.kb/) |
+| F-Droid | [`helium314.keyboard`](https://f-droid.org/packages/helium314.keyboard/) |
 | Install base | ~50k (F-Droid + GitHub); ~6.8k GitHub stars |
 | Can another app set its theme? | **Yes — via SharedPreferences write.** HeliBoard stores colours in `SharedPreferences` under keys like `"accent"`, `"background"`, `"keys"`, `"functional_keys"`, `"spacebar"`, `"spacebar_text"`, etc. The [`ColorsScreen.kt`](https://github.com/HeliBorg/HeliBoard/blob/main/app/src/main/java/helium314/keyboard/settings/screens/ColorsScreen.kt) writes these via [`prefs().edit()`](https://github.com/HeliBorg/HeliBoard/blob/main/app/src/main/java/helium314/keyboard/settings/screens/ColorsScreen.kt). |
 | Mechanism | 1. **SharedPreferences write** — an app with the same shared user ID (impossible cross-app), or via `Settings.Global` / root — can write colour keys directly. 2. **Backup/restore zip** — HeliBoard has a [`BackupRestorePreference`](https://github.com/HeliBorg/HeliBoard/blob/main/app/src/main/java/helium314/keyboard/settings/preferences/BackupRestorePreference.kt) that exports/imports all settings as a `.zip` via `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`. This is user-driven (SAF picker). 3. **Copy colours to clipboard** — the colours screen has a "copy" button that serialises colour values to clipboard. 4. **Dynamic Colors** (Android 12+) follows system wallpaper colours automatically; no third-party app can set them. |
@@ -91,10 +91,10 @@ Researched 2026-12-08. Sources: GitHub repo analysis, Wikipedia, F-Droid, commun
 | Aspect | Detail |
 |---|---|
 | Package | `org.futo.inputmethod.latin` (likely) |
-| Licence | GPL-3.0 |
+| Licence | FUTO Source First License 1.1 ([LICENSE.md](https://raw.githubusercontent.com/futo-org/android-keyboard/master/LICENSE.md)) — source-available, **not** open source; excluded from F-Droid on that basis alone |
 | F-Droid | not listed (2026-12-08) |
 | Install base | Very low; ~200 GitHub stars (mirror) |
-| Can another app set its theme? | **Unknown.** The primary source repository is on [FUTO GitLab](https://gitlab.futo.org/alex/latinime), which is blocked behind Cloudflare PoW. The [GitHub mirror](https://github.com/futo-org/android-keyboard) is an issue tracker only — no source code available there. Based on its architecture (AOSP LatinIME fork), it likely has similar capabilities to AOSP LatinIME (basic light/dark, accent colour picker). |
+| Can another app set its theme? | **Unknown.** The primary source repository is on [FUTO GitLab](https://gitlab.futo.org/alex/latinime), which is blocked behind Cloudflare PoW. The [GitHub mirror](https://github.com/futo-org/android-keyboard) does contain the source (559 `.java` + 232 `.kt` files), but a source scan found no theme-specific entry point, so its theming architecture remains **unverified**. Based on its architecture (AOSP LatinIME fork), it likely has similar capabilities to AOSP LatinIME (basic light/dark, accent colour picker). |
 | Silent theming | Unknown, likely impossible |
 | Guided-sheet fallback | Unknown |
 | Version notes | Insufficient public source code to determine theme architecture. **Marked unverified.** |
@@ -107,7 +107,7 @@ Researched 2026-12-08. Sources: GitHub repo analysis, Wikipedia, F-Droid, commun
 | Licence | Apache-2.0 |
 | F-Droid | no (pre-installed on GrapheneOS; can be sideloaded) |
 | Install base | Very low as a separately installed app; pre-installed on all GrapheneOS devices + embedded in every AOSP build |
-| Can another app set its theme? | **No.** The AOSP LatinIME has basic theme settings ([`ThemeSettingsFragment.java`](https://github.com/GrapheneOS/platform_packages_inputmethods_LatinIME/blob/main/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java)): light/dark mode and an accent colour picker. Colours are stored in `SharedPreferences` (private). No content provider, intent extra, or file interface for external theme injection. The [GrapheneOS fork](https://github.com/GrapheneOS/platform_packages_inputmethods_LatinIME) adds hardening but no theme injection API. |
+| Can another app set its theme? | **No.** The AOSP LatinIME has basic theme settings ([`ThemeSettingsFragment.java`](https://github.com/GrapheneOS/platform_packages_inputmethods_LatinIME/blob/17-qpr2/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java)): light/dark mode and an accent colour picker. Colours are stored in `SharedPreferences` (private). No content provider, intent extra, or file interface for external theme injection. The [GrapheneOS fork](https://github.com/GrapheneOS/platform_packages_inputmethods_LatinIME) adds hardening but no theme injection API. |
 | Silent theming | impossible |
 | Guided-sheet fallback | Could deep-link to the appearance settings activity. **Unverified.** |
 | Version notes | The AOSP keyboard's theme system has not changed significantly since Android 5.0. GrapheneOS ships the AOSP version with minor visual tweaks. |

@@ -318,9 +318,8 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Status (2026-12-04): not started.** No keyboard has a shared theming API, so each needs its own route, and some may not allow it at all. Find out what each one actually allows before building anything.
 
 **Research (do first)**
-- [x] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`.
-— 2026-12-08 docs: docs/keyboards.md
-- [x] Keyboards to cover:
+- [x] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`. — 2026-12-08 docs: docs/keyboards.md
+- [x] Keyboards to cover — all 8 in docs/keyboards.md, 2026-12-08:
   - Gboard
   - SwiftKey
   - Samsung Keyboard
@@ -329,10 +328,8 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - AnySoftKeyboard
   - FUTO Keyboard
   - the AOSP / GrapheneOS keyboard
-- [x] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets.
-— 2026-12-08 docs: docs/keyboards.md
-- [x] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI.
-— 2026-12-08 docs: docs/keyboards.md
+- [x] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets. — 2026-12-08 docs: docs/keyboards.md
+- [x] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI. — 2026-12-08 docs: docs/keyboards.md
 
 **Build**
 - [ ] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it.
