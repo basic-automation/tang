@@ -1,0 +1,6 @@
+# Discovery: boot themes-polish fixture, dump every on-screen node (label + dp rect)
+[[step]]
+wait = 2500
+expect_text = "Calendar"
+dump = true
+shot = "discovery"
