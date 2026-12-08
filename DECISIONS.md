@@ -44,3 +44,28 @@ Symptom: on desktop headless, dragging from Home to the Feed page and pressing H
 Mechanism: the swipe's momentum tail — ~23 `Moved` events decaying over seconds, no `Ended` — kept arriving after release (swallowed pre-HOME because `hpan.ended_h` was stamped <3s). The HOME handler cleared the whole `HPan` including `ended_h`, so the first tail event armed a fresh pan; `page_grab()` then zeroed the settling spring mid-slide and the pager accumulated the tail dx while `tracking=true`, which makes `page_tick` idle the animation pump → frozen frame.
 
 Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset()` used at all three reset sites) instead of requiring a `Started` event to arm a pan, because real Linux touch devices deliver wheel/trackpad input as `Moved`-without-`Started` (gpui-pre-linux x11/wayland clients construct `TouchPhase::default()`, which is `Moved`) — arming on `Started` only would break wheel page-swipes.
+
+## 2026-12-08 — Widget-only last page + edge drag opens a new page (ROADMAP 570)
+
+Fixture `scripts/desktop/edge-lastpage.layout.toml`: two grid pages — the first
+holds exactly one icon (DeskClock, row 3 col 2), the last holds only a
+full-width wordmark widget. Probe
+`scripts/desktop/regress-home-edge-lastpage.toml` drags the Clock past the
+right edge while holding: spring-load turn #1 lands on the widget-only page
+("Page 2 of 2"), turn #2 must still insert one empty page ("Page 3 of 3",
+asserted with expect_page_min mid-drag), and the released icon lands on the
+new page and stays there.
+
+Judgement call: `page_holds_more_than_drag` (crates/app/src/ui.rs:6536)
+allows this insertion because `rest == 0` on the drag SOURCE page but
+`page_widgets(ws)` — widgets on the shown grid page (layout.rs:1185 →
+grid_page_id) — is non-empty once turn #1 landed. Its own doc comment says
+Launcher3's addExtraEmptyScreenOnDrag reads the drag source's CellLayout
+"children minus the lifted view, widgets included", never the shown screen;
+a strict source-page reading would REFUSE this fixture (its source holds only
+the dragged icon). ROADMAP 570 explicitly expects "a new page opens" for
+exactly this scenario, so the probe pins the implemented shown-page rule. If
+phone verification ever shows Launcher3 refusing here, revisit: either the
+ROADMAP expectation or the widget check's page scope is wrong. No Rust code
+changed in this slice — toml + docs only; the probe ran green on a fresh
+build of origin/main ("script: ok (6 steps)").
