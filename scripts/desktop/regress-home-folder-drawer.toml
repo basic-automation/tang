@@ -1,0 +1,63 @@
+# Regression (ROADMAP 4.5 line remainder: "'Remove folder…' confirms and sends
+# apps to the drawer" — the confirm path passes in regress-home-folders2, but
+# nobody asserted the removed apps actually arrive in the drawer). Fixture:
+# themes-polish — folder f2 "Play" sits on dock slot 0 with Docs, Element,
+# F-Droid and Files inside. One action + one assertion per step (the runner's
+# Step table allows a single expect_text / wait each).
+# Prep: d=/tmp/tang-data-folderdrawer; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-folder-drawer.toml --shots /tmp/fd-shots
+[[step]]
+wait = 2500
+shot = "home"
+
+[[step]]
+expect_text = "Folder, Play"
+
+[[step]]
+# Pre-removal drawer state: open the drawer and record whether the folder's
+# apps are listed while they still live inside it (informational dump; the
+# assertion below is what matters).
+drag = [205, 800, 205, 290]
+wait = 1500
+dump = true
+shot = "drawer-before"
+
+[[step]]
+expect_text = "Filter apps"
+
+[[step]]
+key = "home"
+wait = 1000
+
+[[step]]
+# Remove the dock folder through its menu + confirm sheet.
+long_press = "Folder, Play"
+wait = 1000
+
+[[step]]
+tap = "Remove folder"
+wait = 1200
+shot = "remove-confirm"
+
+[[step]]
+expect_text = "Cancel"
+
+[[step]]
+# The sheet's danger button (same coords as regress-home-folders2).
+tap = [295, 869]
+wait = 1500
+shot = "folder-removed"
+
+[[step]]
+expect_no_text = "Folder, Play"
+
+[[step]]
+# The four apps hang back in the drawer.
+drag = [205, 800, 205, 290]
+wait = 1500
+dump = true
+shot = "drawer-after"
+
+[[step]]
+expect_text = "Element"
