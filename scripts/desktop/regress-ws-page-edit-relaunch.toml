@@ -1,0 +1,9 @@
+# Relaunch on the same --data as regress-ws-page-edit: the grid page was removed,
+# so the only page left is the Feed one that was set as home — the pager must
+# open on it ("Page 1 of 1, Feed"). Landing on a grid (home lost) or an empty
+# layout (the removal/reorder lost) fails.
+[[step]]
+wait = 3000
+dump = true
+shot = "relaunch"
+expect_text = "Page 1 of 1, Feed"
