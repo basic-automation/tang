@@ -152,3 +152,21 @@ dock since the source slot frees), full-dock REJECT for a home item, free-home
 land, occupied-home push, outside-grid REJECT. All green headless
 (`regress-home-drop-matrix.toml`, shots in /tmp/dm-shots). Phone leg (haptics,
 spring-back feel) split into its own ROADMAP device-check item for Claude.
+
+## 2026-12-08 — Folder-release split probe: complement, don't duplicate regress-drop-merge (roadmap/folderdrop)
+
+bc7e8e9 landed `regress-drop-merge.toml` for the centre-release merge leg of
+ROADMAP 4.5 Stage 3 while this slice was in flight; its a11y finding — folder
+tiles expose "Folder, <name>, N apps" badge text — is what the new probe uses.
+
+Judgement call: `regress-home-folderdrop.toml` covers only the two legs that
+probe left open (edge release → reorder with no folder, asserted from the
+resolution log; drop on a folder icon → app added, badge 4→5 and source cell
+gone) instead of re-asserting the merge. Case C first tried Element but the
+themes-polish fixture already lists im.vector.app inside Play and `insert_app`
+dedupes — the duplicate release only removed the source cell (badge stayed at
+4), so the probe drags Firefox instead; the trap is documented in the script
+header. Hint pill / hover ring have no a11y label (`hint_el` draws text), so
+they stay shot-review only, like the Frequent row precedent. Green: 8 steps.
+ROADMAP line ticked with both probes' annotations appended to the existing
+note; pill/ring motion noted as the remaining phone leg.
