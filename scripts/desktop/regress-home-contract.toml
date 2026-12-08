@@ -76,6 +76,23 @@ dump = true
 shot = "hc-home-after-feed"
 
 # Search-first on (Settings → Drawer & search): HOME shows the Frequent row.
+# Feed→HOME (freeze regression): swipe into the Feed page so the swipe's
+# momentum tail is live when HOME lands, wait well past the old freeze window,
+# then assert we are back on the grid.
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 1500
+expect_text = "Page 1 of 2, Feed"
+shot = "hc-feed"
+
+[[step]]
+key = "home"
+wait = 4000
+expect_text = "Folder, Tools"
+dump = true
+shot = "hc-after-feed-home"
+
 [[step]]
 long_press = [205, 450]
 wait = 1000

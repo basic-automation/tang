@@ -1,0 +1,74 @@
+# Regression (ROADMAP 153/107: the built-in wordmark contract).
+# Long-press the built-in band -> popup menu: Size 1/2/3 rows, Edit text, Remove;
+# then re-add from the home menu's widget picker. The menu's rows and Size tiles
+# carry a11y marks, so the script taps them by label; a11y_audit enforces 48 dp.
+# Prep: d=/tmp/tang-data-wm; mkdir -p $d/files; then write the minimal seed:
+#   schema = 3 / columns = 5 / seeded / stack_placed / bottom_fitted /
+#   top_anchored = true, [home] with wordmark_rows = 2 and NO [[widget]]
+#   entries (the built-in band, not the widget variant), PLUS a
+#   [[workspace]] id="home" with one kind="grid" [[workspace.page]] — without
+#   it layout.workspaces is empty and picker adds fail with "No room".
+#   Recreate it fresh each run: the script mutates the layout.
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-wordmark.toml
+[[step]]
+wait = 2500
+shot = "wm-band"
+[[step]]
+long_press = [90, 80]
+wait = 1000
+expect_text = "Edit text"
+a11y_audit = true
+dump = true
+shot = "wm-menu"
+[[step]]
+tap = "Size 3 rows"
+# Sizing the built-in band migrates it to a real widget (home.wordmark_rows
+# drops to 0 and [[widget]] provider="tang:wordmark" rows=3 appears); the
+# write happens on a background executor, so give it time.
+wait = 2500
+expect_file = ["layout.toml", "rows = 3"]
+shot = "wm-size3"
+[[step]]
+long_press = [90, 80]
+wait = 1000
+expect_text = "Edit text"
+[[step]]
+tap = "Edit text"
+wait = 800
+dump = true
+shot = "wm-field"
+[[step]]
+type = "Lemon Bang"
+wait = 400
+[[step]]
+key = "enter"
+wait = 800
+expect_file = ["layout.toml", "Lemon Bang"]
+shot = "wm-edited"
+[[step]]
+long_press = [90, 80]
+wait = 1000
+expect_text = "Remove"
+shot = "wm-menu2"
+[[step]]
+tap = "Remove"
+# Remove defers the deletion behind a 4 s Undo snackbar (UNDO_TIMEOUT);
+# wait it out so the re-add below cannot race the pending removal.
+wait = 5000
+shot = "wm-removed"
+[[step]]
+long_press = [205, 600]
+wait = 1200
+expect_text = "Widgets"
+dump = true
+shot = "wm-homemenu"
+[[step]]
+tap = "Widgets"
+wait = 1200
+expect_text = "Tang wordmark"
+shot = "wm-picker"
+[[step]]
+tap = "Tang wordmark"
+wait = 3500
+expect_file = ["layout.toml", "tang:wordmark"]
+shot = "wm-readded"

@@ -24,7 +24,7 @@ It's free, it's open source, and it never phones home.
 ### 🔎 Type a few letters, get the thang
 The command bar on your home screen finds apps, app shortcuts, call
 recordings and over a hundred Android settings pages, and it shrugs off
-typos. "gfi" finds Google Fi. Prefer a phone keypad? Flip it to T9 and dial
+typos. "orma" finds Organic Maps. Prefer a phone keypad? Flip it to T9 and dial
 your way to an app.
 
 ### 🎨 Your wallpaper picks the colours
