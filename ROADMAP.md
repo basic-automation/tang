@@ -569,7 +569,6 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone
 - [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet
 - [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang" shows with an Undo icon button; Undo restores, ~4 s commits — 2026-12-04 desktop: drop-targets + regress-home-folders2: icon Remove, Undo and ~4 s auto-commit pass; folder and widget cases left
-- [ ] Hold a dragged icon at the screen edge → the first page turn after ~500 ms, then one every ~750 ms (pixel-parity M4) — 2026-12-04 desktop: regress-home-edge: first turn by ~800 ms; repeat turn untested (no page 3)
 - [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)
 - [ ] Add the Digital clock, then move, resize, remove and restart → bind and configure flow runs, minimum size respected, handles stay off the Back edge, removed id freed, widgets survive (4.6)
 - [ ] Long-press an app that provides widgets → a Widgets entry with previews (4.6)
@@ -776,6 +775,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh (row now speaks "in <folder>")
 - [x] Cold start → folder member icons are drawn, not blank (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
 - [x] A folder no page or dock cell holds → on launch it lands in the first free home cell with its apps (543bf60) — 2026-12-04 desktop: tang-core test
+- [x] Hold a dragged icon at the screen edge → the first page turn after ~500 ms, then one every ~750 ms (pixel-parity M4) — 2026-12-07 desktop: regress-edge-repeat holds through three turns (pages 2→3→4, `expect_page_min` floors; new script.rs expectation); fixed the repeat stall — Launcher3's addExtraEmptyScreenOnDrag reads the drag SOURCE page's remaining cells, not the shown one, and the shown page goes empty as soon as the first turn opens it (crates/app/src/ui.rs flip path)
 
 #### Drawer & search
 - [x] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (rule since P3: one gap at most, so `sgnl` no longer matches by design; tested as `gthub` → GitHub)

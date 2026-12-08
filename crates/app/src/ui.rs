@@ -6523,14 +6523,36 @@ impl LauncherView {
         }
     }
 
-    /// The shown grid page holds something besides the lifted icon.
+    /// The workspace holds something besides this drag on its grid.
+    ///
+    /// Launcher3 `addExtraEmptyScreenOnDrag` reads the drag SOURCE's
+    /// CellLayout — its children minus the lifted view, widgets included —
+    /// never the shown screen. Checking the shown page stalls box 169's
+    /// repeat turns: once a turn opens an empty page (insert_grid_after),
+    /// that page holds nothing besides the drag and every further turn is
+    /// refused. Off-grid sources (dock, external) and drags from another
+    /// workspace have no grid source here; they keep the old rule where the
+    /// shown page decides.
     fn page_holds_more_than_drag(&self, ws: usize) -> bool {
         let src = self.drag.as_ref().and_then(|d| match d.from {
-            lay::Source::Home(p) if self.drag_from_ws.is_none_or(|w| w == ws) && self.drag_from_page == self.layout.grid_index(ws) => Some(p),
+            lay::Source::Home(p) if self.drag_from_ws.is_none_or(|w| w == ws) => Some((self.drag_from_page, p)),
             _ => None,
         });
-        let others = self.layout.cells(ws).iter().filter(|c| Some(c.pos()) != src).count();
-        others > 0 || !self.layout.page_widgets(ws).is_empty()
+        match src {
+            Some((Some(pi), pos)) => {
+                let rest = self
+                    .layout
+                    .workspaces
+                    .get(ws)
+                    .and_then(|w| w.pages.get(pi))
+                    .map_or(0, |pg| pg.cells.iter().filter(|c| c.pos() != pos).count());
+                rest > 0 || !self.layout.page_widgets(ws).is_empty()
+            }
+            _ => {
+                let others = self.layout.cells(ws).len();
+                others > 0 || !self.layout.page_widgets(ws).is_empty()
+            }
+        }
     }
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
