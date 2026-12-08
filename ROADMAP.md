@@ -599,7 +599,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
 
 *Long-press menu & shortcuts*
-- [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
+- [x] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; 2026-12-08 desktop: regress-popup-scrim passes (scrim tap closes the menu; label-tap aims at the full-screen band's centre under the card, so the script taps bare scrim by coordinate); TANG_FONT_SCALE=2.0 run grows the header (card 518→527 px tall, row text truncates first)
 - [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
 - [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-04 desktop: regress-home-drag: home case passes; drawer drag left
 - [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)
