@@ -1,0 +1,28 @@
+# Run 2 of the relaunch pair (see regress-ws-relaunch.toml): same --data, fresh
+# process. Asserts the relaunch contract: land back on the DEFAULT workspace's
+# home page (Work's grid has no Tools folder), the stone theme persisted in
+# state.toml for Work's look, and `>ws work` still switches and lands there.
+[[step]]
+wait = 3000
+dump = true
+shot = "r2-relaunch"
+expect_text = "Folder, Tools"
+
+# The per-ws theme survived the restart on disk…
+[[step]]
+expect_file = ["state.toml", "stone"]
+
+# …and switching to Work still works after the relaunch.
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+
+[[step]]
+type = ">ws work"
+wait = 500
+
+[[step]]
+key = "enter"
+wait = 2000
+expect_log = "workspace → Work"
+shot = "r2-work"

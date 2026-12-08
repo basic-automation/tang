@@ -1,10 +1,42 @@
-# Relaunch on the same --data as regress-ws-picker-pages: 2 pages and Wood kept.
+# Phase 8 (ROADMAP "Switch via chip … and relaunch → the correct workspace and
+# theme each time" — "relaunch left"): run 1 of 2. Seeds the data dir state the
+# way a user would: switch to Work with `>ws work`, set its theme to stone there,
+# then exit (desktop.sh saves on drop). Run 2 is regress-ws-relaunch-again.toml.
+# Prep: d=/tmp/tang-data-relaunch; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/home-contract.layout.toml $d/files/layout.toml
+#   ./scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-ws-relaunch.toml
+#   ./scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-ws-relaunch-again.toml
 [[step]]
-wait = 3000
-shot = "relaunch"
-dump = true
+wait = 2500
+shot = "r1-home"
+
 [[step]]
-drag = [350, 500, 50, 500]
-ms = 300
-wait = 1500
-expect_text = "Page 2 of 2"
+tap = "Command bar, Do that thang"
+wait = 600
+
+[[step]]
+type = ">ws work"
+wait = 500
+
+[[step]]
+key = "enter"
+wait = 2000
+expect_log = "workspace → Work"
+shot = "r1-work"
+
+# A theme change while on Work goes to the look that OWNS what's shown. The
+# fixture's Work workspace inherits, so that is the default look (bundle_view.rs
+# owner_key); forking a per-ws look is regress-ws-perws-theme's job.
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+
+[[step]]
+type = ">theme stone"
+wait = 800
+
+[[step]]
+key = "enter"
+wait = 3500
+expect_log = "preset stone (background 0) → look default"
+shot = "r1-stone"
