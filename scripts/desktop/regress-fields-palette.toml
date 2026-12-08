@@ -1,0 +1,103 @@
+# Command palette regression (ROADMAP P5, the parts left after 2026-12-04):
+# `>dock n` runs and persists, `>settings <page>` lists and opens the Tang
+# section, the T9 pad's `#` mode matches commands by digits and runs them, the
+# drawer's pill never runs commands, and every value is restored. Fresh data dir.
+#   scripts/desktop.sh --headless --data <fresh> --script scripts/desktop/regress-fields-palette.toml
+[[step]]
+wait = 2500
+shot = "home"
+
+# --- >dock 3 (ABC): palette row, runs, persists ---------------------------
+[[step]]
+tap = "Command bar, Do that thang"
+type = ">dock 3"
+wait = 1500
+expect_text = "Dock icons 3"
+shot = "cmd-dock-3"
+[[step]]
+key = "enter"
+wait = 1500
+expect_log = "palette: ran"
+expect_file = ["layout.toml", "icons_per_row = 3"]
+shot = "dock-3-applied"
+
+# --- >settings dock (ABC): Tang › Dock row, Enter opens the section --------
+[[step]]
+tap = "Command bar, Do that thang"
+type = ">settings dock"
+wait = 1500
+expect_text = "Tang › Dock"
+shot = "cmd-settings-dock"
+dump = true
+[[step]]
+key = "enter"
+wait = 1500
+dump = true
+shot = "tang-settings-dock"
+[[step]]
+key = "back"
+wait = 1000
+[[step]]
+key = "home"
+wait = 1200
+
+# --- The drawer's pill never runs commands --------------------------------
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+[[step]]
+tap = "Filter apps"
+type = ">zzz"
+wait = 1400
+expect_no_text = "No command"
+shot = "drawer-no-cmd"
+dump = true
+[[step]]
+key = "back"
+wait = 1000
+
+# --- T9 pad: unknown shows No command, #3625 4 runs dock -------------------
+[[step]]
+tap = "Switch to number keypad"
+wait = 700
+shot = "t9-on"
+[[step]]
+tap = "Command bar, Do that thang"
+type = "#1"
+wait = 1500
+expect_text = "No command"
+shot = "t9-unknown"
+[[step]]
+key = "backspace"
+wait = 400
+[[step]]
+type = "3625 4"
+wait = 1100
+expect_text = "Dock icons 4"
+shot = "t9-dock-4"
+[[step]]
+key = "enter"
+wait = 1500
+expect_file = ["layout.toml", "icons_per_row = 4"]
+
+# --- Restore the default (5) through the T9 pad, back to ABC ---------------
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 700
+[[step]]
+type = "#3625 5"
+wait = 1500
+expect_text = "Dock icons 5"
+[[step]]
+key = "enter"
+wait = 1500
+expect_file = ["layout.toml", "icons_per_row = 5"]
+shot = "dock-restored"
+[[step]]
+tap = "Switch to letter keyboard"
+wait = 700
+[[step]]
+key = "home"
+wait = 800
+dump = true

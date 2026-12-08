@@ -652,7 +652,6 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Switch bundles and check `dumpsys wallpaper` → the system wallpaper is unchanged (P5)
 - [ ] Import… an Omarchy theme via SAF → copied, WCAG-adjusted and applied; remove the test theme afterwards (P5)
 - [ ] "Hang it on": ONLY with explicit user approval → the chosen target is set, never by a workspace switch; restore the original wallpaper (P5)
-- [ ] Type `>` (ABC) or `#` (T9), run theme/settings/ws/dock/cols commands, and try `>zzz` → the palette acts on each, "No command" plus search for unknowns, the drawer never runs commands; restore values (P5) — 2026-12-04 desktop: ws, theme, cols, >zzz pass; # T9, dock, settings left
 - [ ] Run 10 themed switches at 120 Hz → at most 2 dropped frames and a worst frame of about 17 ms or less; restore Smooth Display (P5)
 - [ ] After closing sheets → IME Back reaches Tang, no double page flip, no shade pull, edit-card drags move (P5)
 
@@ -818,6 +817,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Set per-workspace bundles → each workspace renders its own, and chrome uses the current icon style (P5) — 2026-12-04 desktop: regress-ws-perws-theme (fixed 3990eaa)
 - [x] Turn Search-first on → keyboard and FREQUENT row on HOME, Back hides it; turn it off afterwards (P5) — 2026-12-04 desktop: regress-ws-next-searchfirst
 - [x] Launch with an old config and a schema-1 layout → migrates to schema 2 with no data loss; restore current files (P5) — 2026-12-04 desktop: tang-core migration tests
+- [x] Type `>` (ABC) or `#` (T9), run theme/settings/ws/dock/cols commands, and try `>zzz` → the palette acts on each, "No command" plus search for unknowns, the drawer never runs commands; restore values (P5) — 2026-12-04 desktop: ws, theme, cols, >zzz pass; 2026-12-07 desktop headless closes it: `scripts/desktop/regress-fields-palette.toml` — `>dock 3` runs and persists (`icons_per_row = 3`), `>settings dock` deep-links into the Tang Dock section, the drawer's filter never shows commands, T9 `#1` → "No command", `#3625 4` matches dock by digits and runs it, `#3625 5` restores the default
 
 #### Feed
 - [x] Import an OPML with 100+ feeds and refresh → HTTP-only feeds refused with a reason, error cards, no crash (P7) — 10a 2026-12-06: 111-feed OPML in 8 ms (`feed-report.sh` OPML PASS); 106-feed OPML with 3 http:// + 3 broken → "Imported 103 feeds · 3 HTTP-only refused", error cards for HTTP 404, DNS failure and "no root element", refresh 103 feeds / 3 failed, no crash

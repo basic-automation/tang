@@ -14,6 +14,9 @@
 //! [[step]]
 //! type = "vana"              # into whichever field has the IME up
 //! key = "enter"              # back | home | enter | backspace | hide_ime | ime_back (keyboard eats Back)
+//!                            # within one step `type` runs before `key`; to edit
+//!                            # committed text (e.g. backspace then retype) use
+//!                            # two steps
 //! [[step]]
 //! wait = 800                 # ms to settle before the shot (default 400)
 //! shot = "search"            # → <shots>/NN-search.png
