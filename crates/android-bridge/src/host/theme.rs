@@ -102,3 +102,4 @@ pub fn theme_import_pick() -> bool {
     false
 }
 pub fn set_light_bars(_light: bool) {}
+pub fn set_article_awake(_on: bool) {}

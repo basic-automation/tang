@@ -289,9 +289,11 @@ static SHRIKHAND: &[u8] = include_bytes!("../assets/fonts/Shrikhand-Regular.ttf"
 /// Type ramp faces (SIL OFL 1.1, Google Fonts): H2–H4 Righteous, P/Details/Label DM Mono.
 static RIGHTEOUS: &[u8] = include_bytes!("../assets/fonts/Righteous-Regular.ttf");
 static DM_MONO: &[u8] = include_bytes!("../assets/fonts/DMMono-Regular.ttf");
+/// Code face (SIL OFL 1.1, The Fira Code Project Authors): the code editor (rules files, scripts). Latin/Greek/Cyrillic/symbols subset, ligatures kept.
+static FIRA_CODE: &[u8] = include_bytes!("../assets/fonts/FiraCode-Regular.ttf");
 
 pub fn launch(cx: &mut App) {
-    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO, FIRA_CODE].map(std::borrow::Cow::Borrowed).to_vec();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         log::error!("load fonts: {e:#}");
     }
@@ -305,7 +307,7 @@ pub fn launch(cx: &mut App) {
 /// opens its own phone-sized window with the fake wallpaper behind it.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn root_view(cx: &mut App) -> gpui::AnyView {
-    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO, FIRA_CODE].map(std::borrow::Cow::Borrowed).to_vec();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         log::error!("load fonts: {e:#}");
     }
@@ -11136,6 +11138,7 @@ impl Render for LauncherView {
                 log::info!("TangStart first render at uptime {}", ts.tv_sec as i64 * 1000 + ts.tv_nsec as i64 / 1_000_000);
             });
         }
+        tang_android_bridge::theme::set_article_awake(feed_view::ARTICLE_SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed));
         let _render_t = tang_feed::flog::render_begin();
         let kt_on = tang_android_bridge::keytrace::ON && self.drawer.pos > 0.0;
         if kt_on { tang_android_bridge::keytrace::mark("render", format_args!("q={:?} drawer={:.2}", self.search.text(), self.drawer.pos)); }

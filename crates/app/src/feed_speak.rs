@@ -33,6 +33,8 @@ pub(crate) struct SpeakUi {
     /// The user scrolled the reader away while it was reading: stop following
     /// until the player's crosshair (or a new start / jump) snaps it back.
     pub(super) unfollowed: bool,
+    /// Bottom inset the player was last docked above (it sits at inset + 12, PLAYER_H tall).
+    pub(super) inset: f32,
     /// A "Hear it" sample may be playing.
     pub(super) sampling: bool,
 }
@@ -290,13 +292,16 @@ impl LauncherView {
                 let b = sc.bounds_for_item(first + bi)?;
                 let view = sc.bounds();
                 let (top, h) = (f32::from(view.top()), f32::from(view.size.height));
-                let bot = top + h - PLAYER_H - 12.0;
+                // The player sits above the bottom inset: the line must clear its top edge.
+                let bot = top + h - self.feed.speak.inset - PLAYER_H - 12.0 - 8.0;
                 let from = f32::from(sc.offset().y);
                 // child_bounds are layout bounds: where the block sits at scroll offset 0. Add the
                 // offset for its place on screen (without it the target overshot by the scroll so
                 // far: right at the top of an article, further off the longer you read).
                 let y = follow_screen_y(f32::from(b.top()), f32::from(b.size.height), ch.start, len, from);
-                if y >= top + 16.0 && y <= bot - 40.0 { return None }
+                // The whole sentence (its last line too) must clear the player, not just its start.
+                let y_end = follow_screen_y(f32::from(b.top()), f32::from(b.size.height), ch.end, len, from) + 32.0;
+                if y >= top + 16.0 && y_end <= bot { return None }
                 let max = f32::from(sc.max_offset().y).abs();
                 let to = (from - (y - top - h * 0.25)).clamp(-max, 0.0);
                 ((to - from).abs() > 1.0).then_some((from, to))
@@ -331,6 +336,7 @@ impl LauncherView {
     /// Two rows: status · speed · hang up, then back / play-pause / next. The play-pause and
     /// status text roll through `fx.feed_speak_lbl` (P5), never swapping in one frame.
     pub(super) fn feed_speak_player(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.feed.speak.inset = bottom;
         if !self.fx.feed_speak.mounted() { return None }
         let l = self.fx.feed_speak.look(&self.fx.a, self.fx.ds());
         let (&shown, ll) = self.fx.feed_speak_lbl.sequenced(&self.fx.a, self.fx.ds());

@@ -117,6 +117,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("setSystemWallpaper", "(Ljava/nio/ByteBuffer;III)Z"),
     ("themeImportPick", "()Z"),
     ("setLightBars", "(Z)V"),
+    ("setArticleAwake", "(Z)V"),
     ("imeSync", "(Ljava/lang/String;IIIIIZZ)V"),
     ("clipSet", "(Ljava/lang/String;Ljava/lang/String;)V"),
     ("clipGet", "()Ljava/lang/String;"),

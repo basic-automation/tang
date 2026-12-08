@@ -1017,7 +1017,7 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
     let ph_size = div().h_0().overflow_hidden().whitespace_nowrap().opacity(0.).child(placeholder);
     let mut root = div().id(id.clone()).relative().w_full().child(body.child(text_el).child(ph_size).child(ph_el)).child(overlay);
     if style.mono {
-        root = root.font_family("monospace");
+        root = root.font_family("Fira Code");
     }
 
     // Floating toolbar: centred above the selection, flips below near the
