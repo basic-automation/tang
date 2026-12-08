@@ -1,0 +1,65 @@
+# Folder-release split (ROADMAP 4.5 pixel-parity Stage 3) — the two legs
+# regress-drop-merge.toml does not cover: release NEAR THE CELL EDGE instead of
+# right on the icon's centre → the two reorder and no folder is made; and
+# dropping an app on a folder ICON adds it to that folder (badge count up).
+# The centre-release merge leg itself is regress-drop-merge.toml ("Folder,
+# The Gang, 2 apps"). The hint pill / hover ring are drawn without an a11y
+# label (ui.rs hint_el), so those stay shot-review only, like the Frequent row
+# in regress-search-first.
+#   d=/tmp/tang-data-folderdrop; rm -rf $d; mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-folderdrop.toml --shots /tmp/fd-shots
+# Geometry (411x923, themes-polish): home row 3 y≈262 — Tools(col0) Calendar(127)
+# Camera(204) Clock(281) Contacts(358); row 4 y≈318 — Docs Element F-Droid Files
+# Firefox. Dock y≈794 — Play folder(50, 4 apps) AntennaPod(127) Auditor(204)
+# Aurora(281) Bitwarden(358). Folder radius = 0.55×icon ≈ 26 px; cells are
+# ±38 px wide, so an edge release is 32 px off-centre.
+[[step]]
+wait = 2500
+expect_text = "Folder, Play"
+shot = "00-start"
+
+# Case B — edge release: Clock onto Camera's cell 32 px off-centre reorders
+# (Clock lands on row 3 col 2, Camera slides aside), no folder is made.
+[[step]]
+drag = [281, 262, 281, 200]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [236, 262]
+ms = 300
+wait = 600
+shot = "01-over-camera-cell-edge"
+[[step]]
+release_at = [236, 262]
+ms = 16
+wait = 1500
+expect_log = "-> Home(Pos { row: 3, col: 2 }): Confirm"
+shot = "02-clock-reordered-camera-aside"
+
+# Case C — drop on a folder icon adds the app: Firefox onto the Play folder's
+# centre joins it; the badge goes 4 → 5 apps and Firefox's cell is gone.
+# (Firefox, not Element: this fixture already lists im.vector.app inside Play,
+# and insert_app dedupes — dropping a duplicate only removes the source cell.)
+[[step]]
+drag = [357, 318, 357, 250]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [50, 794]
+ms = 300
+wait = 600
+shot = "03-over-play-folder-centre"
+[[step]]
+release_at = [50, 794]
+ms = 16
+wait = 1500
+expect_text = "Folder, Play, 5 apps"
+shot = "04-play-badge-five"
+[[step]]
+expect_no_text = "Firefox"
+shot = "05-firefox-cell-gone"
