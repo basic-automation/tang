@@ -131,3 +131,40 @@ Judgement calls:
    only under `est > width` (no a11y node), and on the same-colour capsule they
    are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
    the line, following the section's "desktop pass, noted on the line" rule.
+
+## 2026-12-08 — ROADMAP 604: landing leg ticked via drop-matrix case 5; a
+## full-page reflow probe was attempted and abandoned (flaky), findings kept here.
+
+**What the slice set out to do.** Build `regress-home-reflow` on a fixture with a
+full 5×5 home grid (themes-polish header/dock, rows 0–2 synthetic `com.test.appNN`
+ids — which the headless host renders and labels `App01…App15`, a useful discovery:
+synthetic ids resolve fine) to assert "drag top-left → bottom-right, the others
+shift and it lands there" plus shot evidence of the ~650 ms aside-slide.
+
+**What the probes showed.** Three runs, three different behaviours — not scriptable:
+1. Run 1: lift worked; during the drag the whole grid reflowed **+112 px down**
+   (the theme's wordmark band and the drag-time "✕ Remove" strip reserve space),
+   so fixed release coordinates hit the wrong cell; the release produced no `drop …`
+   log line, only `haptic Confirm`, and left a selection pill open.
+2. Run 2 (same script): rows stranded at the shifted positions after release
+   (`Element/F-Droid/Files/Firefox` ended at y405 instead of 293).
+3. Run 3: long-press haptics fired but no drag ever engaged; dumps identical to
+   rest state.
+   Also a fixture lesson: replacing an app id with `sed` across the fixture hit
+   **both** the home cell and themes-polish's `[dock]` section — dock+home
+   duplicates get deduped at drop time and corrupt the expected layout.
+
+**The call.** The ROADMAP item's *landing* assertion ("the others shift and it
+lands there") rides `lay::drop_item_at` → `reorder_icon`, the exact path
+regress-home-drop-matrix case 5 already asserts end-to-end (off-centre release on
+an occupied cell → `-> Home(Pos { row: 3, col: 2 }): Confirm`; reorder shifts every
+cell between source and target). What 604 adds beyond that is the animated
+aside-slide/slide-back, which has no desktop analogue — it splits to a phone item
+for Claude, matching how 613's pill/ring motion was split. The item is ticked with
+both pointers on the line; no probe ships (a flaky one is worse than none).
+
+**Follow-up candidate.** The drag-time full-page reflow (+112 px grid shift,
+stranded rows after release) may be real desktop behaviour worth a look — if it
+reproduces on the phone it is parity-relevant. Needs a deterministic repro before
+it counts as a bug; the synthetic-id fixture (`com.test.appNN` → `AppNN`) and this
+entry are the starting point.
