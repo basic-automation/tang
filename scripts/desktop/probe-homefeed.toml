@@ -1,0 +1,32 @@
+# Probe: HOME from the Feed page on a SEEDED layout (no files/layout.toml).
+[[step]]
+wait = 2500
+shot = "fh-home"
+dump = true
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 1500
+shot = "fh-feed"
+expect_text = "Page 1 of 2, Feed"
+[[step]]
+key = "home"
+wait = 4000
+shot = "fh-after-home-600"
+dump = true
+[[step]]
+wait = 3000
+shot = "fh-after-home-7000"
+dump = true
+[[step]]
+wait = 3000
+shot = "fh-after-home-10000"
+dump = true
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+key = "home"
+wait = 1200
+shot = "fh-after-second-home"
+dump = true
