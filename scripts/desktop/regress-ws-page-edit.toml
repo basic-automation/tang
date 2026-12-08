@@ -1,0 +1,73 @@
+# Phase 5/8 regression (ROADMAP 276): in Edit pages, set the added Feed page as
+# home (⋮ → Set as home page), drag-reorder it into slot 1, then remove the grid
+# page (with its confirm) — the relaunch run proves what's left persisted. Run
+# against one data dir:
+#   scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-ws-page-edit.toml
+#   scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-ws-page-edit-relaunch.toml
+[[step]]
+wait = 2500
+
+[[step]]
+long_press = [205, 450]
+wait = 1000
+
+[[step]]
+tap = "Edit pages"
+wait = 1500
+
+[[step]]
+tap = "Add page"
+wait = 1200
+
+[[step]]
+tap = "Feed, Your RSS"
+wait = 2000
+dump = true
+shot = "pages-added"
+expect_text = "Page 2 of 2, Feed"
+
+# ⋮ on the Feed card → Set as home page: layout.toml must record home_page = 1.
+[[step]]
+tap = "More options for page 2"
+wait = 800
+
+[[step]]
+tap = "Set as home page"
+wait = 1500
+shot = "set-home"
+expect_file = ["layout.toml", "home_page = 1"]
+
+# Drag the Feed card (slot 2) onto the grid card (slot 1): ⌂ follows its page,
+# so home_page goes back to 0 — a failed reorder leaves it at 1 and fails here.
+[[step]]
+drag = [205, 226, 73, 226]
+hold = 700
+ms = 600
+wait = 2000
+dump = true
+shot = "reordered"
+
+# Remove the grid page (now slot 2) via its ⋮ → Remove; it carries apps, so the
+# "Ditch this page?" confirm must appear and its button finish the job.
+[[step]]
+tap = "More options for page 2"
+wait = 800
+
+[[step]]
+tap = "Remove"
+wait = 1000
+dump = true
+shot = "remove-confirm"
+expect_text = "Ditch this page?"
+
+[[step]]
+tap = "Remove page"
+wait = 1500
+dump = true
+shot = "removed"
+expect_no_text = "Page 2 of"
+
+[[step]]
+tap = "Done"
+wait = 1500
+expect_file = ["layout.toml", "home_page = 0"]

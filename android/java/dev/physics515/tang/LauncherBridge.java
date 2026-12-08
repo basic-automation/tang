@@ -214,6 +214,21 @@ public final class LauncherBridge {
         }
     }
 
+    private static volatile boolean articleAwake, readingAwake;
+    /** Article page open (from Rust). */
+    public static void setArticleAwake(boolean on) { articleAwake = on; applyAwake(); }
+    /** Read aloud playing (from ReadAloud.publish). */
+    static void setReadingAwake(boolean on) { if (readingAwake == on) return; readingAwake = on; applyAwake(); }
+    private static void applyAwake() {
+        android.app.Activity a = LauncherActivity.live();
+        if (a == null) return;
+        final boolean on = articleAwake && readingAwake;
+        a.runOnUiThread(() -> {
+            if (on) a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else a.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+    }
+
     /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
     public static void setLightBars(boolean light) {
         android.app.Activity a = LauncherActivity.live();

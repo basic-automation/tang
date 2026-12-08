@@ -124,6 +124,12 @@ pub fn rail_jump(c: char) -> String {
     format!("Jump to {c}")
 }
 
+/// The bubble that follows a finger scrubbing the drawer's A–Z rail: names
+/// the letter under it, re-announced per letter as the scrub crosses them.
+pub fn rail_scrub_bubble(c: char) -> String {
+    format!("Scrubbing {c}")
+}
+
 pub fn folder(name: &str, apps: usize) -> String {
     format!("Folder, {name}, {apps} apps")
 }

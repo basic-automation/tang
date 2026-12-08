@@ -1,0 +1,87 @@
+# Phase 8 line-204 HOME contract (desktop): a folder closes on HOME, `>ws`
+# lands on the workspace and HOME returns to the default workspace's home
+# page, a second HOME is a no-op, and Search-first's Frequent row shows on
+# HOME. Feed→HOME is NOT asserted here: on desktop headless one HOME from
+# the Feed page leaves a frozen mid-transition frame (see DECISIONS.md);
+# that needs its own fix slice.
+# Run against a data dir seeded with this layout:
+#   mkdir -p DIR/files && cp scripts/desktop/home-contract.layout.toml DIR/files/layout.toml
+#   ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-home-contract.toml
+[[step]]
+wait = 2500
+shot = "hc-home"
+
+# Folder: open it, then HOME closes the folder and leaves the grid.
+[[step]]
+tap = "Folder, Tools"
+wait = 1000
+expect_text = "Rename Tools"
+shot = "hc-folder-open"
+
+[[step]]
+key = "home"
+wait = 1200
+expect_no_text = "Rename Tools"
+dump = true
+shot = "hc-home-after-folder"
+
+# Workspace: `>ws work` shows the Work grid; HOME lands on the default
+# workspace's home page (page dots, folders back).
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+
+[[step]]
+type = ">ws work"
+wait = 500
+
+# The switch is asserted by log (regress-ws-chips pattern): the Work grid's
+# single cell does not expose an a11y label promptly after the slide in
+# headless, so text assertions there would be flaky. Shot stays for review.
+[[step]]
+key = "enter"
+wait = 2000
+expect_log = "workspace → Work"
+shot = "hc-work"
+
+[[step]]
+key = "home"
+wait = 1800
+expect_log = "workspace → Home"
+expect_text = "Page 2 of 2"
+shot = "hc-home-after-ws"
+
+# Second HOME: a no-op — still the default workspace home, nothing opens.
+[[step]]
+key = "home"
+wait = 1000
+expect_text = "Folder, Tools"
+expect_no_text = "Rename Tools"
+shot = "hc-second-home"
+
+# Search-first on (Settings → Drawer & search): HOME shows the Frequent row.
+[[step]]
+long_press = [205, 450]
+wait = 1000
+shot = "hc-home-menu"
+
+[[step]]
+tap = "Settings"
+wait = 1500
+
+[[step]]
+tap = "Drawer & search"
+wait = 1200
+
+[[step]]
+tap = "Search-first"
+wait = 1200
+shot = "hc-searchfirst-on"
+
+# Search-first's HOME Frequent row is drawn (a yellow FREQUENT card above the
+# pill) but carries no a11y label, so this is verified by shot + dump review.
+[[step]]
+key = "home"
+wait = 2500
+dump = true
+shot = "hc-home-searchfirst"

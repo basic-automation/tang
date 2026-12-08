@@ -327,6 +327,10 @@ fn heading_spans(s: &str, spoken: &[(std::ops::Range<usize>, f32)]) -> Vec<(std:
         .collect()
 }
 /// Keeps frames coming while the reading theme cross-fades.
+/// Set while the article page is drawn this frame; LauncherView::render turns it into
+/// keep-screen-on (one frame late, cleared every frame so leaving the page lets the screen sleep).
+pub(crate) static ARTICLE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn fade_frame() -> AnyElement {
     canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| {}).absolute().size_0().into_any_element()
 }
@@ -1155,6 +1159,7 @@ impl LauncherView {
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
         self.feed.scale = window.scale_factor();
+        if self.feed_reader_shown() { ARTICLE_SHOWN.store(true, std::sync::atomic::Ordering::Relaxed); }
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;

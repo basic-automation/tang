@@ -1,0 +1,39 @@
+# L209 (desktop part): scrub the drawer's A–Z rail — the bubble names the
+# letter under the finger and follows it per letter (a11y-announced), a
+# CLOCK_TICK fires as it crosses letters, and a slow scrub from the rail
+# never closes the drawer (the close swipe needs a fast downward flick).
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+expect_text = "Filter apps"
+
+[[step]]
+# slow scrub down the rail (far under RAIL_SWIPE_SPEED) and hold mid-rail
+drag = [385, 300, 385, 430]
+ms = 1200
+release = false
+wait = 600
+shot = "bubble-hold"
+dump = true
+
+[[step]]
+expect_text = "Scrubbing"
+
+[[step]]
+# cross to another letter while held: the bubble must follow
+move_held = [385, 640]
+ms = 1200
+wait = 600
+shot = "bubble-held-lower"
+dump = true
+expect_log = "haptic ClockTick"
+
+[[step]]
+release_at = [385, 640]
+wait = 1000
+shot = "bubble-released"
+
+[[step]]
+# drawer still open after the scrub + release: no close gesture fired
+expect_text = "Filter apps"

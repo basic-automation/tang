@@ -183,6 +183,17 @@ pub fn theme_import_pick() -> bool {
 }
 
 /// Dark system-bar icons for a light theme.
+/// Article page open: with read-aloud playing, the screen stays on (both, not either).
+/// Only crosses JNI when the value changes.
+pub fn set_article_awake(on: bool) {
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+    if LAST.swap(on as u8, std::sync::atomic::Ordering::Relaxed) == on as u8 { return; }
+    let _ = call_bridge("setArticleAwake", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setArticleAwake"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setArticleAwake: {e}"));
+}
+
 pub fn set_light_bars(light: bool) {
     let _ = call_bridge("setLightBars", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("setLightBars"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(light)]).map(|_| ()).map_err(|e| e.to_string())

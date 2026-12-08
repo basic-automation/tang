@@ -1,0 +1,59 @@
+# Regression (ROADMAP box 169, pixel-parity M4): hold a dragged icon at the
+# right screen edge → the first page turn fires after ~500 ms
+# (PAGE_TURN_HOLD), then one every ~750 ms (PAGE_TURN_REPEAT) while the hold
+# lasts. regress-home-edge.toml covers only the first turn; this one keeps the
+# finger at the edge through three turns and checks the page-dots a11y node
+# ("Page N of M") reaches each new page — every turn past the last page opens
+# a new page (flip_page / insert_grid_after).
+#
+# The assertions are FLOORS (expect_page_min), not exact pages: turns fire on a
+# wall-clock cadence, but shot/dump overhead between steps adds real time while
+# the finger stays at the edge, so the count can legitimately run ahead of the
+# plan. A floor still fails if the repeat stalls — which is the regression this
+# guards (flip_page consulting the shown page instead of the drag source's).
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-edge-repeat.toml
+# A single-page layout shows no page dots at all (dot node is hidden until a
+# second page exists), so this step only lets the desktop settle.
+[[step]]
+wait = 2500
+
+[[step]]
+drag = [358, 318, 300, 500]
+hold = 700
+ms = 300
+release = false
+wait = 200
+
+# Into the right-edge zone (x > vw - 24): the turn alarm arms on entry.
+[[step]]
+move_held = [408, 500]
+ms = 150
+# ~900 ms at the edge: first turn fires at ~500 ms → page ≥ 2.
+wait = 900
+shot = "repeat-first-turn"
+dump = true
+expect_page_min = 2
+
+[[step]]
+# More time at the edge: the repeat turn (one every ~750 ms) must have fired
+# again by now → page ≥ 3. This is the assertion the shown-page stall failed.
+wait = 800
+shot = "repeat-second-turn"
+dump = true
+expect_page_min = 3
+
+[[step]]
+# Third turn by now (total ≥ ~2 s at the edge): page ≥ 4. Three turns is what
+# proves M4's spring-loaded repeat, not just the first one.
+wait = 800
+shot = "repeat-third-turn"
+dump = true
+expect_page_min = 4
+
+[[step]]
+release_at = [205, 500]
+ms = 200
+wait = 1500
+shot = "repeat-dropped"
+dump = true

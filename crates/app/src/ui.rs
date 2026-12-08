@@ -289,9 +289,11 @@ static SHRIKHAND: &[u8] = include_bytes!("../assets/fonts/Shrikhand-Regular.ttf"
 /// Type ramp faces (SIL OFL 1.1, Google Fonts): H2–H4 Righteous, P/Details/Label DM Mono.
 static RIGHTEOUS: &[u8] = include_bytes!("../assets/fonts/Righteous-Regular.ttf");
 static DM_MONO: &[u8] = include_bytes!("../assets/fonts/DMMono-Regular.ttf");
+/// Code face (SIL OFL 1.1, The Fira Code Project Authors): the code editor (rules files, scripts). Latin/Greek/Cyrillic/symbols subset, ligatures kept.
+static FIRA_CODE: &[u8] = include_bytes!("../assets/fonts/FiraCode-Regular.ttf");
 
 pub fn launch(cx: &mut App) {
-    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO, FIRA_CODE].map(std::borrow::Cow::Borrowed).to_vec();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         log::error!("load fonts: {e:#}");
     }
@@ -305,7 +307,7 @@ pub fn launch(cx: &mut App) {
 /// opens its own phone-sized window with the fake wallpaper behind it.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn root_view(cx: &mut App) -> gpui::AnyView {
-    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO, FIRA_CODE].map(std::borrow::Cow::Borrowed).to_vec();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         log::error!("load fonts: {e:#}");
     }
@@ -1576,7 +1578,7 @@ impl LauncherView {
                 self.drag_from_page = None;
                 // HOME lands on the workspace's home page: one slot away it
                 // settles there on PAGE (cancelling a pan), else a snap.
-                self.hpan = Default::default();
+                self.page_reset();
                 let ws = self.current_ws();
                 let home_id = self.layout.workspaces.get(ws).and_then(|w| w.pages.get(w.home_page as usize)).map(|p| p.id.clone());
                 if let Some(id) = home_id {
@@ -6538,14 +6540,36 @@ impl LauncherView {
         }
     }
 
-    /// The shown grid page holds something besides the lifted icon.
+    /// The workspace holds something besides this drag on its grid.
+    ///
+    /// Launcher3 `addExtraEmptyScreenOnDrag` reads the drag SOURCE's
+    /// CellLayout — its children minus the lifted view, widgets included —
+    /// never the shown screen. Checking the shown page stalls box 169's
+    /// repeat turns: once a turn opens an empty page (insert_grid_after),
+    /// that page holds nothing besides the drag and every further turn is
+    /// refused. Off-grid sources (dock, external) and drags from another
+    /// workspace have no grid source here; they keep the old rule where the
+    /// shown page decides.
     fn page_holds_more_than_drag(&self, ws: usize) -> bool {
         let src = self.drag.as_ref().and_then(|d| match d.from {
-            lay::Source::Home(p) if self.drag_from_ws.is_none_or(|w| w == ws) && self.drag_from_page == self.layout.grid_index(ws) => Some(p),
+            lay::Source::Home(p) if self.drag_from_ws.is_none_or(|w| w == ws) => Some((self.drag_from_page, p)),
             _ => None,
         });
-        let others = self.layout.cells(ws).iter().filter(|c| Some(c.pos()) != src).count();
-        others > 0 || !self.layout.page_widgets(ws).is_empty()
+        match src {
+            Some((Some(pi), pos)) => {
+                let rest = self
+                    .layout
+                    .workspaces
+                    .get(ws)
+                    .and_then(|w| w.pages.get(pi))
+                    .map_or(0, |pg| pg.cells.iter().filter(|c| c.pos() != pos).count());
+                rest > 0 || !self.layout.page_widgets(ws).is_empty()
+            }
+            _ => {
+                let others = self.layout.cells(ws).len();
+                others > 0 || !self.layout.page_widgets(ws).is_empty()
+            }
+        }
     }
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
@@ -8961,6 +8985,15 @@ impl LauncherView {
                             .text_size(tang_ui::rem(24.0))
                             .text_color(c(t.bg()))
                             .child(l.to_string())
+                            // L209: TalkBack follows the scrub letter by letter — the
+                            // bubble names the letter under the finger, re-announced
+                            // per letter as it crosses them.
+                            .children(self.a11y.mark(
+                                "rail/scrub-bubble",
+                                tang_core::a11y::Role::View,
+                                tang_core::a11y::rail_scrub_bubble(l),
+                                0,
+                            ))
                     })),
             )
             .when(self.tog(145, 0, filtering && match_count > 0) > 0.0, |d| {
@@ -11153,6 +11186,7 @@ impl Render for LauncherView {
                 log::info!("TangStart first render at uptime {}", ts.tv_sec as i64 * 1000 + ts.tv_nsec as i64 / 1_000_000);
             });
         }
+        tang_android_bridge::theme::set_article_awake(feed_view::ARTICLE_SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed));
         let _render_t = tang_feed::flog::render_begin();
         let kt_on = tang_android_bridge::keytrace::ON && self.drawer.pos > 0.0;
         if kt_on { tang_android_bridge::keytrace::mark("render", format_args!("q={:?} drawer={:.2}", self.search.text(), self.drawer.pos)); }
@@ -11237,7 +11271,8 @@ impl Render for LauncherView {
             self.drawer.step(dt, self.motion_k(cx));
             self.clock.report(1);
         }
-        if self.page_tick(dt, self.motion_k(cx)) {
+        let page_busy = self.page_tick(dt, self.motion_k(cx));
+        if page_busy {
             self.clock.report(1);
         }
         let k_now = self.motion_k(cx);

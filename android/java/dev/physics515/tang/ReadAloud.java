@@ -94,7 +94,7 @@ final class ReadAloud {
     static native short[] nativeTangSynth(String filesDir, String text, String voice, float speed);
 
     private static final int RATE_HZ = 24000, AHEAD = 2;
-    private static final float MAX_SYNTH_SPEED = 1.4f;
+    private static final float KOKORO_SYNTH_SPEED = 1.0f;
     private static final long READ_AHEAD_FRAMES = RATE_HZ * 600L;
     private static AudioTrack track;
     private static final java.util.ArrayList<long[]> marks = new java.util.ArrayList<>(); // {startFrame, index}
@@ -132,6 +132,35 @@ final class ReadAloud {
         framesQueued = 0;
     }
 
+    private static float curSynth = -1f;
+    private static String curVoice = "";
+
+    private static float synthSpeed(String voice, float sp) {
+        // One synth speed per engine, whatever the reading speed: the speed itself comes from
+        // the track's pitch-keeping stretch, so a speed change never re-makes speech.
+        return voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : KOKORO_SYNTH_SPEED;
+    }
+
+    private static float stretchFor(String voice, float sp, float synthSp) {
+        // Kitten's own pace isn't Kokoro's: at its synth speed 1.5 the female voice takes ~1.1x
+        // as long as Kokoro (af_heart) at 1x and the male ~0.62x (am_michael), measured on the
+        // same text. Stretch by that so "3x" means three times the 1x the reader just heard.
+        if (!voice.startsWith("kitten:")) return sp / synthSp;
+        return sp * (voice.endsWith("-m") ? KITTEN_PACE_M : KITTEN_PACE_F) * KITTEN_SYNTH_SPEED / synthSp;
+    }
+
+    /** A speed change that keeps the synth speed: retune the playing track, keep everything
+     *  already made. Restarting threw away the read-ahead and stalled for seconds. */
+    private static boolean pcmRetune(float sp) {
+        AudioTrack t = track;
+        String voice = engineVoice();
+        if (t == null || !voice.equals(curVoice) || synthSpeed(voice, sp) != curSynth) return false;
+        try { t.setPlaybackParams(new android.media.PlaybackParams().setSpeed(stretchFor(voice, sp, curSynth)).setPitch(1f)); }
+        catch (RuntimeException e) { Log.w(TAG, "retune", e); return false; }
+        Log.i(TAG, "tang retune " + sp);
+        return true;
+    }
+
     private static void pcmFrom(int i) {
         pcmStop();
         final int g = gen;
@@ -147,15 +176,10 @@ final class ReadAloud {
             .setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(RATE_HZ, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE_HZ / 2))
             .build();
         track = t;
-        // Kokoro slurs when its own speed goes much past 1.4; the rest comes from Android's
-        // pitch-keeping time stretch on the track.
-        final float synthSp = Math.min(sp, voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : MAX_SYNTH_SPEED);
+        final float synthSp = synthSpeed(voice, sp);
+        curSynth = synthSp; curVoice = voice;
         Log.i(TAG, "tang play " + voice + " rate " + sp + " synth " + synthSp);
-        // Kitten's own pace isn't Kokoro's: at its synth speed 1.5 the female voice takes ~1.1x
-        // as long as Kokoro (af_heart) at 1x and the male ~0.62x (am_michael), measured on the
-        // same text. Stretch by that so "3x" means three times the 1x the reader just heard.
-        final float pace = voice.startsWith("kitten:") ? (voice.endsWith("-m") ? KITTEN_PACE_M : KITTEN_PACE_F) * KITTEN_SYNTH_SPEED / synthSp : 1f;
-        final float stretch = voice.startsWith("kitten:") ? sp * pace : sp / synthSp;
+        final float stretch = stretchFor(voice, sp, synthSp);
         Log.i(TAG, "tang stretch " + stretch);
         if (Math.abs(stretch - 1f) > 0.01f) {
             try { t.setPlaybackParams(new android.media.PlaybackParams().setSpeed(stretch).setPitch(1f)); } catch (RuntimeException e) { Log.w(TAG, "stretch", e); }
@@ -270,6 +294,13 @@ final class ReadAloud {
         if (ctx == null) return false;
         final String[] parts = joined.isEmpty() ? new String[0] : joined.split("\u001e", -1);
         handler().post(() -> {
+            // Same article and voice, only the speed changed while playing: retune in place.
+            float nr = r <= 0 ? 1f : r;
+            if (state == PLAYING && tangMode() && java.util.Arrays.equals(parts, chunks) && (voice == null ? "" : voice).equals(voiceId) && nr != rate) {
+                float old = rate; rate = nr;
+                if (pcmRetune(nr)) { publish(); return; }
+                rate = old;
+            }
             chunks = parts;
             index = Math.max(0, Math.min(from, Math.max(0, parts.length - 1)));
             rate = r <= 0 ? 1f : r;
@@ -572,6 +603,7 @@ final class ReadAloud {
 
     /** Done, error or stop: let go of focus, receiver, service, notification. */
     private static void finish() {
+        LauncherBridge.setReadingAwake(false);
         h.removeCallbacks(pauseStop);
         abandonFocus();
         registerNoisy(false);
@@ -607,6 +639,7 @@ final class ReadAloud {
 
     /** Session state + metadata + notification for the current state. */
     private static void publish() {
+        LauncherBridge.setReadingAwake(state == PLAYING);
         if (session != null) {
             long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
