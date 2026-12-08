@@ -1,4 +1,5 @@
-# Regression (Phase 8 boxes 182 empty revert, 185 Remove folder…, 166 auto-commit, 170 picker).
+# Regression (Phase 8 boxes 182 empty revert, 185 Remove folder… incl. the
+# removed apps arriving in the drawer, 166 auto-commit, 170 picker).
 # Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
 #   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-folders2.toml
 [[step]]
@@ -70,6 +71,21 @@ wait = 600
 [[step]]
 key = "home"
 wait = 1200
+# 185 (cont.): the removed folder's apps are not lost — they are launchable
+# from the drawer. Open it with an upward swipe and check two of them.
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+expect_text = "F-Droid"
+dump = true
+shot = "removed-apps-in-drawer"
+[[step]]
+expect_text = "Element"
+[[step]]
+key = "back_system"
+wait = 1000
+expect_no_text = "Filter apps"
 # 170: the widget picker shows sizes in cells.
 [[step]]
 long_press = [205, 600]
