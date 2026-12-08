@@ -7890,14 +7890,15 @@ def ob_close(b, f, t):
     b.path(f, [(W - 42, 50), (W - 30, 62)], t["text"], 2.2); b.path(f, [(W - 30, 50), (W - 42, 62)], t["text"], 2.2)
 
 
-def ob_footer(b, f, t, action="Next", back=True, skip=True):
-    y = H - 92
+def ob_footer(b, f, t, action="Next", back=True, skip=True, y=None, w_=None, bar=True):
+    y = H - 92 if y is None else y
+    W = w_ or globals()["W"]
     b.rect(f, 0, y - 16, W, 108, t["bg"], 0, opacity=0.96)
     if back: b.text(f, "Back", 24, y + 11, SUBF, 14, t["text"])
     if skip: b.text(f, "Skip", 104, y + 11, SUBF, 14, t["dim"])
     w = max(112, len(action) * 10 + 40)
     btn(b, f, t, W - 24 - w, y, w, action)
-    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    if bar: b.rect(f, W / 2 - 54, y + 78, 108, 4, t["text"], 2, opacity=0.6)
 
 
 def ob_frame(b, name, x, y, i, title, line, action="Next", back=True, skip=True, tag=None):
@@ -7910,8 +7911,9 @@ def ob_frame(b, name, x, y, i, title, line, action="Next", back=True, skip=True,
     return t, f
 
 
-def ob_card(b, f, t, x, y, w, h, head, sub, sel=False, glyph=None):
-    b.rect(f, x, y, w, h, t["surface"], 16, stroke=t["accent"] if sel else t["text"], sw=3 if sel else 1.5, shadow=(t["accent"], 3, 3) if sel else None)
+def ob_card(b, f, t, x, y, w, h, head, sub, sel=False, glyph=None, pressed=False, focused=False):
+    if focused: b.rect(f, x - 4, y - 4, w + 8, h + 8, "none", 20, stroke=t["accent"], sw=2)
+    b.rect(f, x + (2 if pressed else 0), y + (2 if pressed else 0), w, h, t["muted"] if pressed else t["surface"], 16, stroke=t["accent"] if sel else t["text"], sw=3 if sel else 1.5, shadow=(t["accent"], 3, 3) if sel else None)
     gx = x + 16
     if glyph: b.ell(f, gx + 14, y + h / 2, 14, t["muted"]); glyph(b, f, gx + 4, y + h / 2 - 10, t["text"]); gx += 40
     b.text(f, head, gx, y + 14, SUBF, 15, t["text"], w=w - (gx - x) - 40)
@@ -8149,6 +8151,54 @@ def ob_state_new(b, x, y):
         ob_card(b, f, t, 24, 186 + j * 88, W - 48, 76, h_, s_, j == 0)
     ob_footer(b, f, t, "Set up", back=False, skip=True)
     theme_tag(b, f, t, "onboarding · update")
+
+
+def ob_state_landscape(b, x, y):
+    t = THEMES["Tang Light"]
+    f = b.frame("Onboarding · 06 Feed · landscape", x, y, H, W, t["bg"], clip=True)
+    ob_dots(b, f, t, 5, y=28)
+    b.ell(f, H - 36, 30, 18, t["surface"], opacity=0.9)
+    b.path(f, [(H - 42, 24), (H - 30, 36)], t["text"], 2.2); b.path(f, [(H - 30, 24), (H - 42, 36)], t["text"], 2.2)
+    b.text(f, "What you into?", 24, 56, SUBF, 22, t["text"], w=300)
+    b.text(f, "Pick a few topics. The Feed learns the rest.", 24, 92, BODY, 11.5, t["dim"], w=300)
+    for j, (h_, s_) in enumerate((("Tech", "12 feeds"), ("Science", "8 feeds"), ("World", "10 feeds"), ("Linux", "6 feeds"))):
+        ob_card(b, f, t, 340 + (j % 2) * 236, 56 + (j // 2) * 84, 220, 72, h_, s_, j in (0, 3))
+    ob_footer(b, f, t, "Next", y=W - 76, w_=H, bar=False)
+    theme_tag(b, f, t, "onboarding · landscape: two columns, footer stays")
+
+
+def ob_state_bigfont(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 9, "", "", tag="200 % font")
+    b.rect(f, 0, 80, W, 60, t["bg"])
+    b.text(f, "Pang when it matters", 24, 90, SUBF, 40, t["text"], w=W - 48)
+    b.text(f, "Badges and the swipe-down shade.", 24, 196, BODY, 22, t["dim"], w=W - 48)
+    yy = 280
+    for h_, on in (("Badges", False), ("Swipe down for shade", True)):
+        b.text(f, h_, 24, yy, SUBF, 26, t["text"], w=W - 120); toggle(b, f, t, W - 60, yy + 8, on); yy += 96
+    b.rect(f, W - 8, 260, 4, 200, t["dim"], 2, opacity=0.6)
+    b.rect(f, 0, H - 200, W, 92, t["bg"], 0, opacity=0.0)
+    theme_tag(b, f, t, "onboarding · 200 %: content scrolls, footer fixed")
+
+
+def ob_state_dlerror(b, x, y):
+    t, f = ob_frame(b, "Tang Light", x, y, 6, "Hear it sang", "The Tang voice reads articles to you, on this phone.", tag="download error")
+    ob_card(b, f, t, 24, 168, W - 48, 76, "Tang voice", "Heart · 82 MB · Wi-Fi only", True)
+    b.rect(f, 24, 260, W - 48, 132, t["surface"], 16, stroke=t["danger"], sw=2)
+    b.ell(f, 48, 284, 10, t["danger"]); b.text(f, "!", 42, 275, SUBF, 13, t["on_danger"], w=12, align="center")
+    b.text(f, "Download stopped at 31 MB", 66, 274, SUBF, 14, t["text"], w=W - 120)
+    b.text(f, "The Wi-Fi dropped. Tang will pick up where it left off.", 40, 304, BODY, 10.5, t["dim"], w=W - 80)
+    btn(b, f, t, 40, 340, 112, "Retry")
+    btn(b, f, t, 164, 340, 168, "Use phone voice", primary=False)
+    theme_tag(b, f, t, "onboarding · download failed: Retry or fall back; Next still works")
+
+
+def ob_state_role_refused(b, x, y):
+    t, f = ob_frame(b, "Tang Dark", x, y, 10, "Make Tang your home", "Then the home button brangs you here.", action="Try again", tag="home role refused")
+    ob_mini_home(b, f, t, W / 2 - 90, 180, 180, 300, "Tang Dark")
+    b.rect(f, 24, 500, W - 48, 110, t["surface"], 16, stroke=t["text"], sw=1.5)
+    b.text(f, "Tang isn't your home yet", 40, 516, SUBF, 15, t["text"])
+    b.text(f, "Everything you set up is saved. Pick Tang later in Settings › Apps › Default apps › Home app.", 40, 544, BODY, 10.5, t["dim"], w=W - 80)
+    theme_tag(b, f, t, "onboarding · role refused")
 
 
 def ob_spec(b, x, y):
@@ -8454,7 +8504,11 @@ if __name__ == "__main__":
         ob_state_refused(b, X0, Y + H + 200)
         ob_state_later(b, X0 + GAP, Y + H + 200)
         ob_state_new(b, X0 + 2 * GAP, Y + H + 200)
-        ob_spec(b, X0 + 3 * GAP, Y + H + 200)
+        ob_state_role_refused(b, X0 + 3 * GAP, Y + H + 200)
+        ob_state_dlerror(b, X0 + 4 * GAP, Y + H + 200)
+        ob_state_bigfont(b, X0 + 5 * GAP, Y + H + 200)
+        ob_state_landscape(b, X0 + 6 * GAP, Y + H + 200)
+        ob_spec(b, X0 + 6 * GAP + H + 120, Y + H + 200)
     elif sec == "radar":
         Y = 0
         label(b, "Phase 16 — Radar page", X0, Y - 60)

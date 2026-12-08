@@ -489,10 +489,47 @@ def groups(t):
             fn, w_, h_ = page("Literata", FACES[2][1], "Serif swang · Literata", FACES[2][3], 1)
             rv.append((f"State={lab}", fn, w_, h_))
     out.append(("Reading", rv))
+
+    # ---------------- Phase 19 onboarding pieces ----------------
+    def dots(cur):
+        return lambda b, f: K.ob_dots(b, f, t, cur, y=16)
+    out.append(("Wizard progress", [(f"Step={lab}", dots(c), W, 32) for lab, c in (("First", 0), ("Middle", 5), ("Last", 11))]))
+    def foot(action, back, skip):
+        return lambda b, f: K.ob_footer(b, f, t, action, back, skip, y=16, bar=False)
+    out.append(("Wizard footer", [("Kind=Next", foot("Next", True, True), W, 76), ("Kind=Action", foot("Set as home", True, True), W, 76),
+                                  ("Kind=No back", foot("Set up", False, True), W, 76), ("Kind=Finish", foot("Finish", True, False), W, 76)]))
+    def card(st):
+        def fn(b, f):
+            K.ob_card(b, f, t, 8, 8, W - 48, 76, "Tech", "12 feeds", sel=(st == "Selected"), pressed=(st == "Pressed"), focused=(st == "Focused"))
+            if st == "Disabled": setop(b, f, 0.4)
+        return fn
+    out.append(("Choice card", [(f"State={st}", card(st), W - 32, 96) for st in ("Default", "Selected", "Pressed", "Focused", "Disabled")]))
+    out.append(("Home preview", [(f"Mode={m}, Columns={c}", (lambda m=m, c=c: lambda b, f: K.ob_mini_home(b, f, t, 4, 4, 180, 300, "Tang " + m, cols=c))(), 188, 308)
+                                 for m, c in (("Light", 5), ("Dark", 5), ("Light", 4), ("Light", 6))]))
+    def prow(st):
+        def fn(b, f):
+            b.text(f, "Call recordings", 16, 12, K.SUBF, 14, t["text"], w=W - 120)
+            sub = {"Off": "Needs the Files and Phone permissions", "On": "Granted · GrapheneOS recordings folder", "Asking": "Waiting for Android's dialog…",
+                   "Refused": "Not allowed. Grant later: Settings › Apps › Tang"}[st]
+            b.text(f, sub, 16, 34, K.BODY, 10, t["danger"] if st == "Refused" else t["dim"], w=W - 120)
+            K.toggle(b, f, t, W - 92, 16, st in ("On", "Asking"))
+            if st == "Asking": b.rect(f, 16, 56, W - 112, 3, t["accent"], 2, opacity=0.7)
+        return fn
+    out.append(("Permission row", [(f"State={st}", prow(st), W - 32, 64) for st in ("Off", "Asking", "On", "Refused")]))
     return out
 
 
 DOCS = {
+    "Wizard progress": ("The onboarding progress dots (Phase 19): one dot per step, the current step drawn as a bar, done steps full strength, the rest 35 %. Not tappable; TalkBack reads \"Step 6 of 12\".",
+                        ["Step: First, Middle, Last"], ["text (dots, bar)"], "Planned · Phase 19 · build.py ob_dots"),
+    "Wizard footer": ("The fixed footer under every onboarding step: Back and Skip as text on the left, the step's action button on the right. Content scrolls under it; it never moves, even at 200 % font or in landscape.",
+                      ["Kind: Next, Action (the step's verb), No back (first step, What's new), Finish (no Skip)"], ["bg 96 % (band)", "text (Back, action)", "dim (Skip)", "accent (button shadow)"], "Planned · Phase 19 · build.py ob_footer"),
+    "Choice card": ("A tappable card for one choice in a step (source launcher, topic, voice, theme): title, one line, and a radio or check on the right. Selected draws the accent border and hard shadow.",
+                    ["State: Default, Selected, Pressed, Focused, Disabled"], ["surface (card)", "muted (pressed)", "text (outline, title)", "dim (line)", "accent (selected border, shadow, focus ring)"], "Planned · Phase 19 · build.py ob_card"),
+    "Home preview": ("A scaled, live preview of Home that redraws as the user changes Look, grid columns and labels. Uses the real wallpaper and theme, so colours always match what they'll get.",
+                     ["Mode: Light, Dark", "Columns: 4, 5, 6"], ["wallpaper", "text (outline)", "accent (wordmark shadow, dock tiles)", "accent2 (grid tiles)", "surface (command bar)"], "Planned · Phase 19 · build.py ob_mini_home"),
+    "Permission row": ("A setting that needs an Android permission. Turning it on shows the reason line, then Android's dialog; a refusal turns it back off and says where to grant it later. Nothing blocks the wizard.",
+                       ["State: Off, Asking, On, Refused"], ["text", "dim", "danger (refused line)", "accent (asking bar)"], "Planned · Phase 19 · permission helper"),
     "Snackbar": ("The undo bar after removing an item from home: a 48 dp card 64 dp above the dock, 8 dp side insets. Label on the left (one line, ellipsis), Undo as an accent icon button on the right (Form components · Icon button, Kind=Accent: undo arrow 24, 48 hit, a11y label \"Undo\"), and a 2 dp countdown line along the bottom edge that drains over the undo window. It owns its touches: nothing under it takes the tap.",
                  ["State: Live, Pressed, Long label, Above full dock", "Motion: Enter (50, 100, 200 ms), Timeout 4 s, Exit"],
                  ["surface (card)", "text (label, border)", "accent (Undo glyph, countdown, shadow)", "accent 18 % (pressed Undo tint)", "dim (countdown track, 30 %)"],
@@ -509,16 +546,27 @@ DOCS = {
                 "crates/ui/src/reading.rs (Face, Palette); feed_view.rs Read your way sheet (2747-2790). Faces ship gzipped and inflate on first use."),
 }
 MOTION = {
+    "Wizard progress": ["Next: the bar slides to the next dot and shrinks back to a dot behind it (toggle knob motion)", "Reduce motion: the bar moves at once"],
+    "Choice card": ["Tap: presses 2 dp (600/22/1); selection border and shadow fade in 120 ms; the check pops with a small overshoot", "Reduce motion: state changes only"],
+    "Home preview": ["Changes cross-fade 200 ms; a new column count slides tiles to their new cells (500/28/1)"],
+    "Permission row": ["Asking: a thin accent bar runs under the row until Android answers", "Refused: the switch slides back and the line cross-fades to the hint"],
     "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo press: the accent 18 % tint circle fades in 60 ms behind the arrow", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
     "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Sheet (Danger confirm) rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
     "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
 }
 STATE_NOTES = {
+    "Choice card": "Single-choice steps hold exactly one Selected card; multi-choice steps (topics) let any number be Selected.",
+    "Permission row": "Refusing never blocks: the row says how to grant it later and the wizard carries on.",
     "Snackbar": "Shows after a home item is removed. The undo arrow (a11y label \"Undo\") puts it back where it was. The label is one line with an ellipsis; the 48 dp Undo button never shrinks.",
     "Context menu+": "Danger rows never use accent. A rejected action shakes the whole card at half the command bar's travel.",
     "Reading": "The reading palette never recolours the launcher: only the reader's page changes.",
 }
 CAPTIONS = {
+    "Wizard progress:First": "Step 1: bar on the first dot.", "Wizard progress:Middle": "Step 6: done dots full, rest 35 %.", "Wizard progress:Last": "Step 12: every dot done.",
+    "Wizard footer:Next": "Default step.", "Wizard footer:Action": "The step's own verb.", "Wizard footer:No back": "First step / What's new.", "Wizard footer:Finish": "Last step: no Skip.",
+    "Choice card:Selected": "Accent border, hard shadow, filled radio.", "Choice card:Pressed": "Finger down: 2 dp press, muted fill.",
+    "Home preview:Light": "Tang Light wallpaper.", "Home preview:Dark": "Tang Dark wallpaper.", "Home preview:4": "4 columns.", "Home preview:6": "6 columns.",
+    "Permission row:Off": "Reason line before asking.", "Permission row:Asking": "Android's dialog is up.", "Permission row:On": "Granted.", "Permission row:Refused": "Back off; says where to grant it.",
     "Snackbar:Live": "Undo arrow (a11y \"Undo\"); the line drains over 4 s.", "Snackbar:Pressed": "Finger on Undo: accent 18 % tint circle.",
     "Snackbar:Long label": "One line, ellipsis; the 48 dp Undo keeps its place.", "Snackbar:Above full dock": "64 dp above the dock top, 8 dp side insets.",
     "Snackbar:Enter 50 ms": "Rising: 13 dp low, 16 % opacity.", "Snackbar:Enter 100 ms": "Halfway: 8 dp low, 50 %.", "Snackbar:Enter 200 ms": "Landed (smoothstep, 200 ms).",
