@@ -66,7 +66,8 @@ final class ReadAloud {
     private static String voiceId = "";
     private static String title = "", artist = "";
     /** Bumped on every (re)start so callbacks from a flushed queue are ignored. */
-    private static int gen;
+    // volatile: the synth and writer threads poll it to know they've been replaced.
+    private static volatile int gen;
     private static volatile int state = IDLE;
     private static volatile int index;
     private static volatile int wordStart = -1, wordEnd = -1;
@@ -102,7 +103,8 @@ final class ReadAloud {
 
     /** Tang voice tiers by speed: Kokoro (best) while the phone keeps up, Kitten (several
      *  times cheaper) above that, the phone's own TTS past what either can make in time. */
-    private static final float KOKORO_MAX_RATE = 1.6f, KITTEN_MAX_RATE = 4.0f, KITTEN_SYNTH_SPEED = 1.5f;
+    private static final float KOKORO_MAX_RATE = 1.6f, KITTEN_MAX_RATE = 4.0f, KITTEN_SYNTH_SPEED = 1.5f,
+        KITTEN_PACE_F = 1.1f, KITTEN_PACE_M = 0.62f;
     private static boolean kittenReady() { return ctx != null && new java.io.File(ctx.getFilesDir(), "feed/kitten/kitten.onnx").exists(); }
     private static boolean tangMode() {
         return voiceId.startsWith("tang:") && rate <= KITTEN_MAX_RATE && (rate <= KOKORO_MAX_RATE || kittenReady());
@@ -116,6 +118,9 @@ final class ReadAloud {
     }
 
     private static void pcmStop() {
+        // Retire the old synth workers too: without this a restart (speed, voice, jump) left
+        // them reading the rest of the article in the background, fighting the new ones.
+        gen++;
         Thread a = synthT, b = writeT;
         synthT = writeT = null;
         if (a != null) a.interrupt();
@@ -146,8 +151,14 @@ final class ReadAloud {
         // pitch-keeping time stretch on the track.
         final float synthSp = Math.min(sp, voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : MAX_SYNTH_SPEED);
         Log.i(TAG, "tang play " + voice + " rate " + sp + " synth " + synthSp);
-        if (sp > synthSp) {
-            try { t.setPlaybackParams(new android.media.PlaybackParams().setSpeed(sp / synthSp).setPitch(1f)); } catch (RuntimeException e) { Log.w(TAG, "stretch", e); }
+        // Kitten's own pace isn't Kokoro's: at its synth speed 1.5 the female voice takes ~1.1x
+        // as long as Kokoro (af_heart) at 1x and the male ~0.62x (am_michael), measured on the
+        // same text. Stretch by that so "3x" means three times the 1x the reader just heard.
+        final float pace = voice.startsWith("kitten:") ? (voice.endsWith("-m") ? KITTEN_PACE_M : KITTEN_PACE_F) * KITTEN_SYNTH_SPEED / synthSp : 1f;
+        final float stretch = voice.startsWith("kitten:") ? sp * pace : sp / synthSp;
+        Log.i(TAG, "tang stretch " + stretch);
+        if (Math.abs(stretch - 1f) > 0.01f) {
+            try { t.setPlaybackParams(new android.media.PlaybackParams().setSpeed(stretch).setPitch(1f)); } catch (RuntimeException e) { Log.w(TAG, "stretch", e); }
         }
         // Everything to say, in order: the first sentence clause by clause (audio starts
         // sooner), the rest whole (better phrasing).
