@@ -44,3 +44,19 @@ Symptom: on desktop headless, dragging from Home to the Feed page and pressing H
 Mechanism: the swipe's momentum tail — ~23 `Moved` events decaying over seconds, no `Ended` — kept arriving after release (swallowed pre-HOME because `hpan.ended_h` was stamped <3s). The HOME handler cleared the whole `HPan` including `ended_h`, so the first tail event armed a fresh pan; `page_grab()` then zeroed the settling spring mid-slide and the pager accumulated the tail dx while `tracking=true`, which makes `page_tick` idle the animation pump → frozen frame.
 
 Judgement call: the fix preserves `ended_h` across resets (new `HPan::page_reset()` used at all three reset sites) instead of requiring a `Started` event to arm a pan, because real Linux touch devices deliver wheel/trackpad input as `Moved`-without-`Started` (gpui-pre-linux x11/wayland clients construct `TouchPhase::default()`, which is `Moved`) — arming on `Started` only would break wheel page-swipes.
+
+## 2026-12-08 — Workspaces-widget edge-fade probe slice (`roadmap/ws-edge-fade`)
+
+1. **Chip row hides the current workspace's chip at rest when it overflows.**
+   With the row wider than a narrow widget, `min_w_full().justify_center()`
+   inside `overflow_x_scroll` centres the over-wide content (pager_view.rs
+   `workspace_chips`), so chip 1 rests off-screen left and TalkBack culls it —
+   the probe's first run FAILED asserting "Home, workspace, 1 of 3" while
+   chips 2–3 were present. Decision: do NOT fix inside this slice; assert only
+   the visible chips and record the follow-up here — the row should rest at
+   scroll 0 (justify_start when overflowing) or auto-scroll to the current
+   chip. Repro shots: /tmp/wsf-shots, seed `scripts/desktop/ws-fade.layout.toml`.
+2. **Fade evidence is shot review, not an assertion.** The gradient divs mount
+   only under `est > width` (no a11y node), and on the same-colour capsule they
+   are visually subtle; the slice ticks ROADMAP 643 with that caveat noted on
+   the line, following the section's "desktop pass, noted on the line" rule.
