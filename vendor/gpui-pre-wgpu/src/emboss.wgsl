@@ -73,7 +73,12 @@ fn key_d(p: vec2<f32>) -> f32 {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if (b.z > 1.5) { continue; }            // glass (command bar, dock) isn't raised
-        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+        // Smooth union: neighbouring bulges flow into each other instead of
+        // meeting at a crease.
+        let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
+        let kk = u.shadow * 1.5;
+        let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
+        d = mix(d, di, hh) - kk * hh * (1.0 - hh);
     }
     return d;
 }
