@@ -39,8 +39,9 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Height of the sheet at p: flat away from shapes, a smooth shoulder over `band`
-// px around each shape's edge (a third inside it, two thirds outside), flat on top.
+// Height of the sheet at p: a rounded dome under each shape. It starts rising
+// well outside the edge with a long soft foot, and curves all the way up to a
+// round top near the centre: no rim, no flat plateau (user sketch, 2026-12-09).
 fn height(p: vec2<f32>) -> f32 {
     var h = 0.0;
     for (var i = 0u; i < u.count; i = i + 1u) {
@@ -49,11 +50,20 @@ fn height(p: vec2<f32>) -> f32 {
         let c = (a.xy + a.zw) * 0.5;
         let hs = (a.zw - a.xy) * 0.5;
         let d = sd_round_rect(p, c, hs, b.x);
-        let x = clamp((u.band * 0.66 - d) / u.band, 0.0, 1.0);
-        let e = x * x * (3.0 - 2.0 * x);
+        let foot = u.band * 1.3;                  // outside the edge
+        let inner = min(hs.x, hs.y) * 0.9;        // up to near the centre
+        let x = clamp((foot - d) / (foot + inner), 0.0, 1.0);
+        let e = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);   // smootherstep
         h = max(h, b.y * e);
     }
     return h;
+}
+
+// Direction to the room's (overhead) light, screen axes with y down. Shadows
+// and slope shading use this real light; the sheen uses its reflection.
+fn key_light() -> vec3<f32> {
+    let g0 = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
+    return vec3(g0.x, -g0.y, g0.z);
 }
 
 // ---- Paper: hash noise in device px, so the grain is as fine as the screen. ----
@@ -135,22 +145,29 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
                  height(p + vec2(0.0, e)) - height(p - vec2(0.0, e))) / (2.0 * e);
     // The print stretches over the slope: read it from further in on the way up.
     var col = wall_at(p + g * u.refract);
-    // Light from the top left.
+    // Slopes lit by the room light, as the phone is held.
     let n = normalize(vec3(-g.x, -g.y, 0.55));
-    let l = normalize(vec3(-0.55, -0.75, 0.9));
-    let flat_light = l.z / length(vec3(0.0, 0.0, 1.0));
-    let diff = dot(n, l) - dot(vec3(0.0, 0.0, 1.0), l);
+    let l = key_light();
+    let diff = dot(n, l) - l.z;
     // Lighten toward white on lit slopes, darken toward black on shaded ones, so
     // pale paper still shows its rims instead of clipping.
     let k = clamp(diff * u.shade, -1.0, 1.0);
     col = select(col * (1.0 + k), col + (vec3(1.0) - col) * k * 0.6, k > 0.0);
-    // Soft cast shadow down-right of raised parts.
-    let o = vec2(0.6, 0.8) * u.shadow;
-    var occl = 0.0;
-    occl = occl + max(height(p - o) - h0, 0.0);
-    occl = occl + max(height(p - o * 0.5) - h0, 0.0);
-    let maxh = max(1.0, u.shadow);
-    col = col * (1.0 - clamp(occl / (maxh * 2.0), 0.0, 1.0) * 0.28);
+    // Soft cast shadow away from the light: march toward it, and see how far
+    // the domes rise above the ray. Grazing light (upright) throws long
+    // shadows; light from straight above (flat) throws none.
+    let lxy = length(l.xy);
+    if (lxy > 0.02) {
+        let toward = l.xy / lxy;
+        let rise = l.z / lxy;                       // ray climb per px
+        let reach = u.shadow * 4.0;
+        var occl = 0.0;
+        for (var i = 1; i <= 6; i = i + 1) {
+            let t = reach * f32(i) / 6.0;
+            occl = max(occl, height(p + toward * t) - h0 - t * rise);
+        }
+        col = col * (1.0 - clamp(occl / max(u.shadow * 1.2, 1.0), 0.0, 1.0) * 0.3);
+    }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
         let f = film(p + g * u.refract, tooth_lift(p));
