@@ -272,8 +272,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     let lxy = length(l.xy);
     let toward = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02); // y up
     let tw = toward;                               // key_light is already in screen space
-    let off = u.shadow * 0.75;
-    let sig = u.shadow * 0.75;
+    // Crisp, like the design: ~4 dp offset, ~3 dp soft edge.
+    let off = u.shadow * 0.5;
+    let sig = u.shadow * 0.35;
     let kd = key_d(p);
     // Shadows, glow and the cup's rim all follow the merged outline, so close
     // tiles read as one raised shape.
@@ -284,13 +285,13 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         // (white barely shows on cream paper).
         let am = 1.0 / (1.0 + exp(max(kd, 0.0) * 1.7 / (sig * 0.5)));
         col = mix(col, col * 0.95, am);
-        col = mix(col, col * 0.86, dk);
+        col = mix(col, col * 0.82, dk);
         col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
         if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.3;
-        let isg = u.shadow * 0.35;
+        let isg = u.shadow * 0.2;
         // Cup: shadow on the lit (top) wall, highlight on the far (bottom) one.
         let di = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
         let li = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
