@@ -19,6 +19,7 @@ rhai = { version = "1", features = ["sync", "no_module", "no_time"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
 unicode-normalization = "0.1"
+tang-smart = { path = "../smart", features = ["ort"] }
 
 [features]
 # Smart topics runtime (ONNX Runtime). Android loads the downloaded libonnxruntime.so; desktop links the prebuilt one.
