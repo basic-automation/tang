@@ -258,6 +258,39 @@ entry are the starting point.
   (Phase 9 decision-6 gate, all "Device:" test legs, Phase 21 baselines) cannot
   proceed; they stay under Needs human until a phone is attached.
 
+## 2026-12-08 — NotifModel: Phase 12 Host dot/count model (roadmap/notif-model)
+
+1. **Silent notifications contribute to the count, not just the dot.** The ROADMAP
+   says "silent notifications never dot" but does not say whether they count.
+   Following the safest interpretation: a silent Post still increments the badge
+   count (same as a non-silent one), so `count_for` reflects all live
+   notifications. Only `dot_for` checks the silent flag. If a future requirement
+   says silent notifications don't count, change `Post` to skip `s.count +=` when
+   `silent` is true.
+
+2. **`Update` sets, not merges, the flags.** The bridge sends Update only when a
+   notification's count/title/text changes — not every flag change separately.
+   To keep the model simple, Update fields are applied directly (not OR-ed), so
+   an Update with `silent: None` does not touch `has_silent` (via Option). The
+   model does not attempt to decrement or reset `has_silent`/`has_conversation`
+   when a Post that set them is removed; this is acceptable because the bridge
+   always sends a fresh Post with the correct flags when needed.
+
+3. **Folder aggregation model:** folders are passed as external `Vec<String>`
+   groups at query time, not stored in the model. The model has no concept of
+   folders; callers (the UI) supply the package list per folder. This keeps the
+   model testable and independent of the layout/grouping structure.
+
+4. **Privacy constraint:** the model derives `PartialEq` (the crate's std
+   partial-equality serialiser) but the `PkgState` struct only carries count,
+   flags, and serials — never title or text. The module comment documents the
+   privacy constraint; no title/text field exists on any stored type.
+
+5. **Out-of-order remove tolerance:** Remove with `count=0` treats as "remove
+   all" (because the Android bridge removes by serial, and `count=0` is the
+   serial-free variant; the model matches by package). `Remove` for an unknown
+   package is silently ignored.
+
 ### Needs human
 - Connect the Pixel 10a (`adb devices`) so the Phase 9 device-check gate and the
   on-device regression legs can run.
