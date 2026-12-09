@@ -590,6 +590,9 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Benchmarks (`cargo bench`) for every Tokio, Rayon, SIMD and assembly change, kept in the repo.
 - [ ] Device: the regression suite (Phase 21) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
 
+**7. Tang 2.0 look** (prototyped on `v2.0-design`: printed-paper wallpaper, grain, tilt sheen, raised icons)
+- [ ] Background can be a specific solid colour instead of a photo (e.g. Tang Light `#F5F2E8`), with the same paper grain and sheen over it (user, 2026-12-09).
+
 **Open device checks (moved from the regression suite, 2026-12-07)**
 Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules below; when one passes, tick it and move it into its regression-suite section.
 
