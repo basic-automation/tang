@@ -351,3 +351,36 @@ constructor tries all palette label colours in preference order before falling b
 to pure black/white, which always pass. The test verifies every permutation.
 
 **No new dependencies added.**
+
+## 2026-12-08 — Rig on-device orchestration research (roadmap/rig-research)
+
+Phase 19 research item: evaluate `rig-core` as the orchestration layer for Tang's
+on-device/offline chat, embeddings, and retrieval.
+
+1. **ROADMAP's "[Guessing]" about HTTP-only providers is refuted.** rig-core has
+   a first-class `Transport<P>` trait and `Local<Op>` pass-through wire for
+   in-process runtimes. `rig-candle` (`MIT`, separate crate) implements
+   `Transport<Generation>` for local Llama 3, SmolLM2, and Qwen3 CPU inference
+   via Candle — a real, shipped local provider, not hypothetical.
+
+2. **F-Droid fit confirmed.** All transitive deps (rig-core with `default-features = false`,
+   rig-candle) are MIT / Apache-2.0. No telemetry, no prebuilt binaries, no Play
+   Services dependency, no `build.rs` downloads. `tokenizers` uses `cc` build.rs
+   (Oniguruma FFI on native) which is standard FOSS build-from-source.
+
+3. **Thin local provider effort scoped.** If Phase 17 stays with ort or moves to
+   Mummu, Tang needs ~300–600 lines implementing `Transport<Local<Completion>>`.
+   If Phase 17 chooses Candle, no thin provider is needed at all — rig-candle's
+   `CandleModel::completion()` returns a ready-to-use `Model<Generation, _>`.
+
+4. **Embedding / retrieval abstractions are fit-for-purpose.** `Embed` trait,
+   `EmbeddingsBuilder`, `InMemoryVectorStore`, `VectorStoreIndex` trait — all
+   work offline with a user-supplied embedder via `DynModel<EmbeddingOp>`.
+
+5. **Verdict: use rig for orchestration.** The value (completion types, streaming,
+   agent/chat-loop, embeddings, vector search, tool calling, history management)
+   justifies the dependency. Defer model-runtime choice to Phase 17 (Candle vs
+   Mummu vs ort); the `Transport`/`Wire`/`Model` abstraction insulates Tang from it.
+
+6. **Device legs stay user-owned.** No on-device model downloads, Android build
+   verification, or performance benchmarks were done in this docs-only slice.
