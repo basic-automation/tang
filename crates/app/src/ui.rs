@@ -3489,7 +3489,10 @@ impl LauncherView {
                 .absolute().left(px(press.0 - r)).top(px(press.1 - r)).size(px(2.0 * r))
                 .into_any_element()
         });
-        let scrim_el = div().id("folder-scrim").absolute().inset_0().bg(ca(t.bg(), (0x8c as f32 * scrim).round() as u8));
+        // Under the paper look the glass palette sits under this scrim: keep it
+        // light so the glass still reads.
+        let scrim_a = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 0x40 as f32 } else { 0x8c as f32 };
+        let scrim_el = div().id("folder-scrim").absolute().inset_0().bg(ca(t.bg(), (scrim_a * scrim).round() as u8));
         let scrim_el = if live {
             scrim_el
                 .occlude()
@@ -11495,7 +11498,7 @@ impl Render for LauncherView {
                 u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
             }
             // Open folder: a glass palette behind its ring of icons, growing in.
-            let lobes: Vec<[f32; 3]> = (|| {
+            let lobes: Vec<[f32; 6]> = (|| {
                 let (_, slots, first) = self.folder_ring_now()?;
                 let m = self.folder_motion.as_ref()?;
                 let f = self.layout.folder(&m.id)?;
@@ -11505,7 +11508,19 @@ impl Render for LauncherView {
                 let k = (m.opened_at.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
                 let k = 1.0 - (1.0 - k).powi(3);
                 if k < 1.0 { window.request_animation_frame(); }
-                Some(slots.iter().take(n).map(|s| [s.pos.x, s.pos.y, icon * 0.85 * k]).collect())
+                // One arc per ring: centre, radius, half thickness, mid angle, half span.
+                let (c, _, _) = self.folder_ring_now()?;
+                let mut arcs = Vec::new();
+                for ring in 0..4u8 {
+                    let on: Vec<_> = slots.iter().take(n).filter(|s| s.ring == ring).collect();
+                    if on.is_empty() { continue; }
+                    let r = on.iter().map(|s| ((s.pos.x - c.x).powi(2) + (s.pos.y - c.y).powi(2)).sqrt()).sum::<f32>() / on.len() as f32;
+                    let (sx, sy) = on.iter().fold((0.0f32, 0.0f32), |a, s| (a.0 + s.theta.sin(), a.1 + s.theta.cos()));
+                    let mid = sx.atan2(sy);
+                    let half = on.iter().map(|s| { let d = (s.theta - mid + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d.abs() }).fold(0.0f32, f32::max);
+                    arcs.push([c.x, c.y, r, icon * 0.62 * k, mid, half * k]);
+                }
+                Some(arcs)
             })().unwrap_or_default();
             if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }

@@ -48,6 +48,7 @@ fn height(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
+        if (b.z > 2.5) { continue; }           // dock / palette: glass, no height
         let c = (a.xy + a.zw) * 0.5;
         let hs = (a.zw - a.xy) * 0.5;
         let d = sd_round_rect(p, c, hs, b.x);
@@ -106,8 +107,17 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
         let b = shapes[2u * i + 1u];
         if (b.z < 2.5) { continue; }
         if (b.z > 3.5) {
-            let c = (a.xy + a.zw) * 0.5;
-            let d = length(p - c) - (a.z - a.x) * 0.5;
+            // Arc band around centre a.xy: radius a.z, half thickness a.w,
+            // mid angle b.x (0 up, clockwise), half span b.y; round ends.
+            let q = p - a.xy;
+            let ang = atan2(q.x, -q.y);
+            var dphi = ang - b.x;
+            dphi = dphi - 6.2831853 * floor((dphi + 3.14159265) / 6.2831853);
+            var d = abs(length(q) - a.z) - a.w;
+            if (abs(dphi) > b.y) {
+                let e = b.x + sign(dphi) * b.y;
+                d = length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
+            }
             let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
             blob = mix(blob, d, h) - k * h * (1.0 - h);
             continue;
