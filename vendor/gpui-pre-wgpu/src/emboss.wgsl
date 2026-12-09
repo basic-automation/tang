@@ -39,11 +39,10 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Height of the sheet at p: a latex sheet pushed up from underneath by a
-// keycap (user, 2026-12-09). On top the sheet takes the key's shape, dished a
-// little toward the centre; over the key's edge it rounds tightly; beyond it
-// falls like a stretched membrane, steep by the key and easing out into a
-// long flat tail (log falloff, as a membrane held up over a ring does).
+// Height of the sheet at p: latex pushed up by a keycap (user, 2026-12-09).
+// In section: a ramp up from a flat foot, getting steeper, to a ridge at the
+// key's edge (the point), then a cup dipping ~30% toward the centre, flat at
+// the bottom, and back up to the ridge on the far side.
 fn height(p: vec2<f32>) -> f32 {
     var h = 0.0;
     for (var i = 0u; i < u.count; i = i + 1u) {
@@ -54,19 +53,14 @@ fn height(p: vec2<f32>) -> f32 {
         let d = sd_round_rect(p, c, hs, b.x);
         let top = b.y;
         let inner = max(min(hs.x, hs.y), 1.0);
-        // Cupped top: highest at the rim, ~8% lower at the centre.
+        // Cup: drops fast from the ridge, flattens toward the centre.
         let q = clamp(-d / inner, 0.0, 1.0);
-        let h_in = top * (1.0 - 0.08 * q * q * (3.0 - 2.0 * q));
-        // Membrane outside: 1 at the edge, 0 at the foot.
-        let a0 = u.band * 0.25;                  // how sharply it leaves the edge
-        let reach = u.band * 2.0;                // where it meets the floor
-        let m = 1.0 - log(1.0 + max(d, 0.0) / a0) / log(1.0 + reach / a0);
-        // Squared so it meets the floor flat (no ring at the foot).
-        let mc = clamp(m, 0.0, 1.0);
-        let h_out = top * mc * mc;
-        // Round the crease over the key's edge a little.
-        let re = max(2.0, u.band * 0.08);
-        let hh = mix(h_in, h_out, smoothstep(-re, re, d));
+        let h_in = top * (1.0 - 0.3 * (1.0 - (1.0 - q) * (1.0 - q)));
+        // Ramp: flat at the foot, steepest at the ridge.
+        let reach = u.band * 0.35;              // tight to the key, as in the mock
+        let m = clamp(1.0 - max(d, 0.0) / reach, 0.0, 1.0);
+        let h_out = top * pow(m, 1.4);          // rises fast, still meets the floor softly
+        let hh = select(h_in, h_out, d > 0.0);
         h = max(h, hh);
     }
     return h;
@@ -173,7 +167,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (lxy > 0.02) {
         let toward = l.xy / lxy;
         let rise = l.z / lxy;                       // ray climb per px
-        let reach = u.shadow * 4.0;
+        // Close under the key, as in the design mock.
+        let reach = u.shadow * 1.5;
         var occl = 0.0;
         for (var i = 1; i <= 6; i = i + 1) {
             let t = reach * f32(i) / 6.0;
@@ -222,13 +217,12 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     {
         // A raised tile: flat in the middle, curving over a rim of a few px,
         // so edges facing the light catch a bright line.
+        // The key's surface is the sheet's: the cup reads as a dish and the
+        // ridge at the edge catches a sharp line.
         let e = 1.0;
-        let gx = sd_round_rect(p + vec2(e, 0.0), c, hs, rr) - sd_round_rect(p - vec2(e, 0.0), c, hs, rr);
-        let gy = sd_round_rect(p + vec2(0.0, e), c, hs, rr) - sd_round_rect(p - vec2(0.0, e), c, hs, rr);
-        let out = normalize(vec2(gx, -gy) + vec2(1e-5));          // outward, y up
-        let rim = max(4.0, u.band * 0.15);
-        let t = clamp(1.0 + d / rim, 0.0, 1.0);
-        n = normalize(vec3(out * t * t * 2.0, 1.0));
+        let hx = height(p + vec2(e, 0.0)) - height(p - vec2(e, 0.0));
+        let hy = height(p + vec2(0.0, e)) - height(p - vec2(0.0, e));
+        n = normalize(vec3(-hx / (2.0 * e), hy / (2.0 * e), 1.0));   // y up
         glass = fin > 1.5;
     }
     let k = select(160.0, 420.0, glass);
