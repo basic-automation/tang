@@ -120,7 +120,7 @@ fn is_clutter(b: &Block) -> bool {
 }
 
 /// Block indices of the article proper: from the first real paragraph (with the heading or
-/// short lead-in just above it) to the first "References / Related / Comments …" heading.
+/// short lead-in, lists and their "…:" intros just above it) to the first "References / Related / Comments …" heading.
 /// Breadcrumbs, IDs, dates and a repeated title above the body are skipped.
 pub fn main_blocks(a: &Article, title: Option<&str>) -> std::ops::Range<usize> {
     let n = a.blocks.len();
@@ -135,8 +135,11 @@ pub fn main_blocks(a: &Article, title: Option<&str>) -> std::ops::Range<usize> {
         let b = &a.blocks[start - 1];
         let t = plain_text(b).unwrap_or_default();
         let keep = match b {
-            Block::Heading(..) => !title.is_some_and(|ti| same_text(&t, ti)) && !is_end_heading(&t) && start == first,
-            Block::Para(_) => words(&t) >= 6 && t.trim().ends_with(['.', '!', '?', ':']),
+            Block::Heading(..) => !title.is_some_and(|ti| same_text(&t, ti)) && !is_end_heading(&t) && !matches!(a.blocks[start], Block::Heading(..)),
+            // A lead-in to a list ("Changes since the last release:") at any length.
+            Block::Para(_) => (words(&t) >= 6 && t.trim().ends_with(['.', '!', '?'])) || (words(&t) >= 1 && t.trim().ends_with(':')),
+            // List items with substance (changelogs, notes); short ones are nav / breadcrumbs.
+            Block::Bullet(_) => words(&t) >= 3,
             Block::Image { .. } => true,
             _ => false,
         };
@@ -530,6 +533,16 @@ mod main_tests {
     fn spoken(html: &str, title: &str, byline: Option<&str>) -> Vec<String> {
         let a = extract("https://ex.com/a", html);
         build_script(Some(title), byline, &a, Options::default()).chunks.into_iter().map(|c| c.text).collect()
+    }
+
+    #[test]
+    fn changelog_lists_above_the_first_paragraph() {
+        // A release note: list intro + bullets come before the first long paragraph.
+        let h = r#"<article><p>Tags:</p><ul><li>2026120600 (Pixel 8, Pixel 9, Pixel 10, emulator)</li></ul>
+            <p>Changes since the 2026120400 release:</p><ul><li>fix upstream Android 17 QPR2 bug causing a crash loop</li><li>adevtool: improve bulletin command</li></ul>
+            <p>All of the Android 17 QPR2 security patches from the current bulletins are included in the release.</p></article>"#;
+        let s = spoken(h, "2026120600", None).join(" | ");
+        for want in ["Changes since", "crash loop", "improve bulletin command", "security patches"] { assert!(s.contains(want), "{want} missing: {s}") }
     }
 
     #[test]
