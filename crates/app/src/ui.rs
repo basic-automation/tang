@@ -4548,13 +4548,15 @@ impl LauncherView {
         line1 = line1.child(head);
         // C19: the weather segment comes and goes in place (P8).
         let wx = self.tog(82, 0, g.weather.is_some()).clamp(0.0, 1.0);
+        let wx_glyph = g.weather.as_ref().map(|w| w.glyph.map_or(popup::Glyph::Cloud, glyph_of));
         if let Some(w) = &g.weather {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
                     div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx).py(px(5.0)).my(px(-5.0))
                         .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
-                        .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
+                        // Paper look: the weather icon moves to the card's right edge.
+                        .when(!tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed), |d| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text())))))
                         .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))),
                 );
@@ -4604,7 +4606,7 @@ impl LauncherView {
                 .child(div().font_family("Inter").font_weight(gpui::FontWeight::BOLD).text_size(tang_ui::rem(11.0 / tang_ui::font_scale())).text_color(ca(ink, 0xa0)).child("L O W D O W N"))
                 .child(line1)
                 .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2 * 0.75)))
-                .child(div().absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().child(div().size(px(32.0)).rounded(px(16.0)).bg(c(t.accent()))));
+                .children(wx_glyph.map(|gl| div().id("lowdown-wx-icon").absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().opacity(wx).child(glyph_px(32.0, gl, c(t.accent()))).on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx)))));
             return div()
                 .relative()
                 .top(px(8.0 * (1.0 - first)))
