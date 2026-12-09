@@ -300,6 +300,12 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd);
         col = mix(col, col * 0.93, di * rim);
         col = mix(col, vec3(1.0), li * rim * 0.25);
+        // The icon sits in the cup and casts a crisp shadow onto its floor,
+        // away from the light (icon = key inset by its 10 dp pad).
+        let sc = u.shadow / 8.0;
+        let idist = key_hard(p + tw * 3.0 * sc) + 10.0 * sc;
+        let ish = 1.0 / (1.0 + exp(idist * 1.7 / (2.0 * sc)));
+        col = mix(col, col * 0.8, ish);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
