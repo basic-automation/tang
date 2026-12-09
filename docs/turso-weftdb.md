@@ -21,7 +21,7 @@ Turso is an embedded SQL database written in Rust, API-compatible with SQLite. T
 | Latest crates.io version | `0.9.0-pre.9` (pre-release) |
 | License | **MIT** (libSQL fork is MIT; confirmed via GitHub API) |
 | Language | Rust SDK + C core (vendored SQLite amalgamation via `libsql-ffi`) |
-| Last commit (main) | 2026-12-07 — very active |
+| Last commit (main) | 2026-12-07 — very active ([GitHub commits API](https://api.github.com/repos/tursodatabase/libsql/commits/main)) |
 | Default features | `core`, `replication`, `remote`, `sync`, `tls` |
 
 **Release cadence:** The `libsql-server` tags appear roughly monthly (v0.24.32 on 2025-02-14, v0.24.28 on 2024-10-30). The Rust SDK has shipped multiple 0.9.x pre-releases. This is an actively maintained project with frequent commits (as recent as 2026-12-07).
@@ -30,8 +30,8 @@ Turso is an embedded SQL database written in Rust, API-compatible with SQLite. T
 
 - The crate is at `0.9.0-pre.9` — pre-1.0 with a version string that suggests a 1.0 is near but not yet shipped.
 - Open issues include real bugs: e.g. [#2363](https://github.com/tursodatabase/libsql/issues/2363) "drop vector index shadow tables when the DROP program runs" (filed 2026-12-07) — a correctness bug in the vector index `DROP` path. This was actively fixed and tested (25 new test cases in the PR).
-- The `sqlean-extensions` feature pulls in `tantivy` + `zstd-sys` for full-text search — WeftDB explicitly turns this off (`default-features = false`) to avoid the dependency tree.
-- **Android-relevant breakage:** The `libsql-ffi` crate's `build.rs` compiles the SQLite amalgamation from C via `cc` (see `libsql-ffi/build.rs`). This is a standard pattern (same as `rusqlite`'s bundled feature). The build.rs also uses `cmake` for `SQLite3MultipleCiphers` (when that feature is on). For Android/NDK, this should work through `cargo-ndk` since `cc` detects the NDK toolchain. The `turso` workspace uses Rust 1.95+ and the standard `aarch64-linux-android` target. **No evidence of Android-specific CI failures** was found in recent issues.
+- The `sqlean-extensions` feature enables optional SQLite extension functions (uuid, crypto, fuzzy, math, stats, text, regexp) via the [sqlean](https://github.com/nalgeon/sqlean) crate collection — WeftDB explicitly turns this off (`default-features = false`) to keep the dependency tree minimal.
+- **Android-relevant breakage:** The `libsql-ffi` crate's `build.rs` compiles the SQLite amalgamation from C via `cc` (see `libsql-ffi/build.rs`). This is a standard pattern (same as `rusqlite`'s bundled feature). The build.rs also uses `cmake` for `SQLite3MultipleCiphers` (when that feature is on). For Android/NDK, this should work through `cargo-ndk` since `cc` detects the NDK toolchain. The `turso` workspace uses Rust 1.95+ and the standard `aarch64-linux-android` target. **No evidence of Android-specific CI failures** was found in recent issues ([GitHub issues search: `repo:tursodatabase/libsql is:issue android`](https://github.com/tursodatabase/libsql/issues?q=is%3Aissue+android) — only 6 issues, none indicating CI breakage).
 
 **Risk assessment:** Low-to-moderate. The API has been stable across the 0.8→0.9 pre-release cycle. WeftDB already uses `turso = "0.8"` with `default-features = false` in production (the crate is WeftDB's embedded storage engine). Pinning to a specific version and testing on the 10a before any Phase 19 code is the prudent approach.
 
@@ -55,8 +55,10 @@ CREATE INDEX users_idx ON users ( libsql_vector_idx(v) );
 -- Insert vectors
 INSERT INTO users VALUES (1, vector('[0.1, 0.2, ...]'));
 
--- Query: top-k nearest neighbours
-SELECT id, distance FROM users WHERE v MATCH vector('[0.15, 0.25, ...]') ORDER BY distance LIMIT 10;
+-- Query: top-k nearest neighbours (via eponymous table-valued function)
+-- The return columns are (id) — the base-table row id of each nearest neighbour,
+-- ordered by distance (no computed-distance column in the result schema).
+SELECT * FROM vector_top_k('users_idx', '[0.15, 0.25, ...]', 10);
 ```
 
 Key details from the [integration test](https://github.com/tursodatabase/libsql/blob/main/libsql/tests/integration_tests.rs) (the `vector_fuzz_test` function):
@@ -70,7 +72,7 @@ Key details from the [integration test](https://github.com/tursodatabase/libsql/
 
 ### Android build path
 
-The `libsql-ffi` build.rs compiles the bundled SQLite C amalgamation (`bundled/src/sqlite3.c`). This uses the `cc` crate, which respects `CC_<target>`, `AR_<target>`, and the NDK toolchain that `cargo-ndk` sets up. The process is identical to how `rusqlite` builds its bundled SQLite for Android — a well-worn path. The `libsql-ffi/build.rs` also supports `cmake` for `SQLite3MultipleCiphers` (feature-gated, off by default). For Tang's use case, the default `core` feature (no `encryption`, no `sqlean-extensions`) is sufficient.
+The `libsql-ffi` build.rs compiles the bundled SQLite C amalgamation (`bundled/src/sqlite3.c`). This uses the `cc` crate, which respects `CC_<target>`, `AR_<target>`, and the NDK toolchain that `cargo-ndk` sets up. The process is identical to how `rusqlite` builds its bundled SQLite for Android — a well-worn path. The `libsql-ffi/build.rs` also supports `cmake` for `SQLite3MultipleCiphers` (feature-gated, off by default). For Tang's use case, the default `core` feature (no `encryption`, no `sqlean-extensions` — SQLite extension functions for uuid, crypto, fuzzy, math, stats, text, regexp) is sufficient.
 
 **F-Droid note:** `cc` builds C from source — this is allowed by F-Droid. No prebuilt binaries are downloaded at build time (the amalgamation is in the repo). The build.rs does use `bindgen` (0.66.1) to generate Rust FFI bindings from the C headers, which also builds from source.
 
@@ -157,7 +159,7 @@ WeftDB already depends on Turso as its storage engine. The workspace `Cargo.toml
 turso = { version = "0.8", default-features = false }
 ```
 
-The `fts` feature is explicitly turned off to avoid pulling in `tantivy` and `zstd-sys`. This is the same configuration Tang would use.
+The `sqlean-extensions` feature group (uuid, crypto, fuzzy, math, stats, text, regexp) is turned off via `default-features = false` — there is no `fts` feature in the `turso`/`libsql-sys` crate. This is the same configuration Tang would use.
 
 WeftDB also has a `[patch.crates-io]` for the `branches` crate (a transitive dependency of `turso_core` 0.8.x that has a nightly compatibility issue) — Tang would need the same patch if on a recent nightly toolchain. On the pinned Rust 1.99.0 (Tang's current toolchain), this is not an issue since `branches`'s no-`std` path only affects nightly.
 
@@ -255,7 +257,7 @@ async fn answer_sam_calls(turso: &TursoDb, weftdb: &WeftDb) -> Result<String> {
 
 | Capability | `rusqlite` (current) | Turso | Benefit |
 |---|---|---|---|
-| **Vector search** | ❌ Not available | ✅ Built-in (`FLOAT32`, `libsql_vector_idx`, `MATCH`) | The main reason to adopt Turso for Phase 19 |
+| **Vector search** | ❌ Not available | ✅ Built-in (`FLOAT32`, `libsql_vector_idx`, `vector_top_k` TVF) | The main reason to adopt Turso for Phase 19 |
 | **SQL compatibility** | SQLite-compatible | SQLite-compatible | Drop-in replacement for feed store |
 | **Async API** | ❌ `rusqlite` is sync | ✅ `turso` is async (`tokio`) | Better integration with Phase 21's Tokio runtime |
 | **WAL mode** | Supported | Supported | No regression |
@@ -295,7 +297,7 @@ WeftDB's interpolation is valuable for weather: the Open-Meteo API provides hour
 | `weftdb` | MIT OR Apache-2.0 | ✅ Yes |
 | `splimes` (WeftDB dependency) | [unverified] MIT? | Presumed yes (basic-automation) |
 | `rusqlite` (current, will coexist) | MIT/Apache-2.0 | ✅ Already in Tang |
-| `tantivy`/`zstd-sys` (Turso `fts` feature) | MIT | ✅ But NOT pulled if `default-features = false` |
+| `sqlean-extensions` (uuid, crypto, fuzzy, math, stats, text, regexp) | MIT | ✅ Not pulled if `default-features = false` |
 
 ### C build path
 
@@ -306,7 +308,7 @@ WeftDB's interpolation is valuable for weather: the Open-Meteo API provides hour
 
 ### APK size impact
 
-- **Turso:** The libSQL C amalgamation is ~250 KB of C code compiled into `libtang.so`. The Rust SDK adds minimal overhead on top. The `sqlean-extensions` feature (which pulls tantivy) is explicitly disabled. Estimated delta: **+300–500 KB** to `libtang.so`.
+- **Turso:** The libSQL C amalgamation is ~250 KB of C code compiled into `libtang.so`. The Rust SDK adds minimal overhead on top. The `sqlean-extensions` feature (uuid, crypto, fuzzy, math, stats, text, regexp) is explicitly disabled. Estimated delta: **+300–500 KB** to `libtang.so`.
 - **WeftDB:** Pure Rust, no C code. The `weftdb` crate plus its dependencies (splimes, turso, chrono, bigdecimal, etc.) adds estimated **+1–2 MB** to `libtang.so` (Rust monomorphisation).
 - **Total estimated delta:** **+1.5–3 MB** to the APK. [unverified — actual measurement on the 10a is a user-owned device leg]
 
