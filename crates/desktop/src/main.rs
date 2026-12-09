@@ -104,7 +104,9 @@ impl Render for Root {
         *gpui_mobile::android::jni::SCALE.lock().unwrap() = s;
         *host::DENSITY.lock().unwrap() = s;
         if emboss_on() {
-            if gpui_wgpu::emboss::set_shapes(emboss_shapes(s)) {
+            // The app drives the sheet itself while its flag file exists.
+            let app_drives = tang_android_bridge::actions::files_dir().join("emboss").exists();
+            if !app_drives && gpui_wgpu::emboss::set_shapes(emboss_shapes(s)) {
                 window.on_next_frame(|w, _| w.refresh());
             }
             return div().size_full().child(div().absolute().inset_0().child(self.launcher.clone()));
@@ -128,7 +130,7 @@ fn emboss_on() -> bool {
 fn emboss_shapes(s: f32) -> Vec<gpui_wgpu::emboss::Shape> {
     use gpui_wgpu::emboss::{set_look, Look, Shape};
     let f = |v: f32| v * s;
-    set_look(Look { band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0) });
+    set_look(Look { band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0), ..Look::default() });
     tang_android_bridge::a11y::nodes().into_iter().filter_map(|n| {
         let [l, t, r, b] = n.rect;
         let (w, h) = (r - l, b - t);

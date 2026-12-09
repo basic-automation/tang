@@ -25,10 +25,19 @@ pub struct Look {
     pub shade: f32,
     /// Cast shadow offset (down-right).
     pub shadow: f32,
+    /// Draw a procedural paper / frosted-glass sheet of this colour (linear 0..1
+    /// sRGB values) instead of the wallpaper image.
+    pub paper: Option<[f32; 3]>,
+    /// Paper specks: a darker and a lighter colour (rgb) and how many pixels
+    /// each covers (0..1), on cells `fine` and `coarse` px across.
+    pub dark: [f32; 4],
+    pub light: [f32; 4],
+    pub fine: f32,
+    pub coarse: f32,
 }
 
 impl Default for Look {
-    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0 } }
+    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0 } }
 }
 
 #[derive(Default)]
@@ -105,7 +114,7 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
@@ -117,7 +126,10 @@ impl Gpu {
     pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, viewport: (u32, u32)) -> bool {
         let s = STATE.lock().unwrap();
         let Some(st) = s.as_ref() else { return false };
-        let Some((w, h, px, g0)) = st.wall.as_ref() else { self.tex = None; return false };
+        // Paper needs no image: a 1×1 stand-in keeps the bind group whole.
+        static BLANK: std::sync::OnceLock<(u32, u32, Arc<Vec<u8>>, u64)> = std::sync::OnceLock::new();
+        let blank = BLANK.get_or_init(|| (1, 1, Arc::new(vec![255; 4]), 0));
+        let Some((w, h, px, g0)) = st.wall.as_ref().or(st.look.paper.map(|_| blank)) else { self.tex = None; return false };
         if self.tex.as_ref().map(|t| t.0) != Some(*g0) {
             let size = wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 };
             let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -145,7 +157,11 @@ impl Gpu {
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         let l = st.look;
-        let u: [f32; 12] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade, l.shadow, 0.0, 0.0, 0.0];
+        let pc = l.paper.unwrap_or([0.0; 3]);
+        let u: [f32; 32] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+            l.shadow, 0.0, 0.0, 0.0, pc[0], pc[1], pc[2], if l.paper.is_some() { 1.0 } else { 0.0 },
+            l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
+            l.fine, l.coarse, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }

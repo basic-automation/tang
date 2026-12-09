@@ -8,6 +8,14 @@ struct U {
     shade: f32,
     shadow: f32,
     _p0: f32, _p1: f32, _p2: f32,
+    // rgb: paper colour; a: 1 = draw paper instead of the wallpaper image.
+    paper: vec4<f32>,
+    // Specks: rgb colour, a = share of cells they cover.
+    dark: vec4<f32>,
+    light: vec4<f32>,
+    // x: fine cell px (dark specks), y: coarse cell px (light specks).
+    cells: vec4<f32>,
+    _pad: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -45,7 +53,31 @@ fn height(p: vec2<f32>) -> f32 {
     return h;
 }
 
+// ---- Paper: hash noise in device px, so the grain is as fine as the screen. ----
+fn hash(p: vec2<f32>) -> f32 {
+    var q = fract(p * vec2(0.1031, 0.1030));
+    q = q + dot(q, q.yx + 33.33);
+    return fract((q.x + q.y) * q.x);
+}
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), w.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), w.x), w.y);
+}
+// Paper at p, as in the design mock: the surface colour with dark specks on a
+// fine grid and light specks on a coarser one (each a fixed lightness step
+// from the surface, so one setting looks the same on light and dark themes).
+fn paper(p: vec2<f32>) -> vec3<f32> {
+    var c = u.paper.rgb;
+    if (hash(floor(p / u.cells.x)) < u.dark.a) { c = u.dark.rgb; }
+    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = u.light.rgb; }
+    return c;
+}
+
 fn wall_at(p: vec2<f32>) -> vec3<f32> {
+    if (u.paper.a > 0.5) { return paper(p); }
     // Cover-fit the wallpaper to the viewport, centred.
     let sc = max(u.viewport.x / u.tex.x, u.viewport.y / u.tex.y);
     let off = (u.viewport - u.tex * sc) * 0.5;

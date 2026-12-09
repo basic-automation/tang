@@ -9,9 +9,37 @@ pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = tang_android_bridge::actions::files_dir().join("emboss").exists();
-        if on { load_wallpaper() }
+        if on && !paper() { load_wallpaper() }
         on
     })
+}
+
+/// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
+fn paper() -> bool {
+    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim() == "paper")
+}
+
+/// Lightness step of the paper specks (OKLab L), as in the design mock.
+const GRAIN: f32 = 0.010;
+
+fn srgb_to_lin(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
+fn lin_to_srgb(c: f32) -> f32 { if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
+
+/// `rgb` (0..1 sRGB) moved by `dl` in OKLab lightness.
+fn shift_l(rgb: [f32; 3], dl: f32) -> [f32; 3] {
+    let [r, g, b] = rgb.map(srgb_to_lin);
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let ll = (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s + dl).clamp(0.0, 1.0);
+    let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    let l = (ll + 0.3963377774 * a + 0.2158037573 * bb).powi(3);
+    let m = (ll - 0.1055613458 * a - 0.0638541728 * bb).powi(3);
+    let s = (ll - 0.0894841775 * a - 1.2914855480 * bb).powi(3);
+    [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+     -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+     -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(|c| lin_to_srgb(c.max(0.0)).clamp(0.0, 1.0))
 }
 
 fn load_wallpaper() {
@@ -47,10 +75,18 @@ fn load_wallpaper() {
 
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.
 /// True when the shapes changed (draw once more).
-pub fn update(under: &[Node], over: &[Node], s: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Look, Shape};
     let f = |v: f32| v * s;
-    set_look(Look { band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0) });
+    let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
+    let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
+    set_look(Look {
+        band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0),
+        paper: paper().then_some(base),
+        // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
+        dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],
+        fine: f(0.5).max(1.0), coarse: f(1.4).max(1.0),
+    });
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
         ((36.0..=72.0).contains(&w) && (w - h).abs() < 3.0)

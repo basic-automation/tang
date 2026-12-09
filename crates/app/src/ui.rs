@@ -11464,7 +11464,7 @@ impl Render for LauncherView {
         // Prototype: wallpaper raised under the icons (files/emboss).
         if emboss_proto::on() {
             let (u, o) = self.a11y_tiles();
-            if emboss_proto::update(&u, &o, window.scale_factor()) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, window.scale_factor(), self.themes.active().bg()) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
