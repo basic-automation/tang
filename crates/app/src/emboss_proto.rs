@@ -158,13 +158,15 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
     tang_ui::PAPER_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
+        let face = n.key.starts_with("folder-face/");
+        if n.key.starts_with("folder/") { return None; }
         if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
             // The key is padded past the icon, so its ridge stands clear of the
             // icon and the cup shows as a ring between them.
             const PAD: f32 = 6.0;
             // The node is the sticker box, which keeps room for the icon's
             // hard shadow at its bottom-right; the icon is the rest.
-            let sh = tang_ui::icon::motion::SHADOW;
+            let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
             let (w, h) = (w - sh, h - sh);
             Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(15.0 + PAD), height: 0.0, finish: Finish::Gloss })
         } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {

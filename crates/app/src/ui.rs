@@ -823,6 +823,8 @@ struct LauncherView {
     folder_motion: Option<FolderMotion>,
     /// Live folder face bounds by folder id (grid and dock tiles).
     folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
+    /// Folder faces painted last frame (taken each frame for the v2 paper shader).
+    folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
@@ -1235,6 +1237,7 @@ impl LauncherView {
             drawer_tab: DrawerTab::default(),
             folder_motion: None,
             folder_faces: Default::default(),
+            folder_faces_painted: Default::default(),
             folder_rename: None,
             folder_rename_sel: false,
             folder_menu: None,
@@ -3153,10 +3156,11 @@ impl LauncherView {
                 });
                 let grow = icon * (puff - 1.0) / 2.0;
                 // Live face bounds: the card grows out of this box.
-                let faces = (self.folder_faces.clone(), fid.to_string());
+                let faces = (self.folder_faces.clone(), fid.to_string(), self.folder_faces_painted.clone());
                 div().relative().size(px(icon)).flex_none()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
                         faces.0.borrow_mut().insert(faces.1.clone(), b);
+                        faces.2.borrow_mut().push(b);
                     }).absolute().inset_0())
                     .child(
                         // Folder shapes match icon shapes: a 2 px outline in
@@ -11469,7 +11473,13 @@ impl Render for LauncherView {
             let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
                 || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
                 || self.folder_open.is_some() || self.drawer_open();
-            let (u, o) = if covered { (Vec::new(), Vec::new()) } else { self.a11y_tiles() };
+            let (mut u, o) = if covered { (Vec::new(), Vec::new()) } else { self.a11y_tiles() };
+            // Folders: their a11y node is the whole cell, so hand the shader
+            // each painted folder's face box instead.
+            let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
+            for (id, b) in painted.iter().enumerate().filter(|_| !covered) {
+                u.push(tang_core::a11y::Node { key: format!("folder-face/{id}"), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
+            }
             if emboss_proto::update(&u, &o, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
@@ -12484,6 +12494,8 @@ pub(crate) fn folder_face_box(size: f32, edge: gpui::Rgba, fill: gpui::Rgba, fac
     let inner = (size - 4.0).max(0.0);
     let body = tang_ui::icon_fill(div().relative().size(px(inner)), inner, fill);
     let body = tang_ui::icon_shaped(body, inner).flex().items_center().justify_center().overflow_hidden().child(face);
+    // Under the paper look the raised tile is the edge; no dark outline.
+    let edge = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { fill } else { edge };
     tang_ui::icon_fill(div().relative().size(px(size)), size, edge).flex().items_center().justify_center().child(body)
 }
 
