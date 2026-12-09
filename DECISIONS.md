@@ -611,3 +611,99 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
 - **Test gate result:** `cargo test -p tang-feed -j 4` — 4/4 smart tests passed, 25/25 feed tests passed, `crates/feed/tests/smart.rs` unchanged.
 - **Compilation:** `cargo check -p tang-smart --all-features` and `cargo check -p tang-feed --features ort` both clean.
 - **ROADMAP.md:** line 139 ticked `[x]`.
+
+## 2026-12-09 — Phase 16 map base layer item checked and ticked (roadmap/basemap-verify)
+
+1. **ROADMAP Phase 16 "Map base layer under the radar" checkbox ticked.** The item was
+   effectively delivered by 38c0a51 (bundled Natural Earth lines in theme colours)
+   + 25457be (hillshade, roads, water, rivers, place labels). Host-side code audit
+   confirms every colour in the base map chain derives from the theme's text colour
+   via `rgb3(th.text())` → `Style::themed(ink)` for basemap lines; road alphas are
+   class-specific multipliers on the same ink; hillshade uses ink at up to 120 alpha;
+   water uses the theme's cyan palette. No hard-coded light/dark constants anywhere.
+   The full composition (terrain hillshade → water/rivers → roads → coast/borders →
+   place labels) sits on `t.bg()`, so it reads in both light and dark themes.
+2. **ROADMAP status line updated** from "no base map" to "with a themed base map
+   (coastlines, borders, hillshade, roads, place labels)".
+3. **Remaining: on-device eyeball check on the 10a.** The item is ticked with host
+   evidence; a device leg confirming the rasterised result reads correctly in both
+   themes the user actually uses remains gated on device testing.
+4. **No code changes.** All edits are to ROADMAP.md (ticked checkbox + status line)
+   and DECISIONS.md (this section).
+
+## 2026-12-09 — Phase 17 "Spike Rig" box ticked from merged research (roadmap/rig-spike-note)
+
+docs/rig-on-device.md (PR #37, merged d97141684) fully answers the spike's questions: what rig-core gives an offline app (completion/embedding traits, agent loop, vector-store abstraction), what it pulls in (MIT; no tokio/reqwest/sqlite by default; rig-candle for local Candle inference; thin custom Wire+Transport ~300–600 lines if Tang keeps its ort path), and that none of the described integration paths calls a network service. The host-side leg is therefore complete on documentation alone; no code or device work is needed for this box. Remaining Phase 17 items (Mummu spike on the 10a, measurements, decide-and-record) stay unchecked — they need a device or both spikes.
+
+Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges second should rebase and keep both entries (trivial adjacency conflict).
+
+## 2026-12-09 — Phase 16 settings item closed with the missing licence note (radar-rainviewer-note)
+- The ROADMAP item bundled three things: ⋮ menu, key fields + submit, and a RainViewer
+  non-commercial licence note. Inspection showed the first two already shipped on main
+  (38c0a51 added the "Radar sources" sheet behind ⋮ with both key fields and Save;
+  d0dce1d/385f380 added budgets, reset days and usage) — only the licence note was
+  missing. Chosen: add one Details line to the sheet card in crates/app/src/radar_view.rs
+  rather than rebuild anything, then tick the box with that annotation.
+- Judgement call: no live-key verification ("Call Rainbow and WeatherAPI live with a key"
+  stays unchecked) — keys are user credentials, that leg needs the human. The licence note
+  wording follows docs/weather-radar.md "Terms and limits": RainViewer free for personal,
+  educational, small non-commercial use.
+
+## 2026-12-09 — Phase 12 notification privacy audit (roadmap/notif-privacy-audit)
+
+**Claim:** ROADMAP.md line 271: "Notification text is read only in memory, never stored or logged; only counts and package names persist"
+
+**Verdict: holds.** No violation found after a complete read-only audit of the code on this branch. The claim is true for the current host-side code. Full details below.
+
+### Evidence — sinks checked
+
+#### Java side: `android/java/dev/physics515/tang/NotifListener.java`
+
+- `NotifListener.java:26-30` — `deliver(String lines)` stores the full pipe-delimited string in `volatile static String last` (memory only) and calls `LauncherBridge.nativeNotifications(lines)` (passes to Rust). No logging (`Log.*`) of notification data anywhere in this file — confirmed by grep showing zero hits for `Log\.|log::|SharedPreferences|openFileOutput|writeText|File(` inside this file.
+- `NotifListener.java:44-69` — `publish()` builds a string from `StatusBarNotification` objects; `clean()` (line 71) replaces tabs and newlines in title/text with spaces to prevent injection. The constructed string is sent to Rust via `deliver()` — never logged, never written to `SharedPreferences`, files, or any other persistence.
+- `LauncherBridge.java:1554-1560` — `expandNotifications()` only calls `StatusBarManager.expandNotificationsPanel()` with no data.
+- `LauncherBridge.java:1582-1584` — `notificationAccess()` and `openNotificationAccess()` deal with permission, not notification content.
+
+#### Bridge: `crates/android-bridge/src/entry.rs`
+
+- `entry.rs:344-357` — `nativeNotifications(env, cls, lines)` receives the Java string, parses it, writes result to `NOTIFICATIONS` mutex. The only `log::error!` is for JNI errors (the env wrapper) — never the notification text.
+- The `guard("notifications", ...)` macro logs the guard name `"notifications"` but not the data.
+
+#### Bridge event model: `crates/android-bridge/src/events.rs`
+
+- `events.rs:41-47` — `AppNotifs` struct carries `title: String` and `text: String`. It is stored in the `NOTIFICATIONS` static `Mutex<Vec<AppNotifs>>` (in-memory only, events.rs:49).
+- `events.rs:52-62` — `parse_notifs()` parses the 5-tab-separated fields; all fields (including title and text) are stored in the in-memory vector.
+- `events.rs:83-87` — `send()` logs only the event variant tag via `log::error!("events: channel closed, dropped {ev:?}")`. This uses the `Debug` derive of `BridgeEvent`. `BridgeEvent::NotificationsChanged` is a variant with no payload (events.rs:31), so this log line logs only the variant name string `"NotificationsChanged"`, never notification content.
+- `events.rs:40` — `AppNotifs` derives `Debug` (would dump fields if printed), but there is **no code path** that prints an `AppNotifs` or `Vec<AppNotifs>` via `Debug`: no `format!("{:.?}", ...)` on notifications, no `log::info!("{:.?}", ...)` on notification data.
+
+#### Bridge events channel: `crates/android-bridge/src/events.rs:75-82`
+
+- `events.rs:83-87` — The only logging of a `BridgeEvent` via `{ev:?}` is the error branch on channel-closed, and `BridgeEvent::NotificationsChanged` is a tag-only variant (payload stays in `NOTIFICATIONS` mutex, not in the event itself).
+
+#### Host model: `crates/core/src/notif_model.rs`
+
+- `notif_model.rs:26-66` — `NotifEvent` carries `title` and `text` fields in `Post` and `Update`.
+- `notif_model.rs:108-148` — `handle()` method: the `Post` arm uses `..` (ignore) for title and text (`NotifEvent::Post { package, count, silent, conversation, .. }` — they are never extracted, stored, or used).
+- `notif_model.rs:69-95` — `PkgState` stores only `count`, `has_silent`, `has_conversation`, `serials`. No title/text storage.
+- `notif_model.rs:96-153` — `NotifModel` has no serialization, no `Debug` usage in production, no field that stores notification text.
+- Documented privacy constraint at `notif_model.rs:1-5` (comment): "Notification text is read only in memory, never stored or logged; only counts, package names and flags appear in debug output."
+
+#### App UI: `crates/app/src/ui.rs`
+
+- `ui.rs:864` — `notifs: HashMap<(u64, String), ...>` stores `AppNotifs` values (in memory).
+- `ui.rs:1701-1703` — `BridgeEvent::NotificationsChanged` handler clones the mutex into the UI's local map — in memory.
+- `ui.rs:10331-10339` — Notification row rendering reads `n.title` and `n.text` directly for display children. Only used for GPUI `div().child(...)` — not logged, not persisted.
+- No `Debug` format of notification data in `ui.rs` — confirmed by absence of `{:?}` usage with `AppNotifs`. (The one `format!` touching notification fields is display-only rendering at ui.rs:10337, `"{} · {}"` with title and count; it feeds GPUI children, never a log or store.)
+
+#### Host actions log: `crates/android-bridge/src/host/actions.rs`
+
+- `actions.rs:145-171` — `notification_access()`, `open_notification_access()`, `expand_notifications()` log only action names (`"expand notifications"`, `"open notification access"`) via `record()`. No notification content is ever passed to `record()`.
+- `host.rs:33` — `record()` pushes to `LOG: Mutex<Vec<String>>` (in-memory debug log) and also calls `log::info!("host: {s}")` which gets the action-only string.
+
+### Residual risks (accepted, not violations)
+
+1. **`Debug` derives** — `AppNotifs` (events.rs:40) and `NotifEvent` (notif_model.rs:25) both derive `Debug`. If someone adds `log::info!("{n:?}")` or `format!("{n:?}")` in the future without noticing the privacy constraint, text would leak. This is a code-review risk, not a current violation. The privacy comments on `notif_model.rs:1-5` and `notif_model.rs:18` document the constraint.
+
+2. **`BridgeEvent::send()` error path** — `events.rs:85` uses `{ev:?}` which would format the variant. `NotificationsChanged` is tag-only, so this is safe. A hypothetical future variant carrying notification text would need care — but today no such variant exists.
+
+3. **Runtime / on-device** — This audit covers the host-side code only. Confirmation that no Android system service (StatusBarManager, notification storage) logs or persists text on-device remains with the Phase 12 device item (ROADMAP line 277).

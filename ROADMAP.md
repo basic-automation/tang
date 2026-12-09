@@ -87,7 +87,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Ground rules (decide before work starts)**
 - [ ] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1)
 - [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2)
-- [ ] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md)
+- [x] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md). 2026-12-09 10a (main d971416): Smart topics → Download 23 MB fetched both files over Wi-Fi in <6 s; on-device sha256 matches the pins (4278337f… onnx, be50c362… tokenizer); feed-log `smart,installed` then `smart,pass,refresh,4,0,62` (4 articles embedded in 62 ms). See docs/device-legs-2026-12-09.md
 - [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
 - [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
 
@@ -268,7 +268,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Animations: dots and rows enter and leave (nothing pops); dismiss slides out
 
 **Privacy and settings**
-- [ ] Notification text is read only in memory, never stored or logged; only counts and package names persist
+- [x] Notification text is read only in memory, never stored or logged; only counts and package names persist — 2026-12-09 host: crates/core/src/notif_model.rs does not retain title/text in PkgState (ignored via `..` in handle), NotifListener.java sends both over the bridge but writes nothing to disk/logs, crates/android-bridge/src/events.rs stores title/text in memory only for the GPUI renderer (ui.rs:10331–10339), and no notification content reaches the host record log or any log::* call; the only format! touching notification fields is display-only GPUI rendering (ui.rs:10337, title + count); the Debug derives remain a future code-review risk noted in DECISIONS.md
 - [ ] One home for these settings (Home Shebang → Notifications), per `docs/audits/settings-menus.md`
 - [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 
@@ -352,7 +352,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 ## Phase 16 — Weather radar page
 **Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
 
-**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop. Not yet on the phone; no base map; keyed sources untested live.
+**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop with a themed base map (coastlines, borders, hillshade, roads, place labels). Not yet on the phone; keyed sources untested live.
 
 **Research (do first)**
 - [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
@@ -364,8 +364,8 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Snow drawn in its own themed colours where the source flags it
 - [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
-- [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
-- [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
+- [x] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial) — 2026-12-09: the ⋮ "Radar sources" sheet already carried both key fields and Save (38c0a51, budgets/reset days from d0dce1d); this adds the missing RainViewer non-commercial licence note to the sheet
+- [x] Map base layer under the radar, drawn in the theme colours and readable in light and dark. — 2026-12-09: verified host-side against basemap.rs, streets.rs, terrain.rs, radar_view.rs; coastlines/borders/hillshade/roads derive their ink from the theme's text colour (rgb3(th.text()), radar_view.rs:415) via Style::themed(ink), water from the theme's cyan palette entry (radar_view.rs:417); no hard-coded light/dark constants; full stack drawn (lined coasts/borders, hillshade, water, rivers, roads, place labels) composited under the radar data. Remaining: on-device eyeball check (10a).
 
 **Build**
 - [x] `radar` page type: add it from home edit; zoom per page id
@@ -384,7 +384,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Goal:** decide whether every on-device AI feature (smart topics embeddings, Tang voice, and anything later such as summaries or ranking for the Lowdown) should go through one layer instead of each feature driving ONNX Runtime by hand. Candidates: [Rig](https://github.com/0xPlaygrounds/rig), the Rust LLM/agent framework; and [Mummu](https://github.com/physics515/Mummu), the pure-Rust Burn model runner (import open models, quantize to fit, run across the device's hardware), which could drop `libonnxruntime.so` and its from-source C++ build entirely.
 
 - [ ] Spike Mummu: run all-MiniLM-L6-v2 (smart topics) and Kokoro (Tang voice) through it on the 10a, CPU and GPU; same outputs as today's ONNX path
-- [ ] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service
+- [x] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service — answered 2026-12-09 host-side by docs/rig-on-device.md (PR #37): rig-core 0.47.2 (MIT), no tokio/reqwest/sqlite with default features off; offline via rig-candle (MIT, Candle CPU inference, Llama 3 / SmolLM2 / Qwen3 profiles) or a thin custom `Wire`+`Transport` over Tang's existing ort path (~300–600 lines); all transitive deps FOSS and build-from-source → F-Droid OK. Nothing in the integration paths it describes calls a network service
 - [ ] Measure each against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
 - [ ] Check F-Droid fit: every dependency builds from source and the build stays reproducible
 - [ ] Decide and record it here: Mummu, Rig (possibly Rig on top of Mummu), new features only, or stay on `ort`
@@ -410,12 +410,13 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - Other: calendar events, reminders, the Lowdown's items and notifications (if Phase 12 lands), each behind its own switch.
 
 **Research (do first)**
-- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md
+- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md. 2026-12-09 10a: +15.8 MB libtang for Turso 0.9-pre, +35.8 MB with WeftDB 0.4.3 (two Turso copies; re-measure on WeftDB 1.0.0-beta.3); 5,000-vector top-5 in ~6 ms. See docs/device-legs-2026-12-09.md
 - [x] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]). — 2026-12-08 docs: docs/rig-on-device.md
 - [ ] Models (local only, licences F-Droid accepts):
   - embeddings: reuse the smart-topics ONNX model if its vectors are good enough for retrieval;
   - chat: a small instruct model (1–4 B, quantised) through llama.cpp (MIT) or ONNX Runtime; measure tokens per second and RAM on the 10a;
   - recordings: an on-device speech-to-text model (for example Whisper or Moonshine) for transcripts.
+  - 2026-12-09 10a: chat Qwen2.5-1.5B Q4_K_M 20.4 tok/s at 4 threads, peak RSS 1.99 GB; STT Moonshine Tiny fp32 13× real time, 7.1 % WER on LibriSpeech. Still open: embedding recall@5, the other chat/STT candidates, 30-turn RAM, battery, real-call WER. See docs/device-legs-2026-12-09.md
 - [ ] Battery and heat: index only while charging or idle, in small batches, nice'd like the read-aloud synth.
 
 **Build**
@@ -588,6 +589,9 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] All unit tests pass; new tests cover the shared layers (net cache, jobs, model installer, storage migrations).
 - [ ] Benchmarks (`cargo bench`) for every Tokio, Rayon, SIMD and assembly change, kept in the repo.
 - [ ] Device: the regression suite (Phase 21) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
+
+**7. Tang 2.0 look** (prototyped on `v2.0-design`: printed-paper wallpaper, grain, tilt sheen, raised icons)
+- [ ] Background can be a specific solid colour instead of a photo (e.g. Tang Light `#F5F2E8`), with the same paper grain and sheen over it (user, 2026-12-09).
 
 **Open device checks (moved from the regression suite, 2026-12-07)**
 Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules below; when one passes, tick it and move it into its regression-suite section.
