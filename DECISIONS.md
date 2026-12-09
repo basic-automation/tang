@@ -444,3 +444,45 @@ on-device/offline chat, embeddings, and retrieval.
 
 6. **Device legs stay user-owned.** No on-device model downloads, Android build
    verification, or performance benchmarks were done in this docs-only slice.
+
+## 2026-12-08 — smart-topics-v1 release assets verified host-side (Phase 9 gate prep)
+
+The Phase 9 ground rule ("device-check the real `smart-topics-v1` release download on
+the 10a") had been blocked partly because nobody had confirmed the release is actually
+published and intact. Host-side check of
+`https://github.com/physics515/tang-models/releases/download/smart-topics-v1/`
+(release published 2026-11-28) against every pin on origin/main:
+
+| asset | pinned in | SHA-256 | bytes |
+|---|---|---|---|
+| `tokenizer.json` | `crates/feed/src/smart.rs` | `be50c362…1572037` ✓ matches | 466,247 ✓ |
+| `model_qint8_arm64.onnx` | `crates/feed/src/smart.rs` | `4278337f…1902474` ✓ matches | 23,026,053 ✓ |
+| `model_quint8_avx2.onnx` | `crates/feed/src/smart.rs` | `b941bf19…d218a0fd21`→ full `b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21` ✓ matches | 23,046,789 ✓ |
+| `libonnxruntime.so` | `scripts/run.sh` (`ORT_SHA`) | `999ecfdb…17bd78e` full `999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e` ✓ matches | 18,214,224 ✓ |
+
+All four download from the live release and hash-match their pins; sizes match too.
+What remains for that ground rule is only the device leg — turning Smart topics on (or
+`curl`-ing the URLs) on the 10a — which stays user-owned per the standing no-device-testing
+instruction. Nothing here changes code or ticks any ROADMAP box; the Phase 9 gate note in
+ROADMAP.md now records that only the device download is outstanding.
+
+Side note: the `read-aloud-v1` release also exists (published 2026-12-07); its assets were
+not verified here because the read-aloud pins live in another loop's unmerged work.
+
+## 2026-12-08 — Loop state: two research workers launched; Phase 9 gate prep done
+
+- smart-topics-v1 verified host-side (see entry above and PR #35). The Phase 9 ground
+  rule now has exactly one leg left: the on-device download check, user-owned.
+- Slices in flight, both docs-only, both off origin/main, PRs for user merge:
+  - roadmap/storage-research → docs/turso-weftdb.md (Phase 19 Storage research; brief in
+    .briefs/storage-research.md).
+  - roadmap/model-research → docs/ask-tang-models.md (Phase 19 Models research; brief in
+    .briefs/model-research.md). Deliberately ticks NO ROADMAP box: its measurement legs
+    (tokens/s, RAM on the 10a) are device-bound, so the item is not complete.
+- Judgement call: ran two docs workers concurrently even though both append to
+  ROADMAP.md/DECISIONS.md. Chosen because the roadmap loop should keep both worker slots
+  busy; conflict surface is small (different checkbox lines, EOF appends) and resolution
+  is a rebase commit on whichever branch lands second — allowed under the review rules.
+- Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
+  + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
+  spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
