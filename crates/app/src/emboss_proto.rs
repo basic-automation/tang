@@ -204,6 +204,12 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     }
     let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5)).filter_map(|n| {
         if n.key.starts_with("dock-face/") { return None; }
+        // A folder face drawn under an app icon is a hidden preview (the
+        // folder-forming drop target), not a folder on the grid.
+        if n.key.starts_with("folder-face/") {
+            let [x, y, w, h] = n.rect;
+            if under.iter().chain(over).any(|t| t.key.starts_with("tile/") && { let (cx, cy) = (t.rect[0] + t.rect[2] * 0.5, t.rect[1] + t.rect[3] * 0.5); cx > x && cx < x + w && cy > y && cy < y + h }) { return None; }
+        }
         let [x, y, w, h] = n.rect;
         let face = n.key.starts_with("folder-face/");
         // Dock icons sit on the glass, not raised.
@@ -247,7 +253,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // Log the glass shapes when they change (finding a stray glass plate).
     {
         static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-        let g = format!("dock={dock:?} lobes={lobes:?} glass={:?}", shapes.iter().filter(|s| !matches!(s.finish, Finish::Gloss)).map(|s| (s.finish, s.rect.map(|v| (v / SCALE_FOR_LOG).round()))).collect::<Vec<_>>());
+        let g = format!("dock={dock:?} lobes={lobes:?} shapes={:?}", shapes.iter().map(|s| (s.finish, s.rect.map(|v| (v / SCALE_FOR_LOG).round()))).collect::<Vec<_>>());
         if let Ok(mut l) = LAST.lock() { if *l != g { log::info!("emboss: {g}"); *l = g; } }
     }
     set_shapes(shapes)
