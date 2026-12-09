@@ -276,6 +276,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         col = mix(col, col * 0.95, am);
         col = mix(col, col * 0.86, dk);
         col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
+        if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.3;
@@ -328,6 +329,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         }
     }
     // Debug (files/emboss-debug): flat colours per region.
+    if (u.tint.a < -1.5) { return vec4(0.0, 0.0, 0.0, 0.0); }
     if (u.tint.a < 0.0) {
         var dbg = vec3(0.0);
         if (key_d(p) < 0.0) { dbg = vec3(1.0, 1.0, 0.0); }      // merged keys: yellow
