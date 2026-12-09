@@ -603,3 +603,9 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
 - Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
   + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
   spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
+
+## 2026-12-09 — Phase 17 "Spike Rig" box ticked from merged research (roadmap/rig-spike-note)
+
+docs/rig-on-device.md (PR #37, merged d97141684) fully answers the spike's questions: what rig-core gives an offline app (completion/embedding traits, agent loop, vector-store abstraction), what it pulls in (MIT; no tokio/reqwest/sqlite by default; rig-candle for local Candle inference; thin custom Wire+Transport ~300–600 lines if Tang keeps its ort path), and that none of the described integration paths calls a network service. The host-side leg is therefore complete on documentation alone; no code or device work is needed for this box. Remaining Phase 17 items (Mummu spike on the 10a, measurements, decide-and-record) stay unchecked — they need a device or both spikes.
+
+Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges second should rebase and keep both entries (trivial adjacency conflict).
