@@ -504,3 +504,102 @@ Goldfish-reviewer BLOCK on PR #37. All findings fixed in this commit.
 
 No code, no ROADMAP.md changes. Only docs/ask-tang-models.md and
 DECISIONS.md touched.
+
+## 2026-12-08 — Storage research: Turso + WeftDB (roadmap/storage-research)
+
+Phase 19 storage research: evaluate Turso (libSQL, MIT, the Rust SQLite rewrite with
+vector search) for documents/memories/vectors and WeftDB (MIT OR Apache-2.0,
+basic-automation) for time-series weather and call history.
+
+1. **Turso vector search confirmed working in embedded mode.** The C source
+   (`vectorvtab.c`, `vectorfloat32.c`) and a 10,000-op Rust integration test prove
+   vector search works in `:memory:` / local mode — no server required. Risk:
+   pre-1.0 (`0.9.0-pre.9`) with recent vector-index shadow-table bug (#2363, fixed
+   2026-12-07). Android build via `cc` + `cargo-ndk` follows the same path as
+   `rusqlite`'s bundled SQLite — no blockers found.
+
+2. **WeftDB is a pure-Rust library usable in-process.** Not just a server — Tang
+   calls `Database::new()` directly. Already depends on Turso 0.8 with
+   `default-features=false`. Active development (commits as recent as 2026-12-09).
+
+3. **Two-store query pattern: Rust joins.** Query Turso for documents/vectors, query
+   WeftDB for time series, join in application code. No cross-store transactions;
+   write partial-failure handling is Tang's responsibility.
+
+4. **Adopt WeftDB now; defer Turso until vector search is built.** WeftDB solves an
+   immediate need (weather time series with interpolation, replacing
+   `weather.json`), is low-risk (pure Rust, same org, already pins Turso). Turso's
+   value is vector search, which only matters when Phase 19's vector index is built.
+   The feed store stays on `rusqlite` until Phase 21 consolidation.
+
+5. **Device legs stay user-owned.** No Android build, APK size measurement, or RAM
+   measurement done in this docs-only slice. Listed in the research doc as follow-up
+   items.
+
+## 2026-12-09 — Review-fix round on PR #36 (roadmap/storage-research)
+
+Review verdict was BLOCK with two P0 findings and one P1. Fixes applied to
+`docs/turso-weftdb.md` only:
+
+1. **P0-1: Invented MATCH operator syntax replaced.** The doc showed
+   `WHERE v MATCH vector(...)` which does not exist in libSQL. Fixed to use the
+   real `vector_top_k('users_idx', ?, ?)` table-valued function, confirmed from
+   vectorvtab.c:239 (`sqlite3_declare_vtab`) and integration_tests.rs:843
+   (`SELECT * FROM vector_top_k('users_idx', ?, ?)`). The `distance` column is
+   not in the TVF result schema (only `id`), so the example and surrounding
+   prose were updated to remove the computed-distance reference.
+
+2. **P0-2: Wrong sqlean-extensions feature description corrected.** The doc
+   claimed `sqlean-extensions` pulls in `tantivy` + `zstd-sys` for full-text
+   search. False — verified from `libsql-ffi/Cargo.toml`: it pulls sqlean
+   extension crates (uuid, crypto, fuzzy, math, stats, text, regexp). All six
+   occurrences of the wrong description across the doc were fixed, including
+   the license audit table, APK size section, Android build path, WeftDB's use
+   of Turso subsection, and pre-1.0 stability notes.
+
+3. **P1: Uncited claims cited.** Added GitHub commits API URL for last-commit
+   date, GitHub issues search URL for Android CI claim, and clarified crate-vs-
+   repo naming (repo is tursodatabase/libsql; Rust SDK crate is `turso` on
+   crates.io).
+
+## 2026-12-08 — smart-topics-v1 release assets verified host-side (Phase 9 gate prep)
+
+The Phase 9 ground rule ("device-check the real `smart-topics-v1` release download on
+the 10a") had been blocked partly because nobody had confirmed the release is actually
+published and intact. Host-side check of
+`https://github.com/physics515/tang-models/releases/download/smart-topics-v1/`
+(release published 2026-11-28) against every pin on origin/main:
+
+| asset | pinned in | SHA-256 | bytes |
+|---|---|---|---|
+| `tokenizer.json` | `crates/feed/src/smart.rs` | `be50c362…1572037` ✓ matches | 466,247 ✓ |
+| `model_qint8_arm64.onnx` | `crates/feed/src/smart.rs` | `4278337f…1902474` ✓ matches | 23,026,053 ✓ |
+| `model_quint8_avx2.onnx` | `crates/feed/src/smart.rs` | `b941bf19…d218a0fd21`→ full `b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21` ✓ matches | 23,046,789 ✓ |
+| `libonnxruntime.so` | `scripts/run.sh` (`ORT_SHA`) | `999ecfdb…17bd78e` full `999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e` ✓ matches | 18,214,224 ✓ |
+
+All four download from the live release and hash-match their pins; sizes match too.
+What remains for that ground rule is only the device leg — turning Smart topics on (or
+`curl`-ing the URLs) on the 10a — which stays user-owned per the standing no-device-testing
+instruction. Nothing here changes code or ticks any ROADMAP box; the Phase 9 gate note in
+ROADMAP.md now records that only the device download is outstanding.
+
+Side note: the `read-aloud-v1` release also exists (published 2026-12-07); its assets were
+not verified here because the read-aloud pins live in another loop's unmerged work.
+
+## 2026-12-08 — Loop state: two research workers launched; Phase 9 gate prep done
+
+- smart-topics-v1 verified host-side (see entry above and PR #35). The Phase 9 ground
+  rule now has exactly one leg left: the on-device download check, user-owned.
+- Slices in flight, both docs-only, both off origin/main, PRs for user merge:
+  - roadmap/storage-research → docs/turso-weftdb.md (Phase 19 Storage research; brief in
+    .briefs/storage-research.md).
+  - roadmap/model-research → docs/ask-tang-models.md (Phase 19 Models research; brief in
+    .briefs/model-research.md). Deliberately ticks NO ROADMAP box: its measurement legs
+    (tokens/s, RAM on the 10a) are device-bound, so the item is not complete.
+- Judgement call: ran two docs workers concurrently even though both append to
+  ROADMAP.md/DECISIONS.md. Chosen because the roadmap loop should keep both worker slots
+  busy; conflict surface is small (different checkbox lines, EOF appends) and resolution
+  is a rebase commit on whichever branch lands second — allowed under the review rules.
+- Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
+  + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
+  spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
