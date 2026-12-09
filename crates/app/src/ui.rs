@@ -11464,7 +11464,12 @@ impl Render for LauncherView {
         }
         // Prototype: wallpaper raised under the icons (files/emboss).
         if emboss_proto::on() {
-            let (u, o) = self.a11y_tiles();
+            // Only while home itself is the screen showing: a sheet, menu, drawer
+            // or folder over it hides the tiles, so the sheet's shapes go too.
+            let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
+                || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
+                || self.folder_open.is_some() || self.drawer_open();
+            let (u, o) = if covered { (Vec::new(), Vec::new()) } else { self.a11y_tiles() };
             if emboss_proto::update(&u, &o, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
