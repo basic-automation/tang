@@ -301,8 +301,6 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         col = mix(col, col * 0.82, dk);
         col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
         if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
-    } else if (finish_d(p, 5.5, 6.5) < 0.0) {
-        // A card: flat on top, no cup.
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.2 * reach;
@@ -320,7 +318,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let sc = u.shadow / 8.0;
         let idist = key_hard(p + tw * 3.0 * sc * reach) + 10.0 * sc;
         let ish = 1.0 / (1.0 + exp(idist * 1.7 / (2.0 * sc)));
-        col = mix(col, col * 0.8, ish);
+        // (A card has no icon in it: no icon shadow.)
+        if (finish_d(p, 5.5, 6.5) > 0.0) { col = mix(col, col * 0.8, ish); }
     }
     // The command bar is pressed into the paper (the design): shadow inside
     // its lit (top) wall, a highlight along the far (bottom) one.
