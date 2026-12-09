@@ -152,7 +152,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
         col = col * (1.0 - f.a) + f.rgb;
     }
-    return vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
+    // Alpha 0 marks paper: the UI fills alpha in, and the light passes use it.
+    return vec4(clamp(col, vec3(0.0), vec3(1.0)), 0.0);
 }
 
 // How much the paper's light specks lift at p: up to 4x where the light falls.
@@ -161,10 +162,11 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     return 1.0 + 3.0 * s;
 }
 
-// ---- Over the UI: outside light, by surface. (The grain stays on the paper.) ----
-@fragment fn fs_over(v: VO) -> @location(0) vec4<f32> {
+// ---- Over the UI: outside light. The grain stays on the paper. ----
+// Raised icons are glossy (curving at their rims), the command bar is glass,
+// the paper is lustre; text and other UI are left unlit for now.
+@fragment fn fs_gloss(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
-    // The raised shape under p, if any (its top, not its shoulder).
     var d = 1e9;
     var fin = 0.0;
     var c = vec2(0.0);
@@ -178,26 +180,39 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let di = sd_round_rect(p, ci, hi, b.x);
         if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
     }
-    if (d <= 0.0) {
-        // Glossy top: flat in the middle, curving over a rim of a few px so
-        // the edges facing the light catch a bright line.
+    // Only the known shapes for now; text and other UI are left unlit.
+    if (d > 0.0) { return vec4(0.0); }
+    var n = vec3(0.0, 0.0, 1.0);
+    var glass = false;
+    {
+        // A raised tile: flat in the middle, curving over a rim of a few px,
+        // so edges facing the light catch a bright line.
         let e = 1.0;
         let gx = sd_round_rect(p + vec2(e, 0.0), c, hs, rr) - sd_round_rect(p - vec2(e, 0.0), c, hs, rr);
         let gy = sd_round_rect(p + vec2(0.0, e), c, hs, rr) - sd_round_rect(p - vec2(0.0, e), c, hs, rr);
         let out = normalize(vec2(gx, -gy) + vec2(1e-5));          // outward, y up
         let rim = max(4.0, u.band * 0.15);
         let t = clamp(1.0 + d / rim, 0.0, 1.0);
-        let n = normalize(vec3(out * t * t * 2.0, 1.0));
-        let glass = fin > 1.5;
-        let k = select(160.0, 420.0, glass);
-        let peak = select(0.22, 0.34, glass);
-        let s = (spec(p, n, k) * peak + spec(p, n, 12.0) * peak * 0.15) * u.sheen.z / 0.15;
-        return vec4(vec3(s), 0.0);
+        n = normalize(vec3(out * t * t * 2.0, 1.0));
+        glass = fin > 1.5;
     }
-    // Paper and printed ink: satin. The bumps' slopes tilt it.
+    let k = select(160.0, 420.0, glass);
+    let peak = select(0.22, 0.34, glass);
+    let s = (spec(p, n, k) * peak + spec(p, n, 12.0) * peak * 0.15) * u.sheen.z / 0.15;
+    return vec4(vec3(s), 0.0);
+}
+
+// The paper: lustre, tilted by the bumps' slopes.
+@fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
     let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
                  height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
     let n = normalize(vec3(-g.x, g.y, 1.0));
     let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.25;
     return vec4(vec3(s), 0.0);
+}
+
+// Opaque sheet: alpha back to 1 after the light passes have read it.
+@fragment fn fs_fix(v: VO) -> @location(0) vec4<f32> {
+    return vec4(0.0, 0.0, 0.0, 1.0);
 }

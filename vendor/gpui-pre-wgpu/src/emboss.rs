@@ -97,8 +97,14 @@ const MAX_SHAPES: usize = 128;
 
 pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
-    /// Light and grain drawn over the UI (premultiplied over).
-    over: wgpu::RenderPipeline,
+    /// Outside light over the UI, in two passes split by the frame's alpha:
+    /// the paper pass leaves alpha 0 and the UI fills it in (to each glyph's
+    /// edge), so `gloss` lights what the UI drew and `lustre` the paper; then
+    /// `fix` sets alpha back to 1 when the sheet is opaque.
+    gloss: wgpu::RenderPipeline,
+    lustre: wgpu::RenderPipeline,
+    fix: wgpu::RenderPipeline,
+    opaque: bool,
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     shapes: wgpu::Buffer,
@@ -139,14 +145,14 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let over = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("emboss-over"),
+        let mk = |label: &str, entry: &str, blend: Option<wgpu::BlendState>, mask: wgpu::ColorWrites| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(&pl),
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_over"),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+                entry_point: Some(entry),
+                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: mask })],
                 compilation_options: Default::default(),
             }),
             primitive: Default::default(),
@@ -155,12 +161,20 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
+        // Light is added, weighted by the UI's coverage (dst alpha) or its inverse.
+        let add = |f| Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: f, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        });
+        let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
+        let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
+        let fix = mk("emboss-fix", "fs_fix", None, wgpu::ColorWrites::ALPHA);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, over, layout, uniforms, shapes, sampler, tex: None }
+        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -197,6 +211,7 @@ impl Gpu {
         for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0 }, 0.0]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
+        self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
         let u: [f32; 32] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
@@ -218,9 +233,15 @@ impl Gpu {
     /// The light and grain pass, after the UI.
     pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
-        pass.set_pipeline(&self.over);
         pass.set_bind_group(0, bg, &[]);
+        pass.set_pipeline(&self.gloss);
         pass.draw(0..3, 0..1);
+        pass.set_pipeline(&self.lustre);
+        pass.draw(0..3, 0..1);
+        if self.opaque {
+            pass.set_pipeline(&self.fix);
+            pass.draw(0..3, 0..1);
+        }
     }
 }
 
