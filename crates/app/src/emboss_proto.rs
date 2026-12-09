@@ -165,7 +165,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     set_look(Look {
         // Paper lifted, not a hard object: little bending (the grain stays the
         // paper's), soft shading.
-        band: f(30.0), refract: f(0.0), shade: 0.0, shadow: f(8.0),
+        band: f(30.0), refract: f(40.0), shade: 0.0, shadow: f(8.0),
         paper: (paper() || grain()).then_some(base),
         // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
         dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],

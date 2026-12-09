@@ -45,27 +45,17 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
 // key's edge (the point), then a cup dipping ~30% toward the centre, flat at
 // the bottom, and back up to the ridge on the far side.
 fn height(p: vec2<f32>) -> f32 {
-    var h = 0.0;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
-        if (b.z > 2.5) { continue; }           // dock / palette: glass, no height
-        let c = (a.xy + a.zw) * 0.5;
-        let hs = (a.zw - a.xy) * 0.5;
-        let d = sd_round_rect(p, c, hs, b.x);
-        let top = b.y;
-        let inner = max(min(hs.x, hs.y), 1.0);
-        // Faint cup: ~12% down toward the centre, eased in from the rim.
-        let q = clamp(-d / inner, 0.0, 1.0);
-        let h_in = top * (1.0 - 0.12 * q * q * (3.0 - 2.0 * q));
-        // Soft rounded shoulder ~6 dp wide (the design's), no sharp ridge.
-        let reach = u.band * 0.2;
-        let m = clamp(1.0 - max(d, 0.0) / reach, 0.0, 1.0);
-        let h_out = top * m * m * (3.0 - 2.0 * m);
-        let hh = select(h_in, h_out, d > 0.0);
-        h = max(h, hh);
+    // The same merged outline as the shadows and cup (key_d's smooth union),
+    // so the warp bends where they do: a ~6 dp shoulder up to the rim, then
+    // the cup dipping 30% within the rim band and flat across the middle.
+    let d = key_d(p);
+    if (d > 1e8) { return 0.0; }
+    if (d > 0.0) {
+        let m = clamp(1.0 - d / (u.shadow * 0.75), 0.0, 1.0);
+        return m * m * (3.0 - 2.0 * m);
     }
-    return h;
+    let q = clamp(-d / (u.shadow * 0.9), 0.0, 1.0);
+    return 1.0 - 0.3 * q * q * (3.0 - 2.0 * q);
 }
 
 // Signed distance to the nearest key (negative inside one).
@@ -339,7 +329,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     }
     // Debug (files/emboss-debug): flat colours per region.
     if (u.tint.a < 0.0) {
-        var dbg = col * 0.4;
+        var dbg = vec3(0.0);
         if (key_d(p) < 0.0) { dbg = vec3(1.0, 1.0, 0.0); }      // merged keys: yellow
         if (key_hard(p) < 0.0) { dbg = vec3(1.0, 0.0, 0.0); }   // tiles: red
         if (dock_d(p).x < 0.0) { dbg = vec3(0.0, 1.0, 0.0); }   // dock/palette: green
