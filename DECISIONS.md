@@ -369,7 +369,9 @@ on-device/offline chat, embeddings, and retrieval.
    (Oniguruma FFI on native) which is standard FOSS build-from-source.
 
 3. **Thin local provider effort scoped.** If Phase 17 stays with ort or moves to
-   Mummu, Tang needs ~300–600 lines implementing `Transport<Local<Completion>>`.
+   Mummu, Tang needs ~300–600 lines defining a custom completion wire and
+   transport (rig-candle's `Generation` wire is the template; Rig's generic
+   `Local` wire cannot be used for completions — `Completion::Emit = Assembled`).
    If Phase 17 chooses Candle, no thin provider is needed at all — rig-candle's
    `CandleModel::completion()` returns a ready-to-use `Model<Generation, _>`.
 

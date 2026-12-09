@@ -88,7 +88,9 @@ The [`rig-candle`](https://github.com/0xPlaygrounds/rig/tree/main/crates/rig-can
   }
   ```
 - `CandleModel::completion()` returns a `Model<Generation, Self>` — a fully local, in-process
-  model using Rig's own `Local<Completion>`-derived wire.
+  model. It does **not** use Rig's generic `Local` wire: completion events come from the
+  writer's part handles (`Completion::Emit = Assembled`), so rig-candle defines its own
+  `Generation` wire type implementing `Wire` directly and implements `Transport<Generation>`.
 - Dependencies (all FOSS): `candle-core`, `candle-nn`, `candle-transformers` (MIT),
   `safetensors` (Apache-2.0), `tokenizers` (Apache-2.0), `rig-core` with `default-features = false`.
 - Native inference runs on `spawn_blocking` workers, WASM runs synchronously.
@@ -100,18 +102,25 @@ The [`rig-candle`](https://github.com/0xPlaygrounds/rig/tree/main/crates/rig-can
 
 If Tang wants to use its own `ort`/ONNX runtime instead of Candle, it needs to implement:
 
-1. A **wire type** (either reusing `Local<Completion>` or creating a custom one implementing `Wire`):
+1. A **custom wire type implementing `Wire`**. Rig's generic `Local<Op>` pass-through wire
+   cannot be used for completions: it is constrained to `Op: Operation<Emit = Free>`, but
+   `Completion::Emit = Assembled` (rig-core `driver/local.rs` documents this with a
+   `compile_fail` test — "there is no local completion wire"). Follow rig-candle's pattern:
+   define a `Generation`-style wire struct implementing `Wire` directly.
    - Wire trait requires: `encode()`, `decoder()`, `describe()`, types for `Payload`, `Frame`, `Event`, `Decoder`, `Reassembler`.
-2. A **transport** implementing `Transport<YourWire>`:
+2. A **transport** implementing `Transport<YourWire>` (exactly what rig-candle does with
+   `impl Transport<Generation> for CandleModel`):
    - `fn send(&self, dial: P::Dial, exchange: Exchange) -> Opening<P::Down, P::Up, P::Lane, P::Mode>`
-   - The `Local<Op>` wire makes this straightforward: the payload IS the request.
-3. Optionally, an **embedding transport** implementing `Transport<Local<EmbeddingOp>>`:
-   - Even simpler: `Local<Embedding>` wire exists, just needs a transport.
+3. Optionally, an **embedding transport** implementing `Transport<Local<Embedding>>`:
+   - Even simpler here — unlike completion, `Embedding::Emit = Free`, so Rig's built-in
+     `Local<Embedding>` wire works as-is; it just needs a transport.
 
 **Difficulty estimate: moderate (~300–600 lines)**
-- An ort wrapper that takes `CompletionRequest` → runs inference via ort → yields `Step::Event`/`Step::End`
-  is a single-file transport implementation.
-- The Rig team has done the hard work: the `Local<Op>` wire, `Step` enum, and decoder all exist.
+- A custom chat wire + transport that takes a completion request → runs inference via ort →
+  yields the wire's frame events is essentially one module of glue code.
+- The Rig team has done most of the hard work: the `Wire`/`Transport` traits, driver,
+  decoder plumbing all exist, and rig-candle's `Generation` wire + `Transport<Generation>`
+  implementation is a working template to copy.
 - Tang's actual work is wiring ort's outputs into Rig's completion response types.
 
 ## 3. Retrieval / embedding support
@@ -156,7 +165,7 @@ No network calls required.
 
 Tang's `ort` int8 embeddings can plug in via:
 
-1. Implement `Transport<Local<EmbeddingOp>>` — a thin type wrapping the ort model,
+1. Implement `Transport<Local<Embedding>>` — a thin type wrapping the ort model,
    converting its outputs to `Vec<f64>` embeddings.
 2. Use `DynModel<EmbeddingOp>::from_model(transport)` to get an embedder.
 3. Feed it to `EmbeddingsBuilder` for batch embedding.
@@ -308,15 +317,15 @@ For the **chat model** (Phase 19's instruct model, 1–4 B quantised):
 | Approach | Effort estimate | Notes |
 |---|---|---|
 | **Use rig-candle** (Candle-based) | ~1 hour integration | `CandleModel::from_gguf(data).completion()` → immediately usable `Model<Generation, CandleModel>`. Tang just needs to supply the GGUF/safetensors bytes. No glue code. |
-| **Write ort transport** (if Phase 17 moves to Mummu) | ~300–600 lines | Implement `Transport<Local<Completion>>` wrapping ort inference. `Local<Completion>` wire exists, just needs a transport. Single-file effort. |
-| **Write Mummu transport** (Phase 17's model runtime) | Similar to ort | Same pattern: implement `Transport<Local<Completion>>` for Mummu's model type. |
+| **Write ort transport** (if Phase 17 moves to Mummu) | ~300–600 lines | Define a custom completion wire implementing `Wire` (`Local<Completion>` does not exist — see above), then `Transport<YourWire>` wrapping ort inference. rig-candle's `Generation` is the template. Single-module effort. |
+| **Write Mummu transport** (Phase 17's model runtime) | Similar to ort | Same pattern: custom completion wire + `Transport<YourWire>` for Mummu's model type. |
 
 For **embeddings** (Phase 19's smart-topics ONNX model or whichever embedder):
 
 | Approach | Effort estimate | Notes |
 |---|---|---|
-| **Use rig-candle** (if embedding model is Candle-compatible) | ~1 hour | Same `Local<EmbeddingOp>` path |
-| **Write ort embedding transport** | ~150–300 lines | Implement `Transport<Local<EmbeddingOp>>`. Even simpler than chat because embeddings are stateless unary operations. |
+| **Use rig-candle** (if embedding model is Candle-compatible) | ~1 hour | Same `Local<Embedding>` path |
+| **Write ort embedding transport** | ~150–300 lines | Implement `Transport<Local<Embedding>>` — rig's built-in `Local` wire works for embeddings (`Embedding::Emit = Free`). Even simpler than chat because embeddings are stateless unary operations. |
 
 ### The key design decision
 
@@ -330,9 +339,11 @@ rig-candle is already the integrated local inference layer. Tang would:
 
 **If Phase 17 stays with ort or moves to Mummu → a thin provider is needed.**
 The effort is moderate (300–600 lines for chat, 150–300 lines for embeddings).
-The `Local<Op>` wire + `Transport` trait make this straightforward: you implement
-`Transport<Local<Completion>>` by running the ort/Mummu model and returning
-`Step::Event` / `Step::End` frames.
+The `Wire` + `Transport` traits make this straightforward: for chat you define a custom
+completion wire (rig-candle's `Generation` is the template — Rig's generic `Local` wire is
+not usable for completions) and implement `Transport<YourWire>` by running the ort/Mummu
+model and emitting its frames; for embeddings Rig's built-in `Local<Embedding>` wire works
+as-is.
 
 ### Other risks
 
