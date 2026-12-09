@@ -74,7 +74,7 @@ fn oklab_l(rgb: [f32; 3]) -> f32 {
 /// Lightness step of the paper specks (OKLab L), as in the design mock.
 const GRAIN: f32 = 0.010;
 /// Over a photo the specks compete with its own detail: a stronger step.
-const GRAIN_PHOTO: f32 = 0.025;
+const GRAIN_PHOTO: f32 = 0.017;
 
 fn srgb_to_lin(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
 fn lin_to_srgb(c: f32) -> f32 { if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
