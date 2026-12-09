@@ -17,11 +17,15 @@ pub fn on() -> bool {
 fn load_wallpaper() {
     let dir = tang_android_bridge::actions::files_dir();
     let p = dir.join("emboss-wall");
-    if !tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()) {
-        log::error!("emboss: no wallpaper image (live wallpaper or no access)");
-        return;
-    }
-    let Ok(bytes) = std::fs::read(&p) else { return };
+    // The system wallpaper needs storage access Tang doesn't hold; fall back to
+    // the Tang theme's own wallpaper from the APK.
+    let bytes = if tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()) {
+        std::fs::read(&p).ok()
+    } else {
+        log::warn!("emboss: system wallpaper unreadable; using the Tang bundle's");
+        tang_android_bridge::theme::asset_bytes("bundles/tang/1.webp").map_err(|e| log::error!("emboss: asset: {e}")).ok()
+    };
+    let Some(bytes) = bytes else { return };
     match tang_android_bridge::theme::decode_argb(&bytes) {
         Ok((w, h, argb)) => {
             let mut rgba = Vec::with_capacity(argb.len() * 4);

@@ -6242,6 +6242,7 @@ dependencies = [
  "android-activity",
  "gpui-mobile",
  "gpui-pre",
+ "gpui-pre-wgpu",
  "image",
  "libc",
  "log",
