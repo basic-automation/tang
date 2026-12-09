@@ -23,7 +23,12 @@ fn load_wallpaper() {
         std::fs::read(&p).ok()
     } else {
         log::warn!("emboss: system wallpaper unreadable; using the Tang bundle's");
-        tang_android_bridge::theme::asset_bytes("bundles/tang/1.webp").map_err(|e| log::error!("emboss: asset: {e}")).ok()
+        {
+            // files/emboss may name the APK wallpaper to use (e.g. bundles/craft/1.webp).
+            let named = std::fs::read_to_string(dir.join("emboss")).unwrap_or_default();
+            let named = named.trim();
+            tang_android_bridge::theme::asset_bytes(if named.is_empty() { "bundles/tang/1.webp" } else { named })
+        }.map_err(|e| log::error!("emboss: asset: {e}")).ok()
     };
     let Some(bytes) = bytes else { return };
     match tang_android_bridge::theme::decode_argb(&bytes) {
