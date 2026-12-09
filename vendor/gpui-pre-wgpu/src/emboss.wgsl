@@ -334,6 +334,15 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             col = glass_body(p, pd, grad_n(pg), tw, sc);
         }
     }
+    // Debug (files/emboss-debug): flat colours per region.
+    if (u.tint.a < 0.0) {
+        var dbg = col * 0.4;
+        if (key_d(p) < 0.0) { dbg = vec3(1.0, 1.0, 0.0); }      // merged keys: yellow
+        if (key_hard(p) < 0.0) { dbg = vec3(1.0, 0.0, 0.0); }   // tiles: red
+        if (dock_d(p).x < 0.0) { dbg = vec3(0.0, 1.0, 0.0); }   // dock/palette: green
+        if (panel_d(p) < 0.0) { dbg = vec3(0.0, 0.0, 1.0); }    // panels: blue
+        return vec4(dbg, 0.0);
+    }
     // Alpha 0 marks paper: the UI fills alpha in, and the light passes use it.
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 0.0);
 }
