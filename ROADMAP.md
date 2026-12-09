@@ -352,7 +352,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 ## Phase 16 — Weather radar page
 **Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
 
-**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop. Not yet on the phone; no base map; keyed sources untested live.
+**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop with a themed base map (coastlines, borders, hillshade, roads, place labels). Not yet on the phone; keyed sources untested live.
 
 **Research (do first)**
 - [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
@@ -365,7 +365,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
 - [x] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial) — 2026-12-09: the ⋮ "Radar sources" sheet already carried both key fields and Save (38c0a51, budgets/reset days from d0dce1d); this adds the missing RainViewer non-commercial licence note to the sheet
-- [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
+- [x] Map base layer under the radar, drawn in the theme colours and readable in light and dark. — 2026-12-09: verified host-side against basemap.rs, streets.rs, terrain.rs, radar_view.rs; coastlines/borders/hillshade/roads derive their ink from the theme's text colour (rgb3(th.text()), radar_view.rs:415) via Style::themed(ink), water from the theme's cyan palette entry (radar_view.rs:417); no hard-coded light/dark constants; full stack drawn (lined coasts/borders, hillshade, water, rivers, roads, place labels) composited under the radar data. Remaining: on-device eyeball check (10a).
 
 **Build**
 - [x] `radar` page type: add it from home edit; zoom per page id

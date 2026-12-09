@@ -604,6 +604,25 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
   + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
   spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
 
+## 2026-12-09 — Phase 16 map base layer item checked and ticked (roadmap/basemap-verify)
+
+1. **ROADMAP Phase 16 "Map base layer under the radar" checkbox ticked.** The item was
+   effectively delivered by 38c0a51 (bundled Natural Earth lines in theme colours)
+   + 25457be (hillshade, roads, water, rivers, place labels). Host-side code audit
+   confirms every colour in the base map chain derives from the theme's text colour
+   via `rgb3(th.text())` → `Style::themed(ink)` for basemap lines; road alphas are
+   class-specific multipliers on the same ink; hillshade uses ink at up to 120 alpha;
+   water uses the theme's cyan palette. No hard-coded light/dark constants anywhere.
+   The full composition (terrain hillshade → water/rivers → roads → coast/borders →
+   place labels) sits on `t.bg()`, so it reads in both light and dark themes.
+2. **ROADMAP status line updated** from "no base map" to "with a themed base map
+   (coastlines, borders, hillshade, roads, place labels)".
+3. **Remaining: on-device eyeball check on the 10a.** The item is ticked with host
+   evidence; a device leg confirming the rasterised result reads correctly in both
+   themes the user actually uses remains gated on device testing.
+4. **No code changes.** All edits are to ROADMAP.md (ticked checkbox + status line)
+   and DECISIONS.md (this section).
+
 ## 2026-12-09 — Phase 17 "Spike Rig" box ticked from merged research (roadmap/rig-spike-note)
 
 docs/rig-on-device.md (PR #37, merged d97141684) fully answers the spike's questions: what rig-core gives an offline app (completion/embedding traits, agent loop, vector-store abstraction), what it pulls in (MIT; no tokio/reqwest/sqlite by default; rig-candle for local Candle inference; thin custom Wire+Transport ~300–600 lines if Tang keeps its ort path), and that none of the described integration paths calls a network service. The host-side leg is therefore complete on documentation alone; no code or device work is needed for this box. Remaining Phase 17 items (Mummu spike on the 10a, measurements, decide-and-record) stay unchecked — they need a device or both spikes.
