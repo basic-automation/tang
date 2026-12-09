@@ -90,7 +90,7 @@ fn key_d(p: vec2<f32>) -> f32 {
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
         let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
-        let kk = u.shadow * 1.5;
+        let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
         let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
         d = mix(d, di, hh) - kk * hh * (1.0 - hh);
     }
@@ -235,10 +235,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     let off = u.shadow * 0.75;
     let sig = u.shadow * 0.75;
     let kd = key_d(p);
-    // Shadows and glow come off the merged shape (neighbours flow together,
-    // the saddle between them catches the upper tile's shadow); the cup is
-    // only inside each tile itself.
-    if (key_hard(p) > 0.0) {
+    // Shadows, glow and the cup's rim all follow the merged outline, so close
+    // tiles read as one raised shape.
+    if (kd > 0.0) {
         let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
         let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
         // A small even halo so the tile's edge shows on the lit side too
@@ -251,8 +250,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.3;
         let isg = u.shadow * 0.35;
-        let di = 1.0 / (1.0 + exp(-key_hard(p - tw * io) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-key_hard(p + tw * io) * 1.7 / isg));
+        let di = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
         col = mix(col, col * 0.84, di);
         col = mix(col, vec3(1.0), li * 0.7);
     }
