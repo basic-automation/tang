@@ -1807,7 +1807,7 @@ impl LauncherView {
         let texts = self.feed.sel_texts.clone();
         let bar_at = sel.as_ref().filter(|s| s.gone.is_none() && s.drag.is_none()).and_then(|s| {
             let (a, b) = s.ordered();
-            let (pa, _) = texts.pos(a)?;
+            let (pa, _) = texts.pos_start(a)?;
             let (pb, lh) = texts.pos(b).unwrap_or((pa, px(24.0)));
             // Above the selection, or under its end handle when that's off the top.
             Some(if f32::from(pa.y) > 160.0 { gpui::point(pa.x, pa.y - px(64.0)) } else { gpui::point(pb.x, pb.y + lh + px(rsel::HANDLE + 8.0)) })
@@ -2038,8 +2038,8 @@ impl LauncherView {
             // Handle tips (bottom-left of each end's glyph), drawn this frame and hit-tested below.
             let tips = sel.as_ref().filter(|s| s.gone.is_none()).map(|s| {
                 let (a, b) = s.ordered();
-                let tip = |e| texts.pos(e).map(|(p, lh)| point(p.x, p.y + lh));
-                (tip(a), tip(b), s.a <= s.b)
+                let tip = |r: Option<(gpui::Point<gpui::Pixels>, gpui::Pixels)>| r.map(|(p, lh)| point(p.x, p.y + lh));
+                (tip(texts.pos_start(a)), tip(texts.pos(b)), s.a <= s.b)
             });
             if let (Some(s), Some((ta, tb, _))) = (&sel, tips) {
                 let _ = s;
@@ -2064,11 +2064,11 @@ impl LauncherView {
                         TouchPhase::Started => {
                             let Some((k, i)) = tx.hit(p).filter(|_| tx.inside(p)) else { return };
                             let w = rsel::word_at(&tx.text(k).unwrap_or_default(), i);
-                            v.feed.sel = Some(ReadSel { a: (k, w.start), b: (k, w.end), at: Instant::now(), gone: None, drag: Some(true) });
+                            v.feed.sel = Some(ReadSel { a: (k, w.start), b: (k, w.end), at: Instant::now(), gone: None, drag: Some(true), word: ((k, w.start), (k, w.end)) });
                         }
                         TouchPhase::Moved => {
                             let Some(s) = v.feed.sel.as_mut().filter(|s| s.drag == Some(true) && s.gone.is_none()) else { return };
-                            if let Some(e2) = tx.hit(p) { s.b = e2 }
+                            if let Some(e2) = tx.hit(p) { s.extend_word(e2) }
                         }
                         _ => { if let Some(s) = v.feed.sel.as_mut() { if s.drag.is_none() { return } s.drag = None } }
                     }

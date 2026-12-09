@@ -23,9 +23,16 @@ pub(super) struct ReadSel {
     pub gone: Option<Instant>,
     /// The end being dragged: false = `a` (start handle), true = `b` (long-press drag / end handle).
     pub drag: Option<bool>,
+    /// The long-pressed word: dragging on grows the selection from it, never shrinks it inside it.
+    pub word: (End, End),
 }
 
 impl ReadSel {
+    /// Long-press drag reached `h`: the word stays selected, the far end follows the finger.
+    pub fn extend_word(&mut self, h: End) {
+        let (w0, w1) = self.word;
+        if h < w0 { self.a = w1; self.b = h } else { self.a = w0; self.b = h.max(w1) }
+    }
     pub fn ordered(&self) -> (End, End) {
         if self.a <= self.b { (self.a, self.b) } else { (self.b, self.a) }
     }
@@ -89,6 +96,16 @@ impl Texts {
         let ix = ix.min(text.len());
         let p = l.position_for_index(ix).or_else(|| l.position_for_index(ix.saturating_sub(1)))?;
         Some((p, l.line_height()))
+    }
+    /// Like `pos`, but a start that falls on a wrap sits at the head of the next line, not
+    /// the tail of the one before it.
+    pub fn pos_start(&self, (key, ix): End) -> Option<(Point<Pixels>, Pixels)> {
+        let (p, lh) = self.pos((key, ix))?;
+        let v = self.0.borrow();
+        let (_, l, text) = v.iter().find(|(k, _, _)| *k == key)?;
+        let next = text[ix.min(text.len())..].chars().next().map(|c| ix + c.len_utf8())?;
+        let q = l.position_for_index(next)?;
+        Some(if q.y > p.y { (point(Self::bounds(l)?.left(), q.y), lh) } else { (p, lh) })
     }
     pub fn text(&self, key: usize) -> Option<String> {
         self.0.borrow().iter().find(|(k, _, _)| *k == key).map(|(_, _, t)| t.clone())
@@ -173,7 +190,7 @@ mod tests {
 
     #[test]
     fn ranges_across_texts() {
-        let s = ReadSel { a: (3, 5), b: (1, 2), at: Instant::now(), gone: None, drag: None };
+        let s = ReadSel { a: (3, 5), b: (1, 2), at: Instant::now(), gone: None, drag: None, word: ((0, 0), (0, 0)) };
         assert_eq!(s.range_in(1, 10), Some(2..10));
         assert_eq!(s.range_in(2, 7), Some(0..7));
         assert_eq!(s.range_in(3, 10), Some(0..5));
