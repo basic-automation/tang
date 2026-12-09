@@ -193,7 +193,14 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
             ib = Some(ib.map_or(r, |b| [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])]));
         }
     }
-    let shapes = under.iter().chain(over).filter_map(|n| {
+    // One shape per tile: a just-moved icon can leave a second, larger anchor
+    // (its landing) for the same app; keep the smallest.
+    let mut best: std::collections::HashMap<&str, f32> = std::collections::HashMap::new();
+    for n in under.iter().chain(over).filter(|n| n.key.starts_with("tile/")) {
+        let w = n.rect[2];
+        best.entry(n.key.as_str()).and_modify(|b| *b = b.min(w)).or_insert(w);
+    }
+    let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5)).filter_map(|n| {
         if n.key.starts_with("dock-face/") { return None; }
         let [x, y, w, h] = n.rect;
         let face = n.key.starts_with("folder-face/");
