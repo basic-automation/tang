@@ -444,3 +444,34 @@ on-device/offline chat, embeddings, and retrieval.
 
 6. **Device legs stay user-owned.** No on-device model downloads, Android build
    verification, or performance benchmarks were done in this docs-only slice.
+
+## 2026-12-08 — Storage research: Turso + WeftDB (roadmap/storage-research)
+
+Phase 19 storage research: evaluate Turso (libSQL, MIT, the Rust SQLite rewrite with
+vector search) for documents/memories/vectors and WeftDB (MIT OR Apache-2.0,
+basic-automation) for time-series weather and call history.
+
+1. **Turso vector search confirmed working in embedded mode.** The C source
+   (`vectorvtab.c`, `vectorfloat32.c`) and a 10,000-op Rust integration test prove
+   vector search works in `:memory:` / local mode — no server required. Risk:
+   pre-1.0 (`0.9.0-pre.9`) with recent vector-index shadow-table bug (#2363, fixed
+   2026-12-07). Android build via `cc` + `cargo-ndk` follows the same path as
+   `rusqlite`'s bundled SQLite — no blockers found.
+
+2. **WeftDB is a pure-Rust library usable in-process.** Not just a server — Tang
+   calls `Database::new()` directly. Already depends on Turso 0.8 with
+   `default-features=false`. Active development (commits as recent as 2026-12-09).
+
+3. **Two-store query pattern: Rust joins.** Query Turso for documents/vectors, query
+   WeftDB for time series, join in application code. No cross-store transactions;
+   write partial-failure handling is Tang's responsibility.
+
+4. **Adopt WeftDB now; defer Turso until vector search is built.** WeftDB solves an
+   immediate need (weather time series with interpolation, replacing
+   `weather.json`), is low-risk (pure Rust, same org, already pins Turso). Turso's
+   value is vector search, which only matters when Phase 19's vector index is built.
+   The feed store stays on `rusqlite` until Phase 21 consolidation.
+
+5. **Device legs stay user-owned.** No Android build, APK size measurement, or RAM
+   measurement done in this docs-only slice. Listed in the research doc as follow-up
+   items.
