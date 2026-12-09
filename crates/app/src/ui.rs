@@ -824,7 +824,7 @@ struct LauncherView {
     /// Live folder face bounds by folder id (grid and dock tiles).
     folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     /// Folder faces painted last frame (taken each frame for the v2 paper shader).
-    folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
     /// The dock's box painted last frame (the v2 glass dock).
     dock_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
@@ -3165,7 +3165,7 @@ impl LauncherView {
                 div().relative().size(px(icon)).flex_none()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
                         faces.0.borrow_mut().insert(faces.1.clone(), b);
-                        if !in_dock { faces.2.borrow_mut().push(b); }
+                        faces.2.borrow_mut().push((b, in_dock));
                     }).absolute().inset_0())
                     .child(
                         // Folder shapes match icon shapes: a 2 px outline in
@@ -3982,7 +3982,7 @@ impl LauncherView {
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let dock_seen = self.dock_painted.clone();
-        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
+        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px(px(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 28.0 } else { 12.0 })).gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
         // The dock is a small grid: every item keeps its slot (Launcher3 hotseat).
         // Its moves FLIP like home's; rows are fed top-down (visual order).
         let (dipr, drows) = (dock.icons_per_row.max(1), dock.rows.max(1));
@@ -7710,6 +7710,13 @@ impl LauncherView {
                     actions::open_wallpaper();
                     cx.notify();
                 })).into_any_element()));
+                // v2 paper look only: photo or a solid colour behind home.
+                if let Some(bgi) = emboss_proto::background() {
+                    kids.push((Some("set-background"), self.settings_row(t, "set-background", desc("set-background"), SetTrail::Value(emboss_proto::BACKGROUNDS[bgi].0.to_string()), ex).on_click(cx.listener(move |_v, _, _w, cx| {
+                        emboss_proto::set_background(bgi + 1);
+                        cx.notify();
+                    })).into_any_element()));
+                }
                 let shape = tang_theme::bundle::IconShape::from_index(prefs.icon_shape).name();
                 kids.push((Some("set-shape"), self.settings_row(t, "set-shape", shape.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.shape_picker = true;
@@ -11484,8 +11491,8 @@ impl Render for LauncherView {
             // each painted folder's face box instead.
             let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
             let dock_b = self.dock_painted.take().filter(|_| !covered);
-            for (id, b) in painted.iter().enumerate().filter(|_| !covered) {
-                u.push(tang_core::a11y::Node { key: format!("folder-face/{id}"), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
+            for (id, (b, d)) in painted.iter().enumerate().filter(|_| !covered) {
+                u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
             }
             if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }

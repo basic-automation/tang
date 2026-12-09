@@ -21,6 +21,30 @@ fn on_flag() -> bool {
 }
 
 /// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
+/// The home background choices: (label, flag file contents).
+pub const BACKGROUNDS: [(&str, &str); 4] = [
+    ("Photo", "grain"),
+    ("Tang Light", "paper #F5F2E8"),
+    ("Tang Dark", "paper #1F2518"),
+    ("Theme colour", "paper"),
+];
+
+/// Which of [`BACKGROUNDS`] is on (None: the paper look is off).
+pub fn background() -> Option<usize> {
+    let t = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok()?;
+    let t = t.trim();
+    Some(BACKGROUNDS.iter().position(|(_, f)| f.eq_ignore_ascii_case(t)).unwrap_or(if t.starts_with("paper") { 3 } else { 0 }))
+}
+
+/// Switch the background to [`BACKGROUNDS`]`[i]` and reload the photo.
+pub fn set_background(i: usize) {
+    let path = tang_android_bridge::actions::files_dir().join("emboss");
+    if let Err(e) = std::fs::write(&path, BACKGROUNDS[i % BACKGROUNDS.len()].1) {
+        log::warn!("background: {e}");
+    }
+    reload();
+}
+
 fn paper() -> bool {
     std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim().starts_with("paper"))
 }
@@ -156,7 +180,21 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, s: f32, bg:
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
     });
     tang_ui::PAPER_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Dock icons' boxes (tiles: the sticker less its shadow room; folders: faces).
+    let mut ib: Option<[f32; 4]> = None;
+    if let Some([dx, dy, dw, dh]) = dock {
+        for n in under.iter().chain(over) {
+            let [x, y, w, h] = n.rect;
+            let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+            if !(cx > dx && cx < dx + dw && cy > dy && cy < dy + dh) { continue; }
+            let r = if n.key.starts_with("dock-face/") { [x, y, x + w, y + h] }
+                else if n.key.starts_with("tile/") && (36.0..=76.0).contains(&w) { let sh = tang_ui::icon::motion::SHADOW; [x, y, x + w - sh, y + h - sh] }
+                else { continue };
+            ib = Some(ib.map_or(r, |b| [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])]));
+        }
+    }
     let shapes = under.iter().chain(over).filter_map(|n| {
+        if n.key.starts_with("dock-face/") { return None; }
         let [x, y, w, h] = n.rect;
         let face = n.key.starts_with("folder-face/");
         // Dock icons sit on the glass, not raised.
@@ -180,8 +218,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, s: f32, bg:
     // half its height up to 39 dp.
     let mut shapes = shapes;
     if let Some([x, y, w, h]) = dock {
+        // Sides: 12 dp in from the screen (the icons sit 28 dp in). Height: the
+        // icons, centred, with 12 dp above and below.
         let (x0, x1) = (x + 12.0, x + w - 12.0);
-        let (y0, y1) = (y + 4.0, y + h - 2.0);
+        let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
         shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(((y1 - y0) * 0.5).min(39.0)), height: 0.0, finish: Finish::Dock });
     }
     set_shapes(shapes)

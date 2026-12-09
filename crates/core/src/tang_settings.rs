@@ -177,6 +177,7 @@ pub const ROWS: &[Row] = &[
     r("set-theme", Section::Look, "Theme", "Wallpaper, colours, icon style and shape", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "stone", "wood", "steel", "craft", "tang"]),
     r("set-dark", Section::Look, "Dark mode", "Light or dark colours for this theme; a new wallpaper never flips it", &["dark mode", "light mode", "dark", "light", "night", "mode"]),
     r("set-wallpaper", Section::Look, "Wallpaper", "Opens the system wallpaper picker", &["wallpaper", "background", "picture"]),
+    r("set-background", Section::Look, "Background", "Your wallpaper photo, or a solid colour (tap to change)", &["background", "colour", "color", "solid", "paper", "wallpaper"]),
     r("set-icons", Section::Look, "Icon style", "Original, tinted, or an icon pack", &["icons", "icon pack", "tinted", "original"]),
     r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop", "bevel", "notch", "scoop", "leaf"]),
     r("set-workspaces", Section::Workspaces, "Edit workspaces", "Add, rename and reorder workspaces and pages", &["workspaces", "pages", "spaces", "ws"]),
