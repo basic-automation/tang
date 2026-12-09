@@ -1,0 +1,27 @@
+[package]
+name = "tang-smart"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Model-agnostic smart-topics core: WordPiece tokenizer, Embedder trait, pooling, download/verify, and ONNX Runtime wrapper."
+
+[dependencies]
+sha2 = "0.10"
+serde_json = "1"
+unicode-normalization = "0.1"
+ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
+
+[features]
+ort = ["dep:ort"]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["download-binaries", "std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic", "std", "xnnpack"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

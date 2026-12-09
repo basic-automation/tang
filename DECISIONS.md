@@ -603,3 +603,11 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
 - Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
   + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
   spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
+
+## 2026-12-09 — crates/smart extraction (roadmap/smart-extraction)
+
+- **What moved:** WordPiece tokenizer, `batch`/`pool`, trait Embedder, `dot` + generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, `OrtEmbedder` (`smart_ort.rs`, feature `ort`).
+- **What feed kept:** `text_of(Entry)`, `key(Entry)`, `vectors` table, `embed_pending`, `remove(feed_dir, store)`, `similar(Entry)`, `topics`.
+- **Test gate result:** `cargo test -p tang-feed -j 4` — 4/4 smart tests passed, 25/25 feed tests passed, `crates/feed/tests/smart.rs` unchanged.
+- **Compilation:** `cargo check -p tang-smart --all-features` and `cargo check -p tang-feed --features ort` both clean.
+- **ROADMAP.md:** line 139 ticked `[x]`.
