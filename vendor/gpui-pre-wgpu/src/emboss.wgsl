@@ -39,9 +39,11 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Height of the sheet at p: a rounded dome under each shape. It starts rising
-// well outside the edge with a long soft foot, and curves all the way up to a
-// round top near the centre: no rim, no flat plateau (user sketch, 2026-12-09).
+// Height of the sheet at p: a latex sheet pushed up from underneath by a
+// keycap (user, 2026-12-09). On top the sheet takes the key's shape, dished a
+// little toward the centre; over the key's edge it rounds tightly; beyond it
+// falls like a stretched membrane, steep by the key and easing out into a
+// long flat tail (log falloff, as a membrane held up over a ring does).
 fn height(p: vec2<f32>) -> f32 {
     var h = 0.0;
     for (var i = 0u; i < u.count; i = i + 1u) {
@@ -50,11 +52,22 @@ fn height(p: vec2<f32>) -> f32 {
         let c = (a.xy + a.zw) * 0.5;
         let hs = (a.zw - a.xy) * 0.5;
         let d = sd_round_rect(p, c, hs, b.x);
-        let foot = u.band * 1.3;                  // outside the edge
-        let inner = min(hs.x, hs.y) * 0.9;        // up to near the centre
-        let x = clamp((foot - d) / (foot + inner), 0.0, 1.0);
-        let e = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);   // smootherstep
-        h = max(h, b.y * e);
+        let top = b.y;
+        let inner = max(min(hs.x, hs.y), 1.0);
+        // Cupped top: highest at the rim, ~8% lower at the centre.
+        let q = clamp(-d / inner, 0.0, 1.0);
+        let h_in = top * (1.0 - 0.08 * q * q * (3.0 - 2.0 * q));
+        // Membrane outside: 1 at the edge, 0 at the foot.
+        let a0 = u.band * 0.25;                  // how sharply it leaves the edge
+        let reach = u.band * 2.0;                // where it meets the floor
+        let m = 1.0 - log(1.0 + max(d, 0.0) / a0) / log(1.0 + reach / a0);
+        // Squared so it meets the floor flat (no ring at the foot).
+        let mc = clamp(m, 0.0, 1.0);
+        let h_out = top * mc * mc;
+        // Round the crease over the key's edge a little.
+        let re = max(2.0, u.band * 0.08);
+        let hh = mix(h_in, h_out, smoothstep(-re, re, d));
+        h = max(h, hh);
     }
     return h;
 }
