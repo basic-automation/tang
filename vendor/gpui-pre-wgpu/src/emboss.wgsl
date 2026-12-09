@@ -329,8 +329,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let sc = u.shadow / 8.0;
         let bi = 1.0 / (1.0 + exp(-finish_d(p + tw * 3.0 * sc, 1.5, 2.5) * 1.7 / (3.0 * sc)));
         let bl = 1.0 / (1.0 + exp(-finish_d(p - tw * 2.0 * sc, 1.5, 2.5) * 1.7 / (2.0 * sc)));
-        col = mix(col, col * 0.86, bi);
-        col = mix(col, vec3(1.0), bl * 0.35);
+        col = mix(col, col * 0.8, bi);
+        col = mix(col, vec3(1.0), bl * 0.5);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.

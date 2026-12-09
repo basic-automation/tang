@@ -832,6 +832,8 @@ struct LauncherView {
     folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
     /// The command bar's body this frame (window dp), for the paper shader.
     cmd_rect: std::cell::Cell<Option<[f32; 4]>>,
+    /// The lowdown card's bounds this frame (paper look), for the shader.
+    lowdown_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Home's raised tiles, kept while a folder is open over them.
     home_tiles_cache: std::cell::RefCell<(Vec<tang_core::a11y::Node>, Vec<tang_core::a11y::Node>)>,
     /// The dock's box painted last frame (the v2 glass dock).
@@ -1252,6 +1254,7 @@ impl LauncherView {
             folder_faces: Default::default(),
             folder_faces_painted: Default::default(),
             home_tiles_cache: Default::default(),
+            lowdown_painted: Default::default(),
             cmd_rect: Default::default(),
             dock_painted: Default::default(),
             folder_label_painted: Default::default(),
@@ -4566,6 +4569,43 @@ impl LauncherView {
         let ring = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
         let on = ring > 0.0;
         let lv_l2 = self.tog(83, 0, !g.details.is_empty()).clamp(0.0, 1.0);
+        if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+            // v2 design: a compact raised card hugging its content — a small
+            // LOWDOWN label, the lines, an accent dot on the right.
+            let seen = self.lowdown_painted.clone();
+            let ink = tang_ui::wall_text_pair(t.text(), t.bg()).0;
+            let card = div()
+                .relative()
+                .w_full()
+                .px(px(20.0))
+                .py(px(16.0))
+                .pr(px(56.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0())
+                .child(div().ty(Type::Label).text_color(ca(ink, 0xa0)).font_weight(gpui::FontWeight::BOLD).child("LOWDOWN"))
+                .child(line1)
+                .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2 * 0.75)))
+                .child(div().absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().child(div().size(px(32.0)).rounded(px(16.0)).bg(c(t.accent()))));
+            return div()
+                .relative()
+                .top(px(8.0 * (1.0 - first)))
+                .opacity(first)
+                .flex_none()
+                .w(px(slot_w))
+                .px(px(4.0))
+                .h(px(slot_h))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .justify_start()
+                .pt(px(4.0))
+                .when(on, |d| d.rounded(px(20.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
+                .child(press)
+                .child(card)
+                .into_any_element();
+        }
         div()
             .relative()
             .top(px(8.0 * (1.0 - first)))
@@ -11578,7 +11618,7 @@ impl Render for LauncherView {
                 }
                 Some(arcs)
             })().unwrap_or_default();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:lowdown")).map(|(_, r)| [r[0], r[1] + 4.0, r[2], r[3] - 8.0])).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
