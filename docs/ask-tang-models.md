@@ -69,7 +69,7 @@ Licence note: F-Droid accepts MIT, Apache-2.0, BSD, etc. **Model weights licence
 
 | Model | Params | Q4_K_M size | Licence | GGUF? | ONNX? | Android status | Reported tokens/s (phone CPU) | Notes |
 |---|---|---|---|---|---|---|---|---|
-| **Qwen2.5-1.5B-Instruct** | 1.5B | ~0.9 GB | Apache-2.0 | ✅ [huggingface](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | ❌ No official ONNX | llama.cpp via JNI or `llama-android` | ~15–25 tok/s on 8-core (A-series) [unverified] | Strong instruct; good English + code; Apache-2.0 is cleanest licence. |
+| **Qwen2.5-1.5B-Instruct** | 1.5B | ~1.1 GB | Apache-2.0 | ✅ [huggingface](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | ❌ No official ONNX | llama.cpp via JNI ([Android build docs](https://github.com/ggerganov/llama.cpp/blob/master/docs/android.md)) | ~15–25 tok/s on 8-core (A-series) [unverified] | Strong instruct; good English + code; Apache-2.0 is cleanest licence. |
 | **Qwen2.5-3B-Instruct** | 3B | ~1.8 GB | Apache-2.0 | ✅ | ❌ | Same | ~8–12 tok/s [unverified] | More capable but larger. |
 | **Llama 3.2-1B-Instruct** | 1.1B | ~0.7 GB | Llama Community (permissive, requires attribution) | ✅ [Meta](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct-GGUF) | ❌ | llama.cpp only | ~20–30 tok/s [unverified] | Very small, fast. Licence requires "attribution" — acceptable for F-Droid? Flag for user. |
 | **Llama 3.2-3B-Instruct** | 3.2B | ~1.9 GB | Llama Community | ✅ | ❌ | llama.cpp only | ~8–12 tok/s [unverified] | More capable than 1B. |
@@ -87,7 +87,7 @@ Tang's current stack: ONNX Runtime (`ort`, `load-dynamic`, `libonnxruntime.so` ~
 **llama.cpp path:**
 - Requires a new native C++ dependency (`libllama.so` or similar), built from source for Android arm64.
 - `llama.cpp` code is MIT. [GGUF model support](https://github.com/ggerganov/llama.cpp) is the de facto standard for quantised LLMs.
-- Android integration: `llama-android` wrapper ([GitHub](https://github.com/stephenhousman/llama-android)), or Tang would JNI-wrap its own `llama.cpp` build.
+- Android integration: llama.cpp has [Android build docs](https://github.com/ggerganov/llama.cpp/blob/master/docs/android.md); Tang would JNI-wrap its own `llama.cpp` build.
 - Build complexity: llama.cpp uses CMake, cross-compiled via NDK. Tang's current build (`scripts/run.sh`, `cargo-ndk`) would need an extra step to build `libllama.so` and include it in the APK.
 - F-Droid fit: llama.cpp builds from source (MIT), no prebuilt binaries. The build script must be reproducible (check `scripts/release.sh`). This is feasible but adds ~5–10 MB to the APK (stripped `libllama.so`) [unverified stripped size for arm64].
 
@@ -101,13 +101,13 @@ Tang's current stack: ONNX Runtime (`ort`, `load-dynamic`, `libonnxruntime.so` ~
 
 **If Phase 17 picks Mummu:** Mummu/Burn does not yet support autoregressive LLM inference. It would not replace llama.cpp for chat.
 
-**If Phase 17 picks Rig + Candle:** `rig-candle` ([MIT](https://github.com/0xPlaygrounds/rig/tree/main/rig-candle)) already supports local LLM inference via Candle for Llama 3, Qwen3, SmolLM2. This avoids a second native runtime — Candle is pure Rust, no new native `.so`. Performance: Candle was 26× slower than ort for embeddings (docs/perf.md), but autoregressive generation has different bottlenecks (memory bandwidth bound). [unverified] Whether Candle's generation is fast enough for interactive chat on the 10a needs measurement.
+**If Phase 17 picks Rig + Candle:** `rig-candle` ([MIT](https://github.com/0xPlaygrounds/rig/tree/main/crates/rig-candle)) already supports local LLM inference via Candle for Llama 3, Qwen3, SmolLM2. This avoids a second native runtime — Candle is pure Rust, no new native `.so`. Performance: Candle was 26× slower than ort for embeddings (docs/perf.md), but autoregressive generation has different bottlenecks (memory bandwidth bound). [unverified] Whether Candle's generation is fast enough for interactive chat on the 10a needs measurement.
 
 ### 2.4 Recommended chat model
 
 | Priority | Model | Rationale |
 |---|---|---|
-| **1st** | **Qwen2.5-1.5B-Instruct** (Apache-2.0, ~0.9 GB Q4_K_M) | Cleanest licence, proven instruct quality, GGUF available, good size/speed balance. If too slow, drop to 1B. |
+| **1st** | **Qwen2.5-1.5B-Instruct** (Apache-2.0, ~1.1 GB Q4_K_M) | Cleanest licence, proven instruct quality, GGUF available, good size/speed balance. If too slow, drop to 1B. |
 | **2nd** | **Llama 3.2-1B-Instruct** (Llama Community, ~0.7 GB) | Fastest option; licence needs user sign-off. |
 | **3rd** | **Phi-3-mini-4k-instruct** (MIT, ~2.3 GB) | Only candidate with ONNX support; MIT licence; 3.8B may be slow. |
 
@@ -124,7 +124,7 @@ Phase 19.5 needs on-device STT for call recordings. Requirements: ≤10% WER, ru
 
 ### 3.1 Whisper family
 
-OpenAI Whisper: MIT-licensed models ([repo](https://github.com/openai/whisper)), encoder-decoder transformer.
+OpenAI Whisper: MIT-licensed models ([repo](https://github.com/openai/whisper) — note: the OpenAI GitHub repo is MIT; HF distribution metadata says apache-2.0), encoder-decoder transformer.
 
 | Variant | Params | Size (fp16) | Size (int8) | WER (LibriSpeech clean) | Licence | ONNX? | Android status |
 |---|---|---|---|---|---|---|---|
@@ -151,13 +151,12 @@ Moonshine ([GitHub](https://github.com/usefulsensors/moonshine), MIT) is a famil
 
 | Variant | Params | Size (int8) | WER (LibriSpeech clean) | Licence | ONNX? | Android status |
 |---|---|---|---|---|---|---|
-| **Moonshine Tiny** | 23M | ~22 MB | ~8.1% | MIT | ✅ [pre-exported](https://huggingface.co/usefulsensors/moonshine-tiny) | ✅ `moonshine-android` demo exists |
-| **Moonshine Base** | 43M | ~41 MB | ~6.5% | MIT | ✅ | ✅ Same |
-| **Moonshine Small** | 86M | ~82 MB | ~5.2% | MIT | ✅ | ✅ Same |
+| **Moonshine Tiny** | 27M | ~27 MB | 4.52% ([arXiv:2410.15608](https://arxiv.org/abs/2410.15608) Tables 2–3) | MIT | ✅ [pre-exported](https://huggingface.co/usefulsensors/moonshine-tiny) | ✅ `moonshine-android` demo exists |
+| **Moonshine Base** | 61M | ~41 MB | 3.23% ([arXiv:2410.15608](https://arxiv.org/abs/2410.15608) Tables 2–3) | MIT | ✅ | ✅ Same |
 
 **Key advantages over Whisper:**
-- **2–3× faster** on phone CPUs at comparable WER (claimed in [model card](https://huggingface.co/usefulsensors/moonshine-base)). [unverified] Moonshine's architecture (encoder-only + CTC decoder) is simpler than Whisper's encoder-decoder, reducing compute by ~60%.
-- **MIT licence** — same as Whisper.
+- **2–3× faster** on phone CPUs at comparable WER (claimed in [model card](https://huggingface.co/usefulsensors/moonshine-base)). [unverified] Moonshine is an encoder-decoder transformer with RoPE (paper Section 3.1), simpler than Whisper's encoder-decoder, reducing compute by ~60%.
+- **MIT licence** — same as Whisper (note: the OpenAI GitHub repo is MIT; HF distribution metadata says apache-2.0).
 - **ONNX exports available** — can run through ORT directly, avoiding a second native runtime. This is a major advantage: Tang already downloads `libonnxruntime.so` for smart topics and Kokoro. Moonshine via ORT means **no new native dependency**.
 
 **Performance (phone CPU, int8 via ONNX):** [unverified — needs 10a measurement]
@@ -177,7 +176,7 @@ Moonshine ([GitHub](https://github.com/usefulsensors/moonshine), MIT) is a famil
 
 | Priority | Model | Rationale |
 |---|---|---|
-| **1st** | **Moonshine Tiny** (MIT, ~22 MB int8 ONNX) | Fastest, smallest, runs on Tang's existing ORT runtime. No new native dependency. WER ~8.1% is under the 10% Phase 19.5 gate. |
+| **1st** | **Moonshine Tiny** (MIT, ~27 MB int8 ONNX) | Fastest, smallest, runs on Tang's existing ORT runtime. No new native dependency. WER 4.52% (paper) is well under the 10% Phase 19.5 gate. |
 | **2nd** | **Whisper tiny** (MIT, ~37 MB int8) | Better-known, more community tooling, slightly better WER (7.7%). Requires whisper.cpp (new native runtime) or can run via ORT (slower). |
 | **3rd** | **Moonshine Base** (MIT, ~41 MB) | If Moonshine Tiny's WER proves >10% on real call recordings. |
 
@@ -199,7 +198,7 @@ Public data on sustained inference battery drain for these model classes is spar
 | Embeddings (ort int8, encoder only) | ~0.5–1.0 W | Measured on 10a: 0.07 J/article. A 2000-article pass (~5 min CPU) ≈ 9 mAh. |
 | Chat (1.5B Q4_K_M via llama.cpp) | ~1.5–3.0 W (CPU) | Autoregressive generation is memory-bandwidth-bound; CPU stays at high frequency. [unverified] |
 | STT (Whisper tiny int8 via whisper.cpp) | ~1.0–2.0 W | Encoder-decoder; encoder runs once, decoder runs per token. [unverified] |
-| STT (Moonshine Tiny via ORT) | ~0.5–1.5 W | Smaller model, encoder-only+CTC. [unverified] |
+| STT (Moonshine Tiny via ORT) | ~0.5–1.5 W | Smaller model, encoder-decoder with RoPE. [unverified] |
 
 ### Concrete guidance
 
@@ -217,10 +216,10 @@ Public data on sustained inference battery drain for these model classes is spar
 | Role | Candidate | Quantised size | Weight licence | Runtime path | Phase 17 interaction | Verdict |
 |---|---|---|---|---|---|---|
 | **Embeddings** | all-MiniLM-L6-v2 int8 (reuse) | 23 MB | Apache-2.0 | ort (existing) | Independent — ort is already Tang's runtime. Mummu could replace later. | ✅ **Keep.** Sufficient for personal corpus. Upgrade only if Phase 19 retrieval fails. |
-| **Chat** | Qwen2.5-1.5B-Instruct Q4_K_M | ~0.9 GB | Apache-2.0 | llama.cpp (new native `.so`) | Independent. If Phase 17 picks Rig+Candle, `rig-candle` may replace llama.cpp. | ✅ **Top pick.** Cleanest licence, good size/quality balance. |
+| **Chat** | Qwen2.5-1.5B-Instruct Q4_K_M | ~1.1 GB | Apache-2.0 | llama.cpp (new native `.so`) | Independent. If Phase 17 picks Rig+Candle, `rig-candle` may replace llama.cpp. | ✅ **Top pick.** Cleanest licence, good size/quality balance. |
 | **Chat runner-up** | Llama 3.2-1B-Instruct Q4_K_M | ~0.7 GB | Llama Community | llama.cpp | Same as above. | ⚠️ Faster but licence needs user sign-off. |
 | **Chat ONNX fallback** | Phi-3-mini-4k-instruct Q4_K_M | ~2.3 GB | MIT | ort (existing) or llama.cpp | ORT path reuses Tang's runtime. | ⚠️ Only ONNX-capable chat model; 3.8B may be slow. |
-| **STT** | Moonshine Tiny int8 ONNX | ~22 MB | MIT | ort (existing) | Independent — runs on existing ORT. | ✅ **Top pick.** Fastest, smallest, no new runtime. WER <10% target. |
+| **STT** | Moonshine Tiny int8 ONNX | ~27 MB | MIT | ort (existing) | Independent — runs on existing ORT. | ✅ **Top pick.** Fastest, smallest, no new runtime. WER <10% target. |
 | **STT runner-up** | Whisper tiny int8 GGUF | ~37 MB | MIT | whisper.cpp (new native `.so`) or ort | New runtime, but whisper.cpp can share build infra with llama.cpp. | ⚠️ Better-known, more community support, but needs new native dep. |
 
 ### Device legs (user-owned)
@@ -254,7 +253,7 @@ The following must be measured on the Pixel 10a before committing to any candida
    - Transcribe 5–10 real or synthetic call recordings with ground truth text.
    - Compute word error rate.
    - Target: ≤10% WER (Phase 19.5 gate). [proposed]
-   - **Note:** Moonshine's LibriSpeech WER (8.1% for tiny) is on clean read speech. Call recordings have more noise, hesitations, and overlapping speech. Real WER may be higher [unverified].
+   - **Note:** Moonshine's LibriSpeech WER (4.52% for tiny) is on clean read speech. Call recordings have more noise, hesitations, and overlapping speech. Real WER may be higher [unverified].
 
 6. **Battery per batch** (off USB):
    - For each model class, run a batch workload (embed 500 articles, transcribe 10 min of audio, generate 1000 tokens) while off USB and screen locked.
@@ -284,7 +283,7 @@ The following must be measured on the Pixel 10a before committing to any candida
 - [Moonshine on HuggingFace](https://huggingface.co/usefulsensors/moonshine-tiny)
 - [Moonshine GitHub](https://github.com/usefulsensors/moonshine)
 - [llama.cpp](https://github.com/ggerganov/llama.cpp)
-- [llama-android](https://github.com/stephenhousman/llama-android)
-- [rig-candle (Rust LLM inference via Candle)](https://github.com/0xPlaygrounds/rig/tree/main/rig-candle)
+- [llama.cpp Android build docs](https://github.com/ggerganov/llama.cpp/blob/master/docs/android.md)
+- [rig-candle (Rust LLM inference via Candle)](https://github.com/0xPlaygrounds/rig/tree/main/crates/rig-candle)
 - [ONNX Runtime Android](https://onnxruntime.ai/docs/how-to/install/#android)
 - [Tensor G5 rumours/expectations](https://9to5google.com/guides/tensor-g5/) [unverified — pre-release speculation]

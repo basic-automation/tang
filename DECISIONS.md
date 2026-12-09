@@ -470,11 +470,37 @@ Ask Tang, with cited sources and device measurement recommendations.
    replace llama.cpp for chat.
 
 4. **STT: Moonshine Tiny (MIT) via existing ORT runtime.** Strongest
-   recommendation: Moonshine Tiny at ~22 MB int8 ONNX runs on Tang's already-
-   downloaded `libonnxruntime.so`, requires no new native dependency. WER ~8.1%
-   on LibriSpeech is under the Phase 19.5 ≤10% gate. Runner-up: Whisper tiny
+   recommendation: Moonshine Tiny at ~27 MB int8 ONNX runs on Tang's already-
+   downloaded `libonnxruntime.so`, requires no new native dependency. WER 4.52%
+   on LibriSpeech (arXiv:2410.15608) is well under the Phase 19.5 ≤10% gate. Runner-up: Whisper tiny
    (MIT, ~37 MB int8) via whisper.cpp, better-known but needs new native dep.
 
 5. **Device legs enumerated in docs/ask-tang-models.md.** Seven measurement
    items listed under "Device legs (user-owned)", suggesting reuse of existing
    scripts/embed-bench patterns. No measurements performed in this slice.
+
+## 2026-12-09 — Model research review-fix round (PR #37 BLOCK findings)
+
+Goldfish-reviewer BLOCK on PR #37. All findings fixed in this commit.
+
+1. **P0-1: Removed phantom "Moonshine Small" row** from the Moonshine table
+   and all downstream references. The family has only Tiny and Base (paper
+   arXiv:2410.15608; model card).
+2. **P0-2: Corrected Moonshine parameter counts** — Tiny 23M→27M, Base
+   43M→61M (safetensors totals).
+3. **P1-1: Replaced wrong WER numbers** — Tiny ~8.1%→4.52%, Base
+   ~6.5%→3.23% (arXiv:2410.15608 Tables 2–3).
+4. **P1-2: Fixed architecture claim** — "encoder-only + CTC decoder" →
+   "encoder-decoder transformer with RoPE" (paper Section 3.1).
+5. **P1-3: Updated Moonshine Tiny int8 ONNX size** from ~22 MB to ~27 MB
+   (verified onnx-community/moonshine-tiny-ONNX LFS sizes).
+6. **P1-4: Updated Qwen2.5-1.5B Q4_K_M size** from ~0.9 GB to ~1.1 GB.
+7. **P1-5: Aligned DECISIONS.md numbers** with corrected values in this
+   entry.
+8. **P2: Fixed dead URLs** — `stephenhousman/llama-android` → llama.cpp
+   Android build docs; `rig/tree/main/rig-candle` → `rig/tree/main/crates/rig-candle`.
+9. **P2: Added Whisper licence note** — GitHub repo is MIT; HF metadata
+   says apache-2.0. Both stated.
+
+No code, no ROADMAP.md changes. Only docs/ask-tang-models.md and
+DECISIONS.md touched.
