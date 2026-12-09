@@ -53,13 +53,13 @@ fn height(p: vec2<f32>) -> f32 {
         let d = sd_round_rect(p, c, hs, b.x);
         let top = b.y;
         let inner = max(min(hs.x, hs.y), 1.0);
-        // Cup: drops fast from the ridge, flattens toward the centre.
+        // Faint cup: ~12% down toward the centre, eased in from the rim.
         let q = clamp(-d / inner, 0.0, 1.0);
-        let h_in = top * (1.0 - 0.3 * (1.0 - (1.0 - q) * (1.0 - q)));
-        // Ramp: flat at the foot, steepest at the ridge.
-        let reach = u.band * 0.35;              // tight to the key, as in the mock
+        let h_in = top * (1.0 - 0.12 * q * q * (3.0 - 2.0 * q));
+        // Soft rounded shoulder ~6 dp wide (the design's), no sharp ridge.
+        let reach = u.band * 0.2;
         let m = clamp(1.0 - max(d, 0.0) / reach, 0.0, 1.0);
-        let h_out = top * pow(m, 1.4);          // rises fast, still meets the floor softly
+        let h_out = top * m * m * (3.0 - 2.0 * m);
         let hh = select(h_in, h_out, d > 0.0);
         h = max(h, hh);
     }
@@ -171,36 +171,34 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // pale paper still shows its rims instead of clipping.
     let k = clamp(diff * u.shade, -1.0, 1.0);
     col = select(col * (1.0 + k * 0.6), col + (vec3(1.0) - col) * k * 0.4, k > 0.0);
-    // Soft cast shadow away from the light: march toward it, and see how far
-    // the domes rise above the ray. Grazing light (upright) throws long
-    // shadows; light from straight above (flat) throws none.
+    // The design's shadows: a wide, blurred shadow of each key falling away
+    // from the light (~11% dark), a soft light rim on the paper beside the
+    // edge that faces the light, and a faint inner shadow in the cup.
     let lxy = length(l.xy);
+    let kd = key_d(p);
     if (lxy > 0.02) {
         let toward = l.xy / lxy;
-        let rise = l.z / lxy;                       // ray climb per px
-        // Close under the key, as in the design mock.
-        let reach = u.shadow * 1.5;
-        var occl = 0.0;
-        for (var i = 1; i <= 6; i = i + 1) {
-            let t = reach * f32(i) / 6.0;
-            occl = max(occl, height(p + toward * t) - h0 - t * rise);
-        }
-        col = col * (1.0 - clamp(occl / max(u.shadow * 1.2, 1.0), 0.0, 1.0) * 0.18);
-        // Inner shadow in the cup, as in the design's inset look: the ridge on
-        // the light's side shades the wall below it; the far wall, facing the
-        // light, is lifted.
-        let kd = key_d(p);
+        let el = clamp(lxy, 0.0, 1.0);            // grazing light: longer, deeper
+        let len = u.shadow * (0.4 + 0.9 * el);
+        let blur = u.band * 0.35;
+        let sd = key_d(p + toward * len);
+        let shade_out = 1.0 - smoothstep(-blur * 0.5, blur, sd);
+        col = col * (1.0 - shade_out * 0.11 * (0.5 + 0.5 * el) * step(0.0, kd));
+        // Light rim: just outside the edge, on the side facing the light.
+        let e = 1.0;
+        let kg = vec2(key_d(p + vec2(e, 0.0)) - key_d(p - vec2(e, 0.0)), key_d(p + vec2(0.0, e)) - key_d(p - vec2(0.0, e)));
+        let outn = kg / max(length(kg), 1e-5);
+        let face = max(dot(outn, toward), 0.0);
+        let rim = (1.0 - smoothstep(0.0, u.band * 0.3, kd)) * step(0.0, kd) * face;
+        col = col + (vec3(1.0) - col) * rim * 0.35;
+        // Faint inner shadow: the cup wall under the light-side rim.
         if (kd < 0.0) {
-            let w = u.band * 0.5;                        // how far in it reaches
-            let near = key_d(p + toward * w * 0.35);     // toward the light
-            // 1 at the light-side ridge, fading inward.
+            let w = u.band * 0.4;
             let into = clamp(1.0 + kd / w, 0.0, 1.0);
-            let lit_side = clamp(near - kd, -w, w) / (w * 0.35);   // + toward light edge
-            let sh = clamp(lit_side, 0.0, 1.0) * into * into;
-            let li = clamp(-lit_side, 0.0, 1.0) * into * into;
-            let el = clamp(lxy, 0.0, 1.0);               // grazing light: deeper shade
-            col = col * (1.0 - sh * 0.22 * (0.4 + 0.6 * el));
-            col = col + (vec3(1.0) - col) * li * 0.12 * (0.4 + 0.6 * el);
+            let lit_side = clamp(dot(-outn, toward), 0.0, 1.0);   // wall whose rim is toward the light
+            col = col * (1.0 - lit_side * into * into * 0.12);
+            let far = clamp(dot(outn, toward), 0.0, 1.0);
+            col = col + (vec3(1.0) - col) * far * into * into * 0.08;
         }
     }
     if (u.paper.a > 1.5) {
