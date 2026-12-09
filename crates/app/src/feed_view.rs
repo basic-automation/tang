@@ -2097,6 +2097,7 @@ impl LauncherView {
                             let lift = tx.pos(if on_b { s.b } else { s.a }).map_or(px(24.0), |(_, lh)| lh);
                             if let Some(e2) = tx.hit(point(e.position.x, e.position.y - lift)) { if on_b { s.b = e2 } else { s.a = e2 } }
                         }
+                        // motion: static (drag only names the held handle; releasing it changes nothing on screen)
                         _ => { if s.drag.take().is_none() { return } }
                     }
                     took = true;
