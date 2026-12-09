@@ -133,14 +133,42 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data) && !ThemeImport.onActivityResult(req, res, data) && !LauncherBridge.feedOnActivityResult(req, res, data)) super.onActivityResult(req, res, data);
     }
-    @Override protected void onResume() { super.onResume(); nativeResumed(); }
+    @Override protected void onResume() { super.onResume(); nativeResumed(); tiltOn(true); }
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         // Clip reads only answer the focused app; refresh the toolbar's cache
         // here, off the gesture path.
         if (hasFocus) LauncherBridge.clipRefresh();
     }
-    @Override protected void onPause() { nativePaused(); super.onPause(); }
+    @Override protected void onPause() { tiltOn(false); nativePaused(); super.onPause(); }
+
+    // ---- v2 prototype: phone tilt for the sheen (only while files/emboss exists) ----
+    private android.hardware.SensorEventListener tilt;
+    private final float[] grav = new float[3];
+    private final float[] sent = new float[3];
+    private void tiltOn(boolean on) {
+        android.hardware.SensorManager sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sm == null) return;
+        if (!on) { if (tilt != null) sm.unregisterListener(tilt); tilt = null; return; }
+        if (tilt != null || !new java.io.File(getFilesDir(), "emboss").exists()) return;
+        // Remove animations on: the light rests.
+        if (android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return;
+        android.hardware.Sensor s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY);
+        if (s == null) return;
+        tilt = new android.hardware.SensorEventListener() {
+            @Override public void onSensorChanged(android.hardware.SensorEvent e) {
+                // Smooth (~0.15 s), then send only steps a highlight would show.
+                for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f - grav[i]) * 0.25f;
+                float d = Math.abs(grav[0] - sent[0]) + Math.abs(grav[1] - sent[1]) + Math.abs(grav[2] - sent[2]);
+                if (d < 0.004f) return;
+                System.arraycopy(grav, 0, sent, 0, 3);
+                nativeTilt(grav[0], grav[1], grav[2]);
+            }
+            @Override public void onAccuracyChanged(android.hardware.Sensor s, int a) {}
+        };
+        sm.registerListener(tilt, s, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+    }
+    private static native void nativeTilt(float x, float y, float z);
     @Override protected void onDestroy() {
         if (!isChangingConfigurations()) Recordings.stop();
         nativeDestroyed(this);

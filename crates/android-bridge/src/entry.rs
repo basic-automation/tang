@@ -294,6 +294,15 @@ pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeLowdownChan
     guard("lowdownChanged", || send(BridgeEvent::LowdownChanged))
 }
 
+/// `LauncherActivity` gravity sensor (v2 prototype sheen), already smoothed.
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeTilt(_env: *mut c_void, _cls: *mut c_void, x: f32, y: f32, z: f32) {
+    guard("tilt", || {
+        *crate::events::TILT.lock().unwrap() = [x, y, z];
+        send(BridgeEvent::Tilt)
+    })
+}
+
 /// `Recordings.nativeRecordingEvent`: list / playback / waveform / trash outcome.
 #[no_mangle]
 pub extern "system" fn Java_dev_physics515_tang_Recordings_nativeRecordingEvent(_env: *mut c_void, _cls: *mut c_void, kind: i32) {

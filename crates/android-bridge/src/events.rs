@@ -32,6 +32,8 @@ pub enum BridgeEvent {
     NotificationsChanged,
     /// Time tick, battery, next alarm or calendar changed (only while home is visible).
     LowdownChanged,
+    /// Phone tilt changed (v2 prototype sheen); value in `TILT`.
+    Tilt,
     /// An accessibility service turned on or off (`a11y::enabled`).
     A11yChanged,
 }
@@ -91,6 +93,8 @@ pub fn receiver() -> Receiver<BridgeEvent> {
 }
 
 /// Latest insets, also kept outside the channel so a late subscriber sees them.
+/// Gravity in device axes, normalised (x right, y up, z out of the screen).
+pub static TILT: std::sync::Mutex<[f32; 3]> = std::sync::Mutex::new([0.0, 0.7, 0.7]);
 pub static INSETS: std::sync::Mutex<[f32; 5]> = std::sync::Mutex::new([0.0; 5]);
 
 /// Packages really uninstalled (`LauncherApps.Callback.onPackageRemoved`, which

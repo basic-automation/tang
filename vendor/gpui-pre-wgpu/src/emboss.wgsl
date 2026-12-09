@@ -17,7 +17,8 @@ struct U {
     light: vec4<f32>,
     // x: fine cell px (dark specks), y: coarse cell px (light specks).
     cells: vec4<f32>,
-    _pad: vec4<f32>,
+    // xy: sheen highlight centre (px), z: strength, w: radius (px).
+    sheen: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -119,11 +120,21 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     occl = occl + max(height(p - o * 0.5) - h0, 0.0);
     let maxh = max(1.0, u.shadow);
     col = col * (1.0 - clamp(occl / (maxh * 2.0), 0.0, 1.0) * 0.28);
+    // Lustre sheen: a broad soft highlight where the room light reflects (it
+    // moves with the phone's tilt), brighter on slopes facing it.
+    let d = (p - u.sheen.xy) / u.sheen.w;
+    let s = exp(-dot(d, d) * 1.5) * u.sheen.z * clamp(1.0 + diff * 2.0, 0.0, 2.0);
     if (u.paper.a > 1.5) {
         // The film is read where the print is read, so it bends with the bumps.
-        let f = film(p + g * u.refract);
-        if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
+        // Lustre paper shows its tooth mostly in the sheen: grain x(1 + 4s/strength).
+        var f = film(p + g * u.refract);
+        f = f * clamp(1.0 + 4.0 * s / max(u.sheen.z, 0.001), 1.0, 5.0);
+        if (u.has_wall < 0.5) {   // over the system wallpaper: specks and sheen only
+            let a = clamp(f.a + s * (1.0 - f.a), 0.0, 1.0);
+            return vec4(f.rgb + vec3(s) * (1.0 - f.a), a);
+        }
         col = col * (1.0 - f.a) + f.rgb;
     }
+    col = col + (vec3(1.0) - col) * s;
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }
