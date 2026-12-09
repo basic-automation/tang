@@ -72,6 +72,7 @@ fn key_d(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
+        if (b.z > 1.5) { continue; }            // glass (command bar) isn't raised
         d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
     }
     return d;
@@ -171,35 +172,28 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // pale paper still shows its rims instead of clipping.
     let k = clamp(diff * u.shade, -1.0, 1.0);
     col = select(col * (1.0 + k * 0.6), col + (vec3(1.0) - col) * k * 0.4, k > 0.0);
-    // The design's shadows: a wide, blurred shadow of each key falling away
-    // from the light (~11% dark), a soft light rim on the paper beside the
-    // edge that faces the light, and a faint inner shadow in the cup.
+    // The design's raised(): two soft drop shadows per key — dark (the
+    // paper ~14% darker) offset away from the light, white offset toward it,
+    // 6 dp offset, 12 dp blur — plus a faint inset pair for the cup.
     let lxy = length(l.xy);
+    let toward = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02); // y up
+    let tw = toward;                               // key_light is already in screen space
+    let off = u.shadow * 0.75;
+    let sig = u.shadow * 0.75;
     let kd = key_d(p);
-    if (lxy > 0.02) {
-        let toward = l.xy / lxy;
-        let el = clamp(lxy, 0.0, 1.0);            // grazing light: longer, deeper
-        let len = u.shadow * (0.4 + 0.9 * el);
-        let blur = u.band * 0.35;
-        let sd = key_d(p + toward * len);
-        let shade_out = 1.0 - smoothstep(-blur * 0.5, blur, sd);
-        col = col * (1.0 - shade_out * 0.11 * (0.5 + 0.5 * el) * step(0.0, kd));
-        // Light rim: just outside the edge, on the side facing the light.
-        let e = 1.0;
-        let kg = vec2(key_d(p + vec2(e, 0.0)) - key_d(p - vec2(e, 0.0)), key_d(p + vec2(0.0, e)) - key_d(p - vec2(0.0, e)));
-        let outn = kg / max(length(kg), 1e-5);
-        let face = max(dot(outn, toward), 0.0);
-        let rim = (1.0 - smoothstep(0.0, u.band * 0.3, kd)) * step(0.0, kd) * face;
-        col = col + (vec3(1.0) - col) * rim * 0.35;
-        // Faint inner shadow: the cup wall under the light-side rim.
-        if (kd < 0.0) {
-            let w = u.band * 0.4;
-            let into = clamp(1.0 + kd / w, 0.0, 1.0);
-            let lit_side = clamp(dot(-outn, toward), 0.0, 1.0);   // wall whose rim is toward the light
-            col = col * (1.0 - lit_side * into * into * 0.12);
-            let far = clamp(dot(outn, toward), 0.0, 1.0);
-            col = col + (vec3(1.0) - col) * far * into * into * 0.08;
-        }
+    if (kd > 0.0) {
+        let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
+        let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
+        col = mix(col, col * 0.86, dk);
+        col = mix(col, vec3(1.0), lt * 0.9);
+    } else {
+        // Inset (the cup): dark under the light-side rim, light on the far wall.
+        let io = u.shadow * 0.3;
+        let isg = u.shadow * 0.35;
+        let di = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
+        col = mix(col, col * 0.9, di * 0.6);
+        col = mix(col, vec3(1.0), li * 0.5);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
