@@ -245,6 +245,36 @@ reproduces on the phone it is parity-relevant. Needs a deterministic repro befor
 it counts as a bug; the synthetic-id fixture (`com.test.appNN` → `AppNN`) and this
 entry are the starting point.
 
+## 2026-12-08 — Motion tracking across tile borders (radar-tile-motions)
+
+1. **Design choice: neighbour-aware pixel access in `flow_stitched`** instead of
+   post-hoc edge blending. A `Neighbourhood` struct holds references to up to four
+   same-zoom adjacent tiles (left, right, up, down); `flow_stitched` routes
+   out-of-centre-tile pixel lookups to the correct neighbour. This keeps the SAD
+   block-matching algorithm identical across the whole stitched canvas, so edge
+   blocks see the same data as their counterpart across the border. Post-hoc
+   reconciliation (blending edge vectors after independent per-tile flow) was
+   rejected because it can average two wrong vectors into one still-wrong vector.
+
+2. **API shape: backward-compatible `flow()` + new `flow_stitched()`.** Existing
+   callers that cannot supply neighbours (`motion::flow` used in isolation) stay
+   unchanged. `merge.rs`'s `flow_with_neighbours` helper looks up cached neighbour
+   tiles from the `slots` cache and builds a `Neighbourhood`; when none are cached
+   it falls back to the old `flow()`. This is zero-cost when the viewport only shows
+   one tile.
+
+3. **Tolerance values**: the consistency test asserts vectors agree within 1.0 px,
+   matching the existing `tracks_a_moving_storm` tolerance. `flow_stitched` passes
+   this; the isolated `flow()` produces vectors differing by 3 px (1 vs 4 in x) for
+   the same physical motion.
+
+4. **No diagonal neighbours.** Corners where both x and y are out of bounds (a block
+   centred near the corner of a tile) still read as 0, matching the old isolated
+   behaviour. In practice the 12 px search radius means a block centre ≥12 px from
+   the corner never needs diagonals; blocks closer than that are edge cases that
+   produce a slightly biased vector on both sides, which is still far better than
+   today's wholesale border bias.
+
 ## 2026-12-08 — Loop state: PRs 24–26 merged; device-gated items idle (no phone)
 
 - Merged the three open roadmap probe PRs (#24 drop-matrix b22b4f1, #25
@@ -344,3 +374,38 @@ User: "don't merge any prs yourself ill handle the mereges". The buildout loop s
   - Phase 18 store submissions: dated hold (F-Droid 2027-02-23) / invite-only / human action.
   - Phase 21 lint set + warning clearing: would touch every crate including crates/app,
     which another loop is actively editing; deliberately deferred to avoid conflicts.
+
+## 2026-12-08 — Rig on-device orchestration research (roadmap/rig-research)
+
+Phase 19 research item: evaluate `rig-core` as the orchestration layer for Tang's
+on-device/offline chat, embeddings, and retrieval.
+
+1. **ROADMAP's "[Guessing]" about HTTP-only providers is refuted.** rig-core has
+   a first-class `Transport<P>` trait and `Local<Op>` pass-through wire for
+   in-process runtimes. `rig-candle` (`MIT`, separate crate) implements
+   `Transport<Generation>` for local Llama 3, SmolLM2, and Qwen3 CPU inference
+   via Candle — a real, shipped local provider, not hypothetical.
+
+2. **F-Droid fit confirmed.** All transitive deps (rig-core with `default-features = false`,
+   rig-candle) are MIT / Apache-2.0. No telemetry, no prebuilt binaries, no Play
+   Services dependency, no `build.rs` downloads. `tokenizers` uses `cc` build.rs
+   (Oniguruma FFI on native) which is standard FOSS build-from-source.
+
+3. **Thin local provider effort scoped.** If Phase 17 stays with ort or moves to
+   Mummu, Tang needs ~300–600 lines defining a custom completion wire and
+   transport (rig-candle's `Generation` wire is the template; Rig's generic
+   `Local` wire cannot be used for completions — `Completion::Emit = Assembled`).
+   If Phase 17 chooses Candle, no thin provider is needed at all — rig-candle's
+   `CandleModel::completion()` returns a ready-to-use `Model<Generation, _>`.
+
+4. **Embedding / retrieval abstractions are fit-for-purpose.** `Embed` trait,
+   `EmbeddingsBuilder`, `InMemoryVectorStore`, `VectorStoreIndex` trait — all
+   work offline with a user-supplied embedder via `DynModel<EmbeddingOp>`.
+
+5. **Verdict: use rig for orchestration.** The value (completion types, streaming,
+   agent/chat-loop, embeddings, vector search, tool calling, history management)
+   justifies the dependency. Defer model-runtime choice to Phase 17 (Candle vs
+   Mummu vs ort); the `Transport`/`Wire`/`Model` abstraction insulates Tang from it.
+
+6. **Device legs stay user-owned.** No on-device model downloads, Android build
+   verification, or performance benchmarks were done in this docs-only slice.

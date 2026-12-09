@@ -30,6 +30,8 @@ mod mem_soak;
 #[path = "feed_view.rs"]
 #[allow(dead_code)] // page entry points are called by the Phase 5 pager
 mod feed_view;
+#[path = "reader_select.rs"]
+mod reader_select;
 #[path = "bundle_view.rs"]
 mod bundle_view;
 #[path = "palette_view.rs"]
