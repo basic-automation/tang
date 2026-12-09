@@ -330,9 +330,13 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (pd < 1e8) {
         let sc = u.shadow / 8.0;
         if (pd > 0.0) {
-            let so = panel_d(p - tw * 4.0 * sc - vec2(0.0, -3.0 * sc));
-            let sh = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));
-            col = col * (1.0 - 0.18 * sh);
+            // Cast away from the light and down onto the dock (the panels float
+            // ~6 dp above it): a soft contact shadow plus a wider faint one.
+            let so = panel_d(p + tw * 5.0 * sc - vec2(0.0, 4.0 * sc));
+            let sh = 1.0 / (1.0 + exp(so * 1.7 / (5.0 * sc)));
+            let so2 = panel_d(p + tw * 9.0 * sc - vec2(0.0, 8.0 * sc));
+            let sh2 = 1.0 / (1.0 + exp(so2 * 1.7 / (12.0 * sc)));
+            col = col * (1.0 - 0.32 * sh) * (1.0 - 0.14 * sh2);
         } else {
             let pg = vec2(panel_d(p + vec2(1.0, 0.0)) - panel_d(p - vec2(1.0, 0.0)), panel_d(p + vec2(0.0, 1.0)) - panel_d(p - vec2(0.0, 1.0)));
             col = glass_body(p, pd, grad_n(pg), tw, sc);
