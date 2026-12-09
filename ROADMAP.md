@@ -364,7 +364,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Snow drawn in its own themed colours where the source flags it
 - [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
-- [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
+- [x] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial) — 2026-12-09: the ⋮ "Radar sources" sheet already carried both key fields and Save (38c0a51, budgets/reset days from d0dce1d); this adds the missing RainViewer non-commercial licence note to the sheet
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 
 **Build**

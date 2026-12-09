@@ -603,3 +603,15 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
 - Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
   + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
   spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
+
+## 2026-12-09 — Phase 16 settings item closed with the missing licence note (radar-rainviewer-note)
+- The ROADMAP item bundled three things: ⋮ menu, key fields + submit, and a RainViewer
+  non-commercial licence note. Inspection showed the first two already shipped on main
+  (38c0a51 added the "Radar sources" sheet behind ⋮ with both key fields and Save;
+  d0dce1d/385f380 added budgets, reset days and usage) — only the licence note was
+  missing. Chosen: add one Details line to the sheet card in crates/app/src/radar_view.rs
+  rather than rebuild anything, then tick the box with that annotation.
+- Judgement call: no live-key verification ("Call Rainbow and WeatherAPI live with a key"
+  stays unchecked) — keys are user credentials, that leg needs the human. The licence note
+  wording follows docs/weather-radar.md "Terms and limits": RainViewer free for personal,
+  educational, small non-commercial use.
