@@ -147,11 +147,13 @@ fn panel_d(p: vec2<f32>) -> f32 {
 // The liquid-glass body at p, gd px inside an edge whose outward normal is
 // outn; tw: toward the light; sc: px per dp.
 fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
-    let edge = 1.0 - smoothstep(0.0, 16.0 * sc, -gd);
-    let bend = edge * edge * edge * 26.0 * sc;
-    let q = p - outn * bend;
-    let dsp = outn * edge * edge * 2.5 * sc;
-    let fr = 2.5 * sc;
+    // Warp: a strong lens at the edge (the background pulled in from outside
+    // the glass) plus a slight magnification across the whole body.
+    let edge = 1.0 - smoothstep(0.0, 24.0 * sc, -gd);
+    let bend = edge * edge * 44.0 * sc;
+    let q = p - outn * bend + outn * gd * 0.06;
+    let dsp = outn * edge * edge * 3.5 * sc;
+    let fr = 1.0 * sc;                          // barely frosted
     var gc = vec3(wall_at(q - dsp).r, wall_at(q).g, wall_at(q + dsp).b) * 2.0;
     gc += wall_at(q + vec2(fr, 0.0)); gc += wall_at(q - vec2(fr, 0.0));
     gc += wall_at(q + vec2(0.0, fr)); gc += wall_at(q - vec2(0.0, fr));

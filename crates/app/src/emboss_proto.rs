@@ -177,7 +177,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         up: light_up(),
         sheen: 0.22,
         // Glass is tinted with the command bar's fill (the theme's text colour).
-        tint: [ink.r() as f32 / 255.0, ink.g() as f32 / 255.0, ink.b() as f32 / 255.0, 0.75],
+        tint: [ink.r() as f32 / 255.0, ink.g() as f32 / 255.0, ink.b() as f32 / 255.0, 0.35],
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
     });
