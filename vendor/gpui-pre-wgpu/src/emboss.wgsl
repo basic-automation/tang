@@ -81,6 +81,10 @@ fn key_d(p: vec2<f32>) -> f32 {
         // meeting at a crease.
         let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
         let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
+        // The first key takes its own distance: blending against the 1e9
+        // start loses f32 precision (64 px steps) and swelled that key into
+        // a blocky plate.
+        if (d > 1e8) { d = di; continue; }
         let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
         d = mix(d, di, hh) - kk * hh * (1.0 - hh);
     }
@@ -109,16 +113,20 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
                 let e = b.x + sign(dphi) * b.y;
                 d = length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
             }
-            let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
-            blob = mix(blob, d, h) - k * h * (1.0 - h);
+            if (blob > 1e8) { blob = d; } else {
+                let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
+                blob = mix(blob, d, h) - k * h * (1.0 - h);
+            }
             continue;
         }
         let d = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
         if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
     }
     // Pills (dock, folder name) and the palette flow together.
-    let hb = clamp(0.5 + 0.5 * (r.x - blob) / k, 0.0, 1.0);
-    r.x = mix(r.x, blob, hb) - k * hb * (1.0 - hb);
+    if (r.x > 1e8) { r.x = blob; } else if (blob < 1e8) {
+        let hb = clamp(0.5 + 0.5 * (r.x - blob) / k, 0.0, 1.0);
+        r.x = mix(r.x, blob, hb) - k * hb * (1.0 - hb);
+    }
     return r;
 }
 
@@ -235,7 +243,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p, tooth_lift(p)); }
     // Cover-fit the wallpaper to the viewport, centred.
     let sc = max(u.viewport.x / u.tex.x, u.viewport.y / u.tex.y);
-    let off = (u.viewport - u.tex * sc) * 0.5;
+    // Across: panned with the home pages (cells.z, 0..1), like the system's.
+    let ex = u.viewport - u.tex * sc;
+    let off = vec2(ex.x * u.cells.z, ex.y * 0.5);
     let uv = (p - off) / (u.tex * sc);
     return textureSampleLevel(wall, smp, uv, 0.0).rgb;
 }

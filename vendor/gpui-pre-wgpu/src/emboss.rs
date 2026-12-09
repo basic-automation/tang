@@ -99,6 +99,11 @@ pub fn set_shapes(shapes: Vec<Shape>) -> bool {
     true
 }
 
+/// Home-page pan of the wallpaper (Android's wallpaper x offset, 0..1):
+/// Tang's own copy scrolls like the system wallpaper under it.
+static PAN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000);
+pub fn set_pan(x: f32) { PAN.store(x.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed); }
+
 pub fn set_look(look: Look) {
     STATE.lock().unwrap().get_or_insert_with(State::default).look = look;
 }
@@ -228,7 +233,7 @@ impl Gpu {
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, 0.0, 0.0, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), 0.0, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }

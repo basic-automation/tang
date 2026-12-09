@@ -86,6 +86,7 @@ impl LauncherView {
         }
         self.wall_offsets = Some((x, step));
         tang_android_bridge::actions::set_wallpaper_offsets(x, step);
+        gpui_wgpu::emboss::set_pan(x);
     }
 
     /// (pages of the current workspace, id of the page shown).
