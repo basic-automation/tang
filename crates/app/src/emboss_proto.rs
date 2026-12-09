@@ -6,10 +6,16 @@ use std::sync::OnceLock;
 use tang_core::a11y::Node;
 
 pub fn on() -> bool {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    let on = on_flag();
+    if on && !paper() { FIRST.call_once(reload) }
+    on
+}
+
+fn on_flag() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = tang_android_bridge::actions::files_dir().join("emboss").exists();
-        if on && !paper() && !grain() { load_wallpaper() }
         on
     })
 }
@@ -56,35 +62,56 @@ fn shift_l(rgb: [f32; 3], dl: f32) -> [f32; 3] {
      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(|c| lin_to_srgb(c.max(0.0)).clamp(0.0, 1.0))
 }
 
-fn load_wallpaper() {
-    let dir = tang_android_bridge::actions::files_dir();
-    let p = dir.join("emboss-wall");
-    // The system wallpaper needs storage access Tang doesn't hold; fall back to
-    // the Tang theme's own wallpaper from the APK.
-    let bytes = if tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()) {
-        std::fs::read(&p).ok()
-    } else {
-        log::warn!("emboss: system wallpaper unreadable; using the Tang bundle's");
-        {
-            // files/emboss may name the APK wallpaper to use (e.g. bundles/craft/1.webp).
-            let named = std::fs::read_to_string(dir.join("emboss")).unwrap_or_default();
-            let named = named.trim();
-            tang_android_bridge::theme::asset_bytes(if named.is_empty() { "bundles/tang/1.webp" } else { named })
-        }.map_err(|e| log::error!("emboss: asset: {e}")).ok()
-    };
-    let Some(bytes) = bytes else { return };
-    match tang_android_bridge::theme::decode_argb(&bytes) {
-        Ok((w, h, argb)) => {
-            let mut rgba = Vec::with_capacity(argb.len() * 4);
-            for v in argb {
-                let v = v as u32;
-                rgba.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, 255]);
+/// Tang's own copy of the home wallpaper it last set (`home-wall.png`), with
+/// the system's id for it (`home-wall.id`): no permission needed.
+pub fn own_copy() -> (std::path::PathBuf, std::path::PathBuf) {
+    let d = tang_android_bridge::actions::files_dir();
+    (d.join("home-wall.png"), d.join("home-wall.id"))
+}
+
+/// Load the wallpaper the sheet bends, off the UI thread: Tang's own copy if
+/// it's still the one showing; else the system wallpaper (needs "All files
+/// access" on Android 13+, asked for once); else none (grain film only).
+pub fn reload() {
+    if !on_flag() || paper() { return }
+    std::thread::spawn(|| {
+        let (png, idf) = own_copy();
+        let cur = tang_android_bridge::theme::wallpaper_id(1);
+        // Only when the wallpaper actually changed (this runs on each id check).
+        static LAST: std::sync::Mutex<Option<Option<i32>>> = std::sync::Mutex::new(None);
+        if LAST.lock().map(|mut l| { let same = *l == Some(cur) && cur.is_some(); *l = Some(cur); same }).unwrap_or(false) { return }
+        let mine = std::fs::read_to_string(&idf).ok().and_then(|t| t.trim().parse::<i32>().ok());
+        let dir = tang_android_bridge::actions::files_dir();
+        let tmp = dir.join("emboss-wall");
+        let bytes = if cur.is_some() && cur == mine {
+            log::info!("emboss: wallpaper from Tang's own copy");
+            std::fs::read(&png).ok()
+        } else if tang_android_bridge::theme::copy_system_wallpaper(&tmp.to_string_lossy()) {
+            log::info!("emboss: wallpaper read from the system");
+            std::fs::read(&tmp).ok()
+        } else {
+            log::warn!("emboss: system wallpaper unreadable (no All files access); grain only");
+            let asked = dir.join("emboss-asked");
+            if !asked.exists() {
+                let _ = std::fs::write(&asked, "");
+                tang_android_bridge::theme::request_all_files_access();
             }
-            log::info!("emboss: wallpaper {w}x{h}");
-            gpui_wgpu::emboss::set_wallpaper(Some((w, h, rgba)));
+            None
+        };
+        let Some(bytes) = bytes else { gpui_wgpu::emboss::set_wallpaper(None); return };
+        match tang_android_bridge::theme::decode_argb(&bytes) {
+            Ok((w, h, argb)) => {
+                let mut rgba = Vec::with_capacity(argb.len() * 4);
+                for v in argb {
+                    let v = v as u32;
+                    rgba.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, 255]);
+                }
+                log::info!("emboss: wallpaper {w}x{h}");
+                gpui_wgpu::emboss::set_wallpaper(Some((w, h, rgba)));
+            }
+            Err(e) => log::error!("emboss: decode wallpaper: {e}"),
         }
-        Err(e) => log::error!("emboss: decode wallpaper: {e}"),
-    }
+    });
 }
 
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.

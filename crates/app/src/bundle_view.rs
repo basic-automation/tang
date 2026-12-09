@@ -861,6 +861,7 @@ impl LauncherView {
     }
 
     fn on_wallpaper_id(&mut self, id: i32, cx: &mut Context<Self>) {
+        super::emboss_proto::reload();
         // Tang's own set may have started while the id was being read.
         if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting {
             return;
@@ -1010,6 +1011,21 @@ impl LauncherView {
             }
             let saved_user = save_user.is_some_and(|p| tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
             let ok = tang_android_bridge::theme::set_system_wallpaper(&mut rgba, w, h, which)?;
+            // v2 prototype: keep Tang's own copy of the home wallpaper so the
+            // emboss sheet can bend it without storage access.
+            if ok && which == 1 && super::emboss_proto::on() {
+                let (png, idf) = super::emboss_proto::own_copy();
+                let tmp = png.with_extension("png.tmp");
+                let saved = std::fs::File::create(&tmp).map_err(|e| e.to_string()).and_then(|f| {
+                    use image::ImageEncoder;
+                    image::codecs::png::PngEncoder::new_with_quality(std::io::BufWriter::new(f), image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::NoFilter)
+                        .write_image(&rgba, w, h, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())
+                });
+                match saved.and_then(|_| std::fs::rename(&tmp, &png).map_err(|e| e.to_string())) {
+                    Ok(()) => if let Some(id) = tang_android_bridge::theme::wallpaper_id(1) { let _ = std::fs::write(&idf, id.to_string()); },
+                    Err(e) => log::warn!("emboss: keep wallpaper copy: {e}"),
+                }
+            }
             drop(rgba);
             purge_heap();
             log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());

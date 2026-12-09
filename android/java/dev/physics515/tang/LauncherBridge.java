@@ -166,6 +166,20 @@ public final class LauncherBridge {
         }
     }
 
+    /** "All files access" settings page for Tang: the only way an app can
+     *  read a wallpaper it didn't set on Android 13+. Skipped if granted. */
+    public static void requestAllFilesAccess() {
+        if (android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()) return;
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:" + ctx.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception e) {
+            Log.w(TAG, "requestAllFilesAccess: " + e);
+        }
+    }
+
     /** Copy the current home wallpaper to `path` (theme presets: adopt an
      *  external change). The original file if readable, else the drawable
      *  rendered at most 2560 px on the long side as PNG. False for a live

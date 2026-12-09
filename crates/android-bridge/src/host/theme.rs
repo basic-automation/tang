@@ -94,6 +94,7 @@ fn wallpaper_gen() -> u64 {
 pub fn wallpaper_id(_which: i32) -> Option<i32> {
     Some(wallpaper_gen() as i32)
 }
+pub fn request_all_files_access() { record("all files access"); }
 pub fn copy_system_wallpaper(path: &str) -> bool {
     std::fs::copy(wallpaper(), path).is_ok()
 }

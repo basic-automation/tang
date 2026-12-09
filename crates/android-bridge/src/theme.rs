@@ -163,6 +163,15 @@ pub fn wallpaper_id(which: i32) -> Option<i32> {
 
 /// Copy the current home wallpaper image to `path`; false for a live
 /// wallpaper or no access.
+/// Open Android's "All files access" page for Tang (lets it read a wallpaper
+/// set outside Tang on Android 13+). No-op when already granted.
+pub fn request_all_files_access() {
+    let _ = call_bridge("requestAllFilesAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("requestAllFilesAccess"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("requestAllFilesAccess: {e}"));
+}
+
 pub fn copy_system_wallpaper(path: &str) -> bool {
     call_bridge("copySystemWallpaper", |env, cls| {
         let p = env.new_string(path).map_err(|e| e.to_string())?;
