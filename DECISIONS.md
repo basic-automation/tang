@@ -468,3 +468,21 @@ ROADMAP.md now records that only the device download is outstanding.
 
 Side note: the `read-aloud-v1` release also exists (published 2026-12-07); its assets were
 not verified here because the read-aloud pins live in another loop's unmerged work.
+
+## 2026-12-08 — Loop state: two research workers launched; Phase 9 gate prep done
+
+- smart-topics-v1 verified host-side (see entry above and PR #35). The Phase 9 ground
+  rule now has exactly one leg left: the on-device download check, user-owned.
+- Slices in flight, both docs-only, both off origin/main, PRs for user merge:
+  - roadmap/storage-research → docs/turso-weftdb.md (Phase 19 Storage research; brief in
+    .briefs/storage-research.md).
+  - roadmap/model-research → docs/ask-tang-models.md (Phase 19 Models research; brief in
+    .briefs/model-research.md). Deliberately ticks NO ROADMAP box: its measurement legs
+    (tokens/s, RAM on the 10a) are device-bound, so the item is not complete.
+- Judgement call: ran two docs workers concurrently even though both append to
+  ROADMAP.md/DECISIONS.md. Chosen because the roadmap loop should keep both worker slots
+  busy; conflict surface is small (different checkbox lines, EOF appends) and resolution
+  is a rebase commit on whichever branch lands second — allowed under the review rules.
+- Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
+  + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
+  spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
