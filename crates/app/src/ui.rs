@@ -4046,7 +4046,13 @@ impl LauncherView {
                 let vis = (drows - 1 - r, k);
                 row = row.child(match dock.get(idx) {
                     Some(it) => {
-                        let fx = self.dock_cells.look(it, now_c, kc, rmc);
+                        let mut fx = self.dock_cells.look(it, now_c, kc, rmc);
+                        // Under an open folder's glass, dock icons fade too (not the open folder itself).
+                        let open_here = matches!(it, Item::Folder(f) if self.folder_open.as_deref() == Some(f.as_str()));
+                        if !open_here {
+                            let g = self.geo;
+                            fx.alpha *= 1.0 - self.under_palette(g.x0 + (k as f32 + 0.5) * g.slot_w, g.dock_bottom - (r as f32 + 0.5) * g.dock_row_h);
+                        }
                         let el = self.tile(("dock", idx), it, lay::Source::Dock(idx), dock_icon * fx.scale, slot_w, false, cx);
                         if fx.is_rest() { el } else {
                             self.icons_moving.set(true);

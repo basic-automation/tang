@@ -175,7 +175,9 @@ pub fn palette_cover(lobes: &[[f32; 6]], x: f32, y: f32) -> f32 {
         let across = ((r - l[2]).abs() - l[3]).max(0.0);
         let out = (along * along + across * across).sqrt();
         let k = (l[3] / (l[2] * 0.62).max(1.0)).clamp(0.0, 1.0);
-        best = best.max((1.0 - (out / 30.0)).clamp(0.0, 1.0) * k.max(if l[3] > 1.0 { 1.0 } else { 0.0 }));
+        // Fully gone within an icon's width of the band, fading over the next 24 dp.
+        let m = l[3] / 0.62;
+        best = best.max((1.0 - ((out - m) / 24.0)).clamp(0.0, 1.0) * k.max(if l[3] > 1.0 { 1.0 } else { 0.0 }));
     }
     best
 }
@@ -253,7 +255,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     }
     let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5))
         // Under an open folder's glass the home keys go (the icons fade there too).
-        .filter(|n| n.key == "cmd" || n.key.starts_with("dock-face") || palette_cover(lobes, n.rect[0] + n.rect[2] * 0.5, n.rect[1] + n.rect[3] * 0.5) < 0.5)
+        .filter(|n| n.key == "cmd" || palette_cover(lobes, n.rect[0] + n.rect[2] * 0.5, n.rect[1] + n.rect[3] * 0.5) < 0.5)
         .filter_map(|n| {
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
