@@ -17,7 +17,7 @@ struct U {
     light: vec4<f32>,
     // x: fine cell px (dark specks), y: coarse cell px (light specks).
     cells: vec4<f32>,
-    // xy: sheen highlight centre (px), z: strength, w: radius (px).
+    // Up to the room's strip light in screen axes: xyw = (x, y, z); z: strength.
     sheen: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
@@ -89,6 +89,32 @@ fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
     return c;
 }
 
+// Lustre sheen at p (0..1): the reflection of a long horizontal strip light
+// overhead, seen from an eye in front of the screen's centre. Upright, the
+// reflection lies past the top edge, so only a faint wide wash reaches the
+// glass; tipping the top back brings it down the screen as a brighter, tighter
+// bar; rolling left or right turns the bar and widens it on the low side.
+fn sheen_at(p: vec2<f32>) -> f32 {
+    let vp = u.viewport;
+    let up = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
+    // Screen point in px, y up, centred; eye ~0.8 screen heights out.
+    let pt = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, 0.0);
+    let eye = vec3(0.0, 0.0, vp.y * 0.8);
+    let v = normalize(eye - pt);
+    let r = vec3(-v.x, -v.y, v.z);              // view ray mirrored in the glass
+    // The strip runs level in the room: across the screen, perpendicular to up.
+    var a = cross(up, vec3(0.0, 0.0, 1.0));
+    if (length(a) < 0.05) { a = vec3(1.0, 0.0, 0.0); }
+    a = normalize(a);
+    // Along the strip every direction is lit: compare only across it.
+    let rp = normalize(r - a * dot(r, a));
+    let lp = normalize(up - a * dot(up, a));
+    let c = max(dot(rp, lp), 0.0);
+    // A tight bar, a soft glow around it, and a faint wash that is all an
+    // upright phone shows.
+    return pow(c, 60.0) * 0.8 + pow(c, 6.0) * 0.2 + c * c * 0.3;
+}
+
 fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p); }
     // Cover-fit the wallpaper to the viewport, centred.
@@ -124,8 +150,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     col = col * (1.0 - clamp(occl / (maxh * 2.0), 0.0, 1.0) * 0.28);
     // Lustre sheen: a broad soft highlight where the room light reflects (it
     // moves with the phone's tilt), brighter on slopes facing it.
-    let d = (p - u.sheen.xy) / u.sheen.w;
-    let s = exp(-dot(d, d) * 1.5) * u.sheen.z * clamp(1.0 + diff * 2.0, 0.0, 2.0);
+    let s = sheen_at(p) * u.sheen.z * clamp(1.0 + diff * 2.0, 0.0, 2.0);
     if (u.paper.a > 1.5) {
         // The film is read where the print is read, so it bends with the bumps.
         // Lustre paper shows its tooth mostly in the sheen: grain x(1 + 4s/strength).

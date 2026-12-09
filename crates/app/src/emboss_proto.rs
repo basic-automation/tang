@@ -126,22 +126,14 @@ pub fn reload() {
 
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.
 /// True when the shapes changed (draw once more).
-/// Where the room light's reflection sits on the screen (device px). The light
-/// stays put in the room, so tilting the phone slides it the other way. The
-/// resting grip drifts in slowly (~3 s), so any holding angle rests at the
-/// default spot, upper left.
-fn light_at(vw: f32, vh: f32) -> [f32; 2] {
-    static REST: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
-    let g = *tang_android_bridge::events::TILT.lock().unwrap();
-    let mut rest = REST.lock().unwrap();
-    let r = rest.get_or_insert(g);
-    for i in 0..3 { r[i] += (g[i] - r[i]) * 0.01; }
-    let (dx, dy) = (g[0] - r[0], g[1] - r[1]);
-    let k = 1.6;
-    [vw * (0.32 + dx * k), vh * (0.22 - dy * k)]
+/// Up, towards the room's light, in screen axes (x right, y up, z out of the
+/// glass): straight from the gravity sensor, so the sheen follows the phone's
+/// real angle.
+fn light_up() -> [f32; 3] {
+    *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, vw: f32, vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -156,9 +148,8 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, vw: f3
         // same lightness step over the theme's surface (dark: GRAIN/L of the
         // way to black, light: GRAIN/(1-L) of the way to white).
         grain_over: grain(),
-        glint: light_at(vw, vh),
+        up: light_up(),
         sheen: 0.15,
-        sheen_r: vw.max(vh) * 0.45,
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); [(GRAIN_PHOTO / l).min(0.3), (GRAIN_PHOTO / (1.0 - l)).min(0.3)] },
     });
     let shapes = under.iter().chain(over).filter_map(|n| {

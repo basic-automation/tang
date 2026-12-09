@@ -39,15 +39,16 @@ pub struct Look {
     /// opacities [dark, light] instead of solid colours.
     pub grain_over: bool,
     pub alphas: [f32; 2],
-    /// Lustre sheen: centre of the soft highlight (device px), its strength
-    /// (0..1, ~0.08 is satin) and radius (px). The grain shows more inside it.
-    pub glint: [f32; 2],
+    /// Lustre sheen from a strip light fixed in the room: `light` is the
+    /// direction up to it in screen axes (x right, y up, z out of the glass;
+    /// from the gravity sensor), `sheen` the peak strength (0..1). The grain
+    /// shows more inside it.
+    pub up: [f32; 3],
     pub sheen: f32,
-    pub sheen_r: f32,
 }
 
 impl Default for Look {
-    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0, grain_over: false, alphas: [0.0; 2], glint: [0.0; 2], sheen: 0.0, sheen_r: 1.0 } }
+    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0, grain_over: false, alphas: [0.0; 2], up: [0.0, 0.7, 0.7], sheen: 0.0 } }
 }
 
 #[derive(Default)]
@@ -172,7 +173,7 @@ impl Gpu {
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, 0.0, 0.0, l.glint[0], l.glint[1], l.sheen, l.sheen_r.max(1.0)];
+            l.fine, l.coarse, 0.0, 0.0, l.up[0], l.up[1], l.sheen, l.up[2]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
