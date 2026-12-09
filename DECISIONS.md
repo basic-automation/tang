@@ -475,3 +475,29 @@ basic-automation) for time-series weather and call history.
 5. **Device legs stay user-owned.** No Android build, APK size measurement, or RAM
    measurement done in this docs-only slice. Listed in the research doc as follow-up
    items.
+
+## 2026-12-09 — Review-fix round on PR #36 (roadmap/storage-research)
+
+Review verdict was BLOCK with two P0 findings and one P1. Fixes applied to
+`docs/turso-weftdb.md` only:
+
+1. **P0-1: Invented MATCH operator syntax replaced.** The doc showed
+   `WHERE v MATCH vector(...)` which does not exist in libSQL. Fixed to use the
+   real `vector_top_k('users_idx', ?, ?)` table-valued function, confirmed from
+   vectorvtab.c:239 (`sqlite3_declare_vtab`) and integration_tests.rs:843
+   (`SELECT * FROM vector_top_k('users_idx', ?, ?)`). The `distance` column is
+   not in the TVF result schema (only `id`), so the example and surrounding
+   prose were updated to remove the computed-distance reference.
+
+2. **P0-2: Wrong sqlean-extensions feature description corrected.** The doc
+   claimed `sqlean-extensions` pulls in `tantivy` + `zstd-sys` for full-text
+   search. False — verified from `libsql-ffi/Cargo.toml`: it pulls sqlean
+   extension crates (uuid, crypto, fuzzy, math, stats, text, regexp). All six
+   occurrences of the wrong description across the doc were fixed, including
+   the license audit table, APK size section, Android build path, WeftDB's use
+   of Turso subsection, and pre-1.0 stability notes.
+
+3. **P1: Uncited claims cited.** Added GitHub commits API URL for last-commit
+   date, GitHub issues search URL for Android CI claim, and clarified crate-vs-
+   repo naming (repo is tursodatabase/libsql; Rust SDK crate is `turso` on
+   crates.io).
