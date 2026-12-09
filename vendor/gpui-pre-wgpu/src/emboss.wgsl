@@ -285,15 +285,18 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let am = 1.0 / (1.0 + exp(max(kd, 0.0) * 1.7 / (sig * 0.5)));
         col = mix(col, col * 0.95, am);
         col = mix(col, col * 0.86, dk);
-        col = mix(col, vec3(1.0), lt * 0.9);
+        col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.3;
         let isg = u.shadow * 0.35;
         let di = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
         let li = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
-        col = mix(col, col * 0.84, di);
-        col = mix(col, vec3(1.0), li * 0.7);
+        // Only a rim: deep inside, the raised paper keeps the photo's own
+        // colour (a whole-tile wash read as a grey plate on dark photos).
+        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd);
+        col = mix(col, col * 0.84, di * rim);
+        col = mix(col, vec3(1.0), li * rim * 0.45);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
