@@ -11530,7 +11530,7 @@ impl Render for LauncherView {
                 }
                 Some(arcs)
             })().unwrap_or_default();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);

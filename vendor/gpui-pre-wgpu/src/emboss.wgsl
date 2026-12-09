@@ -19,6 +19,7 @@ struct U {
     cells: vec4<f32>,
     // Up to the room's strip light in screen axes: xyw = (x, y, z); z: strength.
     sheen: vec4<f32>,
+    tint: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -292,7 +293,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             gc = gc / 6.0;
             // A light white tint, a soft darkening just inside the edge (the
             // glass's thickness), then the rims.
-            gc = mix(gc, vec3(1.0), 0.12);
+            gc = mix(gc, u.tint.rgb, u.tint.a);   // the command bar's fill
             let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
             gc = gc * (1.0 - 0.07 * thick);
             let face = dot(outn, tw);
