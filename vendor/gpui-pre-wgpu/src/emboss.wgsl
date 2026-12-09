@@ -65,7 +65,7 @@ fn key_hard(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z > 1.5 && b.z < 5.5) { continue; }
+        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; }
         d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
     }
     return d;
@@ -76,7 +76,7 @@ fn key_d(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z > 1.5 && b.z < 5.5) { continue; } // glass (command bar, dock) isn't raised; cards are
+        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; } // glass (command bar, dock) isn't raised; cards are
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
         let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
@@ -401,6 +401,13 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 @fragment fn fs_gloss(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
     if (u.tint.a < 0.0) { return vec4(0.0); }   // debug: no light passes
+    // The widgets' own UI (the lowdown's text, the wordmark) takes the same
+    // soft lustre as the paper they sit on.
+    if (finish_d(p, 5.5, 7.5) < 0.0) {
+        let n0 = vec3(0.0, 0.0, 1.0);
+        let s0 = (spec(p, n0, 10.0) * 0.6 + spec(p, n0, 70.0) * 0.4) * u.sheen.z * 0.1;
+        return vec4(vec3(s0), 0.0);
+    }
     var d = 1e9;
     var fin = 0.0;
     var c = vec2(0.0);

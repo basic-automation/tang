@@ -161,16 +161,47 @@ fn key_radius(size: f32) -> f32 {
     (c.iter().map(eff).sum::<f32>() / 4.0).clamp(0.0, size * 0.5)
 }
 
+/// How far (0..1) a point lies under a palette arc band (see the shader's
+/// lobes: centre, radius, half thickness, mid angle, half span), with an
+/// icon's margin so an icon whose centre is near the edge fades too.
+pub fn palette_cover(lobes: &[[f32; 6]], x: f32, y: f32) -> f32 {
+    let mut best = 0.0f32;
+    for l in lobes {
+        let (dx, dy) = (x - l[0], y - l[1]);
+        let r = (dx * dx + dy * dy).sqrt();
+        let th = dx.atan2(dy);
+        let d = (th - l[4] + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        let along = (d.abs() - l[5]).max(0.0) * l[2];
+        let across = ((r - l[2]).abs() - l[3]).max(0.0);
+        let out = (along * along + across * across).sqrt();
+        let k = (l[3] / (l[2] * 0.62).max(1.0)).clamp(0.0, 1.0);
+        best = best.max((1.0 - (out / 30.0)).clamp(0.0, 1.0) * k.max(if l[3] > 1.0 { 1.0 } else { 0.0 }));
+    }
+    best
+}
+
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.
 /// True when the shapes changed (draw once more).
 /// Up, towards the room's light, in screen axes (x right, y up, z out of the
 /// glass): straight from the gravity sensor, so the sheen follows the phone's
 /// real angle.
+/// Screen offset (dp) of a shadow `len` long cast by the room light, the
+/// same direction and reach as the shader's raised shadows.
+pub fn shadow_offset(len: f32) -> (f32, f32) {
+    let [x, y, z] = light_up();
+    let n = (x * x + y * y + z * z).sqrt().max(1e-5);
+    let (x, y) = (x / n, y / n);
+    let l = (x * x + y * y).sqrt();
+    if l < 0.02 { return (len * 0.25, len * 0.7) }
+    let reach = (l / 0.7).clamp(0.4, 1.6);
+    (-x / l * len * reach, y / l * len * reach)
+}
+
 fn light_up() -> [f32; 3] {
     *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -220,7 +251,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         let w = n.rect[2];
         best.entry(n.key.as_str()).and_modify(|b| *b = b.min(w)).or_insert(w);
     }
-    let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5)).filter_map(|n| {
+    let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5))
+        // Under an open folder's glass the home keys go (the icons fade there too).
+        .filter(|n| n.key == "cmd" || n.key.starts_with("dock-face") || palette_cover(lobes, n.rect[0] + n.rect[2] * 0.5, n.rect[1] + n.rect[3] * 0.5) < 0.5)
+        .filter_map(|n| {
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
             let [x, y, w, h] = n.rect;
@@ -285,6 +319,9 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // The lowdown: a raised paper card (the design), flat on top.
     if let Some([x, y, w, h]) = card {
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card });
+    }
+    if let Some([x, y, w, h]) = lit {
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit });
     }
     set_shapes(shapes)
 }

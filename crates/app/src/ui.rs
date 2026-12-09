@@ -834,6 +834,8 @@ struct LauncherView {
     cmd_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// The lowdown card's bounds this frame (paper look), for the shader.
     lowdown_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The open folder's palette arcs last frame (centre x, y, radius, half thickness, mid, half span).
+    palette_lobes: std::cell::RefCell<Vec<[f32; 6]>>,
     /// Home's raised tiles, kept while a folder is open over them.
     home_tiles_cache: std::cell::RefCell<(Vec<tang_core::a11y::Node>, Vec<tang_core::a11y::Node>)>,
     /// The dock's box painted last frame (the v2 glass dock).
@@ -1254,6 +1256,7 @@ impl LauncherView {
             folder_faces: Default::default(),
             folder_faces_painted: Default::default(),
             home_tiles_cache: Default::default(),
+            palette_lobes: Default::default(),
             lowdown_painted: Default::default(),
             cmd_rect: Default::default(),
             dock_painted: Default::default(),
@@ -3968,6 +3971,8 @@ impl LauncherView {
                             fx.scale *= ss;
                             self.icons_moving.set(true);
                         }
+                        // An open folder's glass sits on top: home icons under it fade out.
+                        fx.alpha *= 1.0 - self.under_palette(self.geo.x0 + (col as f32 + 0.5) * cell_w, full_top + (r as f32 + 0.5) * cell_h);
                         let el = self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx);
                         if fx.is_rest() { el } else { div().relative().left(px(fx.dx)).top(px(fx.dy + icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha).child(el).into_any_element() }
                     }
@@ -4248,6 +4253,13 @@ impl LauncherView {
         tang_ui::TileFx { face_scale: s, ..Default::default() }
     }
 
+    /// How far (0..1) the open folder's glass covers the point (x, y), window
+    /// dp: 1 inside an arc band (with an icon's margin), 0 away from it.
+    fn under_palette(&self, x: f32, y: f32) -> f32 {
+        if self.folder_open.is_none() { return 0.0 }
+        emboss_proto::palette_cover(&self.palette_lobes.borrow(), x, y)
+    }
+
     /// The welcome burst behind the launched app's tile: (t seconds, moving).
     fn welcome_burst(&self, id: &AppId) -> Option<f32> {
         let at = self.welcome.at?;
@@ -4484,6 +4496,11 @@ impl LauncherView {
             let r = self.roll(80, tkey(id), text);
             let text = r.text;
             let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
+            // v2 design: the lowdown card's text is Inter (bold headline, regular details).
+            if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+                let (size, w) = if matches!(ty, Type::H2) { (16.0, gpui::FontWeight::BOLD) } else { (13.0, gpui::FontWeight::NORMAL) };
+                el = el.font_family("Inter").font_weight(w).text_size(tang_ui::rem(size / tang_ui::font_scale()));
+            }
             let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
             let offsets: &[(f32, f32)] = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { &[] } else { &offsets[..] };
             for &(dx, dy) in offsets {
@@ -4584,7 +4601,7 @@ impl LauncherView {
                 .flex_col()
                 .gap(px(4.0))
                 .child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0())
-                .child(div().ty(Type::Label).text_color(ca(ink, 0xa0)).font_weight(gpui::FontWeight::BOLD).child("LOWDOWN"))
+                .child(div().font_family("Inter").font_weight(gpui::FontWeight::BOLD).text_size(tang_ui::rem(11.0 / tang_ui::font_scale())).text_color(ca(ink, 0xa0)).child("L O W D O W N"))
                 .child(line1)
                 .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2 * 0.75)))
                 .child(div().absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().child(div().size(px(32.0)).rounded(px(16.0)).bg(c(t.accent()))));
@@ -11170,9 +11187,13 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     // whole layered stack, so the outline of the wordmark always meets 4.5:1.
     if paper {
         // Soft drop shadow: a few faint copies down-right (no blur in GPUI).
-        for (k, (dx, dy)) in [(1.0, 2.0), (2.0, 3.0), (2.0, 4.0), (3.0, 5.0)].into_iter().enumerate() {
-            let a = [0x22u8, 0x1a, 0x12, 0x0c][k];
-            stack = stack.child(layer(0.0, dx, dy, fill).text_color(ca(fill, a)).child(text.to_string()));
+        // ~4 dp down, ~4 dp blur (the design): faint copies on two rings round the offset.
+        // Cast by the room light, like the raised shadows (follows the tilt).
+        let (sx, sy) = emboss_proto::shadow_offset(4.0);
+        for i in 0..16 {
+            let (r, a) = if i < 8 { (2.0f32, 0x0cu8) } else { (4.0, 0x06) };
+            let th = (i % 8) as f32 * std::f32::consts::TAU / 8.0 + if i < 8 { 0.0 } else { 0.39 };
+            stack = stack.child(layer(0.0, sx + r * th.cos(), sy + r * th.sin(), fill).text_color(ca(fill, a)).child(text.to_string()));
         }
     } else {
         for &(off, _) in &layers {
@@ -11618,7 +11639,8 @@ impl Render for LauncherView {
                 }
                 Some(arcs)
             })().unwrap_or_default();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            *self.palette_lobes.borrow_mut() = lobes.clone();
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
