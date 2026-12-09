@@ -7,8 +7,10 @@ struct U {
     refract: f32,
     shade: f32,
     shadow: f32,
-    _p0: f32, _p1: f32, _p2: f32,
-    // rgb: paper colour; a: 1 = draw paper instead of the wallpaper image.
+    // Grain-over opacities of the dark and light specks; has_wall: 1 = an image is bound.
+    a_dark: f32, a_light: f32, has_wall: f32,
+    // rgb: paper colour; a: 1 = solid paper instead of the wallpaper image,
+    // 2 = grain film over the wallpaper (or over what's behind the window).
     paper: vec4<f32>,
     // Specks: rgb colour, a = share of cells they cover.
     dark: vec4<f32>,
@@ -76,8 +78,16 @@ fn paper(p: vec2<f32>) -> vec3<f32> {
     return c;
 }
 
+// Grain film at p as premultiplied colour: black or white specks, or nothing.
+fn film(p: vec2<f32>) -> vec4<f32> {
+    var c = vec4(0.0);
+    if (hash(floor(p / u.cells.x)) < u.dark.a) { c = vec4(0.0, 0.0, 0.0, u.a_dark); }
+    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = vec4(u.a_light, u.a_light, u.a_light, u.a_light); }
+    return c;
+}
+
 fn wall_at(p: vec2<f32>) -> vec3<f32> {
-    if (u.paper.a > 0.5) { return paper(p); }
+    if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p); }
     // Cover-fit the wallpaper to the viewport, centred.
     let sc = max(u.viewport.x / u.tex.x, u.viewport.y / u.tex.y);
     let off = (u.viewport - u.tex * sc) * 0.5;
@@ -109,5 +119,11 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     occl = occl + max(height(p - o * 0.5) - h0, 0.0);
     let maxh = max(1.0, u.shadow);
     col = col * (1.0 - clamp(occl / (maxh * 2.0), 0.0, 1.0) * 0.28);
+    if (u.paper.a > 1.5) {
+        // The film is read where the print is read, so it bends with the bumps.
+        let f = film(p + g * u.refract);
+        if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
+        col = col * (1.0 - f.a) + f.rgb;
+    }
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }

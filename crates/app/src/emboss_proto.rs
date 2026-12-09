@@ -9,7 +9,7 @@ pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = tang_android_bridge::actions::files_dir().join("emboss").exists();
-        if on && !paper() { load_wallpaper() }
+        if on && !paper() && !grain() { load_wallpaper() }
         on
     })
 }
@@ -17,6 +17,20 @@ pub fn on() -> bool {
 /// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
 fn paper() -> bool {
     std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim() == "paper")
+}
+
+/// `files/emboss` says `grain`: the paper grain as a film over the wallpaper.
+fn grain() -> bool {
+    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim() == "grain")
+}
+
+/// OKLab lightness of `rgb` (0..1 sRGB).
+fn oklab_l(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(srgb_to_lin);
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
 }
 
 /// Lightness step of the paper specks (OKLab L), as in the design mock.
@@ -82,10 +96,15 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb) -> boo
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
     set_look(Look {
         band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0),
-        paper: paper().then_some(base),
+        paper: (paper() || grain()).then_some(base),
         // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
         dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],
         fine: f(0.5).max(1.0), coarse: f(1.4).max(1.0),
+        // Over a wallpaper the specks are black / white; their opacity gives the
+        // same lightness step over the theme's surface (dark: GRAIN/L of the
+        // way to black, light: GRAIN/(1-L) of the way to white).
+        grain_over: grain(),
+        alphas: { let l = oklab_l(base).clamp(0.05, 0.95); [(GRAIN / l).min(0.2), (GRAIN / (1.0 - l)).min(0.2)] },
     });
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;

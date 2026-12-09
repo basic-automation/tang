@@ -34,10 +34,15 @@ pub struct Look {
     pub light: [f32; 4],
     pub fine: f32,
     pub coarse: f32,
+    /// Grain as a film over the wallpaper (or, with no wallpaper image, over
+    /// whatever is behind the window): specks are black and white at these
+    /// opacities [dark, light] instead of solid colours.
+    pub grain_over: bool,
+    pub alphas: [f32; 2],
 }
 
 impl Default for Look {
-    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0 } }
+    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0, grain_over: false, alphas: [0.0; 2] } }
 }
 
 #[derive(Default)]
@@ -129,7 +134,7 @@ impl Gpu {
         // Paper needs no image: a 1×1 stand-in keeps the bind group whole.
         static BLANK: std::sync::OnceLock<(u32, u32, Arc<Vec<u8>>, u64)> = std::sync::OnceLock::new();
         let blank = BLANK.get_or_init(|| (1, 1, Arc::new(vec![255; 4]), 0));
-        let Some((w, h, px, g0)) = st.wall.as_ref().or(st.look.paper.map(|_| blank)) else { self.tex = None; return false };
+        let Some((w, h, px, g0)) = st.wall.as_ref().or((st.look.paper.is_some() || st.look.grain_over).then_some(blank)) else { self.tex = None; return false };
         if self.tex.as_ref().map(|t| t.0) != Some(*g0) {
             let size = wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 };
             let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -159,7 +164,8 @@ impl Gpu {
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
         let u: [f32; 32] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
-            l.shadow, 0.0, 0.0, 0.0, pc[0], pc[1], pc[2], if l.paper.is_some() { 1.0 } else { 0.0 },
+            l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
+            pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
             l.fine, l.coarse, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
