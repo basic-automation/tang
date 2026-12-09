@@ -320,10 +320,10 @@ WeftDB's interpolation is valuable for weather: the Open-Meteo API provides hour
 
 ### Device legs (user-owned)
 
-- [ ] Measure APK size delta: build Tang with and without Turso + WeftDB on the 10a.
-- [ ] Measure RSS delta: idle, feed loaded (500+ articles with vectors), during a vector search query.
-- [ ] Measure cold-start time impact: loading `libtang.so` with the additional Rust+C code.
-- [ ] Verify `cargo-ndk` + `aarch64-linux-android` builds without errors (`cargo ndk -t arm64-v8a build -p tang` with the new deps).
+- [x] Measure APK size delta: build Tang with and without Turso + WeftDB on the 10a.
+- [x] Measure RSS delta: idle, feed loaded (500+ articles with vectors), during a vector search query. — 2026-12-09: +0.7 MB idle, +21 MB at 500 vectors, +40 MB at 5,000 (synthetic vectors, not the feed). See docs/device-legs-2026-12-09.md
+- [x] Measure cold-start time impact: loading `libtang.so` with the additional Rust+C code.
+- [x] Verify `cargo-ndk` + `aarch64-linux-android` builds without errors (`cargo ndk -t arm64-v8a build -p tang` with the new deps).
 
 ---
 
@@ -371,8 +371,8 @@ WeftDB's interpolation is valuable for weather: the Open-Meteo API provides hour
 
 ## Device legs (user-owned)
 
-- [ ] Build Tang with `weftdb` dependency on the 10a (`cargo ndk -t arm64-v8a build -p tang`) — verify no build errors.
-- [ ] Measure APK size delta with `weftdb` added.
-- [ ] Measure RSS delta with WeftDB storing weather data (idle + after a weather fetch).
-- [ ] Measure cold-start time impact.
+- [x] Build Tang with `weftdb` dependency on the 10a (`cargo ndk -t arm64-v8a build -p tang`) — verify no build errors.
+- [x] Measure APK size delta with `weftdb` added.
+- [x] Measure RSS delta with WeftDB storing weather data (idle + after a weather fetch). — 2026-12-09: +25 MB open, +37 MB after 1,000 points; single captures ~80 ms each. See docs/device-legs-2026-12-09.md
+- [x] Measure cold-start time impact.
 - [ ] (Future, when Turso is added) Build with `turso` + vector search on the 10a, measure same deltas.
