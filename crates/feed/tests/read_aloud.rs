@@ -179,8 +179,9 @@ fn voice_download_with_fake_transport() {
     );
     assert!(bad_result.is_err(), "bad checksum should be rejected");
     // The .part file should be gone (no orphaned files)
+    // The bad download went to dir2, so its .part belongs there (goldfish P2: was asserting dir)
     assert!(
-        !dir.path().join("test-voice.bin.part").exists(),
+        !dir2.path().join("test-voice.bin.part").exists(),
         "orphaned .part file left behind"
     );
     // The original valid file in the first directory should still exist
