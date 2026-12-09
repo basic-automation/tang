@@ -80,10 +80,12 @@ fn paper(p: vec2<f32>) -> vec3<f32> {
 }
 
 // Grain film at p as premultiplied colour: black or white specks, or nothing.
-fn film(p: vec2<f32>) -> vec4<f32> {
+// `lift` scales only the light specks (the sheen catching the paper's tooth).
+fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
     var c = vec4(0.0);
     if (hash(floor(p / u.cells.x)) < u.dark.a) { c = vec4(0.0, 0.0, 0.0, u.a_dark); }
-    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = vec4(u.a_light, u.a_light, u.a_light, u.a_light); }
+    let al = min(u.a_light * lift, 0.6);
+    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = vec4(al, al, al, al); }
     return c;
 }
 
@@ -127,14 +129,16 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 1.5) {
         // The film is read where the print is read, so it bends with the bumps.
         // Lustre paper shows its tooth mostly in the sheen: grain x(1 + 4s/strength).
-        var f = film(p + g * u.refract);
-        f = f * clamp(1.0 + 4.0 * s / max(u.sheen.z, 0.001), 1.0, 5.0);
+        // Only the light specks lift in the sheen; the dark ones stay as they are.
+        let f = film(p + g * u.refract, clamp(1.0 + 4.0 * s / max(u.sheen.z, 0.001), 1.0, 5.0));
         if (u.has_wall < 0.5) {   // over the system wallpaper: specks and sheen only
             let a = clamp(f.a + s * (1.0 - f.a), 0.0, 1.0);
             return vec4(f.rgb + vec3(s) * (1.0 - f.a), a);
         }
         col = col * (1.0 - f.a) + f.rgb;
     }
-    col = col + (vec3(1.0) - col) * s;
+    // Colour dodge: the sheen brightens in proportion to what's there, so
+    // colours keep their hue and darks stay dark.
+    col = col / max(vec3(1.0 - s), vec3(0.05));
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }

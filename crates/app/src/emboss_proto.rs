@@ -141,7 +141,7 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, vw: f3
         paper: (paper() || grain()).then_some(base),
         // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
         dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],
-        fine: f(0.5).max(1.0), coarse: f(1.4).max(1.0),
+        fine: 1.0, coarse: 2.0, // device px: as tight as the screen allows
         // Over a wallpaper the specks are black / white; their opacity gives the
         // same lightness step over the theme's surface (dark: GRAIN/L of the
         // way to black, light: GRAIN/(1-L) of the way to white).
