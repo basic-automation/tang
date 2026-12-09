@@ -291,8 +291,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.3;
         let isg = u.shadow * 0.35;
-        let di = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
+        // Cup: shadow on the lit (top) wall, highlight on the far (bottom) one.
+        let di = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
         // Only a rim: deep inside, the raised paper keeps the photo's own
         // colour (a whole-tile wash read as a grey plate on dark photos).
         let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd);
