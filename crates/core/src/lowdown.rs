@@ -70,7 +70,14 @@ pub struct Weather {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WeatherGlyph { Clear, Cloud, Rain, Snow, Fog, Storm }
+pub enum WeatherGlyph {
+    Clear,
+    Cloud,
+    Rain,
+    Snow,
+    Fog,
+    Storm,
+}
 
 /// Everything the lowdown knows right now.
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +103,9 @@ pub struct Facts {
 /// Next event accessor (Phase 6 compat): the soonest non-ended timed event.
 impl Facts {
     pub fn next(&self) -> Option<&Event> {
-        self.day.iter().find(|e| !e.all_day && e.end.map_or(true, |end| end.secs > self.now.secs))
+        self.day
+            .iter()
+            .find(|e| !e.all_day && e.end.map_or(true, |end| end.secs > self.now.secs))
     }
     pub fn next_event(&self) -> Option<Event> {
         self.next().cloned()
@@ -115,8 +124,19 @@ pub struct Candidate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateKind {
-    NextUp, Now, LeaveBy, DayBrief, Between, Tomorrow,
-    AllDay, Clash, Related, Alarm, Battery, WeatherTurn, Date,
+    NextUp,
+    Now,
+    LeaveBy,
+    DayBrief,
+    Between,
+    Tomorrow,
+    AllDay,
+    Clash,
+    Related,
+    Alarm,
+    Battery,
+    WeatherTurn,
+    Date,
 }
 
 /// Inputs the rank function needs beyond `Facts`.
@@ -183,47 +203,60 @@ pub const SCORE_TABLE: ScoreTable = ScoreTable {
     seen_penalty_min: 120,
     sim_max_fraction: 0.2,
     moment_table: [
-        (5, 12, 1.0),   // morning peak
-        (12, 18, 0.8),  // afternoon
-        (18, 22, 0.5),  // evening
-        (22, 30, 0.3),  // night (use 30 to cover 22-24 + 0-5)
+        (5, 12, 1.0),  // morning peak
+        (12, 18, 0.8), // afternoon
+        (18, 22, 0.5), // evening
+        (22, 30, 0.3), // night (use 30 to cover 22-24 + 0-5)
     ],
 };
 
 /// Look up a base score by kind.
 pub fn base_score(kind: CandidateKind) -> f64 {
-    SCORE_TABLE.base.iter().find(|(name, _)| {
-        name == &match kind {
-            CandidateKind::Now => "Now",
-            CandidateKind::NextUp => "NextUp",
-            CandidateKind::LeaveBy => "LeaveBy",
-            CandidateKind::Clash => "Clash",
-            CandidateKind::DayBrief => "DayBrief",
-            CandidateKind::Alarm => "Alarm",
-            CandidateKind::Between => "Between",
-            CandidateKind::Related => "Related",
-            CandidateKind::Tomorrow => "Tomorrow",
-            CandidateKind::Battery => "Battery",
-            CandidateKind::AllDay => "AllDay",
-            CandidateKind::WeatherTurn => "WeatherTurn",
-            CandidateKind::Date => "Date",
-        }
-    }).map(|(_, v)| *v).unwrap_or(0.0)
+    SCORE_TABLE
+        .base
+        .iter()
+        .find(|(name, _)| {
+            name == &match kind {
+                CandidateKind::Now => "Now",
+                CandidateKind::NextUp => "NextUp",
+                CandidateKind::LeaveBy => "LeaveBy",
+                CandidateKind::Clash => "Clash",
+                CandidateKind::DayBrief => "DayBrief",
+                CandidateKind::Alarm => "Alarm",
+                CandidateKind::Between => "Between",
+                CandidateKind::Related => "Related",
+                CandidateKind::Tomorrow => "Tomorrow",
+                CandidateKind::Battery => "Battery",
+                CandidateKind::AllDay => "AllDay",
+                CandidateKind::WeatherTurn => "WeatherTurn",
+                CandidateKind::Date => "Date",
+            }
+        })
+        .map(|(_, v)| *v)
+        .unwrap_or(0.0)
 }
 
 /// Urgency factor: ramps from 0 at `window` min before, peaks at start,
 /// stays at 1.0 for `decay` min after start, then drops to 0.
 pub fn urgency(t_until: i64, window: i64, decay: i64) -> f64 {
-    if t_until < -decay { return 0.0 }
-    if t_until <= 0 { return 1.0 }
-    if t_until >= window { return 0.0 }
+    if t_until < -decay {
+        return 0.0;
+    }
+    if t_until <= 0 {
+        return 1.0;
+    }
+    if t_until >= window {
+        return 0.0;
+    }
     1.0 - (t_until as f64 / window as f64)
 }
 
 /// Moment factor: time-of-day multiplier from the table.
 pub fn moment(hour: i64, table: &[(i64, i64, f64)]) -> f64 {
     for &(start, end, factor) in table.iter() {
-        if hour >= start && hour < end { return factor }
+        if hour >= start && hour < end {
+            return factor;
+        }
     }
     0.3 // default night
 }
@@ -254,32 +287,46 @@ fn score_adjustment(e_id: i64, s: &Signals) -> f64 {
 pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
     let hour = f.now.secs.div_euclid(3600).rem_euclid(24);
-    let moment_factor = s.moment_override.unwrap_or_else(|| moment(hour, &SCORE_TABLE.moment_table));
+    let moment_factor = s
+        .moment_override
+        .unwrap_or_else(|| moment(hour, &SCORE_TABLE.moment_table));
 
     // Day boundaries for local wall-clock date partitioning
     let secs_into_day = f.now.secs.rem_euclid(86400);
-    let today_start = Instant { secs: f.now.secs - secs_into_day };
-    let tomorrow_start = Instant { secs: today_start.secs + 86400 };
+    let today_start = Instant {
+        secs: f.now.secs - secs_into_day,
+    };
+    let tomorrow_start = Instant {
+        secs: today_start.secs + 86400,
+    };
 
     // --- Calendar-event candidates within the window ---
     // Only events within EVENT_WINDOW_MIN generate NextUp/Now/LeaveBy.
     // Events beyond that contribute to DayBrief (a single morning brief for today only).
-    let timed_events: Vec<&Event> = f.day.iter()
+    let timed_events: Vec<&Event> = f
+        .day
+        .iter()
         .filter(|e| !e.all_day && !e.self_status.is_rejected())
         .collect();
-    let future_timed: Vec<&Event> = timed_events.iter()
+    let future_timed: Vec<&Event> = timed_events
+        .iter()
         .filter(|e| {
-            let since_end = e.end.map(|end| f.now.minutes_until(end)).unwrap_or(i64::MAX);
+            let since_end = e
+                .end
+                .map(|end| f.now.minutes_until(end))
+                .unwrap_or(i64::MAX);
             since_end >= 0
         })
         .map(|e| *e)
         .collect();
     // Today's future timed events (not tomorrow)
-    let today_timed: Vec<&Event> = future_timed.iter()
+    let today_timed: Vec<&Event> = future_timed
+        .iter()
         .filter(|e| e.start.secs >= today_start.secs && e.start.secs < tomorrow_start.secs)
         .map(|e| *e)
         .collect();
-    let soon: Vec<&Event> = today_timed.iter()
+    let soon: Vec<&Event> = today_timed
+        .iter()
         .filter(|e| {
             let m = f.now.minutes_until(e.start);
             (0..=EVENT_WINDOW_MIN).contains(&m) || m <= 0
@@ -293,20 +340,40 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
 
         // Clash: overlapping accepted events within the soon list
         if !e.all_day && soon.len() > 1 {
-            let clash_count = soon.iter()
+            let clash_count = soon
+                .iter()
                 .filter(|o| o.id != e.id)
                 .filter(|o| {
                     let o_start = f.now.minutes_until(o.start);
-                    let o_end = o.end.map(|end| f.now.minutes_until(end)).unwrap_or(o_start + 60);
-                    let e_end = e.end.map(|end| f.now.minutes_until(end)).unwrap_or(t_until + 60);
+                    let o_end = o
+                        .end
+                        .map(|end| f.now.minutes_until(end))
+                        .unwrap_or(o_start + 60);
+                    let e_end = e
+                        .end
+                        .map(|end| f.now.minutes_until(end))
+                        .unwrap_or(t_until + 60);
                     t_until < o_end && o_start < e_end
                 })
                 .count();
             if clash_count > 0 {
                 let headline = format!("{} & {} more clash", e.title, clash_count);
                 let line2 = format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""));
-                let score = base_score(CandidateKind::Clash) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor * score_adjustment(e.id, s);
-                out.push(Candidate { kind: CandidateKind::Clash, score, headline, line2: line2.trim().to_string(), tap: Tap::Event(e.id) });
+                let score = base_score(CandidateKind::Clash)
+                    * urgency(
+                        t_until,
+                        SCORE_TABLE.urgency_window_min,
+                        SCORE_TABLE.urgency_decay_after_start,
+                    )
+                    * moment_factor
+                    * score_adjustment(e.id, s);
+                out.push(Candidate {
+                    kind: CandidateKind::Clash,
+                    score,
+                    headline,
+                    line2: line2.trim().to_string(),
+                    tap: Tap::Event(e.id),
+                });
                 continue;
             }
         }
@@ -328,37 +395,85 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             CandidateKind::NextUp
         };
 
-        let score = base_score(kind) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor * score_adjustment(e.id, s);
+        let score = base_score(kind)
+            * urgency(
+                t_until,
+                SCORE_TABLE.urgency_window_min,
+                SCORE_TABLE.urgency_decay_after_start,
+            )
+            * moment_factor
+            * score_adjustment(e.id, s);
 
         match kind {
             CandidateKind::Now => {
-                let next = soon.iter()
+                let next = soon
+                    .iter()
                     .filter(|o| o.id != e.id && f.now.minutes_until(o.start) > 0)
                     .min_by_key(|o| f.now.minutes_until(o.start));
-                let line2 = next.map(|n| format!("then {} at {}", n.title, n.time_range)).unwrap_or_else(|| String::new());
-                out.push(Candidate { kind, score, headline: format!("{}'s on, go bang", e.title), line2, tap: Tap::Event(e.id) });
+                let line2 = next
+                    .map(|n| format!("then {} at {}", n.title, n.time_range))
+                    .unwrap_or_else(|| String::new());
+                out.push(Candidate {
+                    kind,
+                    score,
+                    headline: format!("{}'s on, go bang", e.title),
+                    line2,
+                    tap: Tap::Event(e.id),
+                });
             }
             CandidateKind::NextUp if t_until == 0 => {
-                out.push(Candidate { kind, score, headline: format!("{} now", e.title), line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or("")).trim().to_string(), tap: Tap::Event(e.id) });
+                out.push(Candidate {
+                    kind,
+                    score,
+                    headline: format!("{} now", e.title),
+                    line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
+                        .trim()
+                        .to_string(),
+                    tap: Tap::Event(e.id),
+                });
             }
             CandidateKind::NextUp => {
-                out.push(Candidate { kind, score, headline: format!("{} in {} min", e.title, t_until), line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or("")).trim().to_string(), tap: Tap::Event(e.id) });
+                out.push(Candidate {
+                    kind,
+                    score,
+                    headline: format!("{} in {} min", e.title, t_until),
+                    line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
+                        .trim()
+                        .to_string(),
+                    tap: Tap::Event(e.id),
+                });
             }
             CandidateKind::LeaveBy => {
                 let leave_time = e.start.secs - s.leave_buffer_min * 60;
                 let leave_instant = Instant { secs: leave_time };
-                let line2 = format!("Leave by {} · {}", hhmm(leave_instant), e.location.as_deref().unwrap_or(""));
-                out.push(Candidate { kind, score, headline: format!("{} in {} min", e.title, t_until), line2: line2.trim().to_string(), tap: Tap::Event(e.id) });
+                let line2 = format!(
+                    "Leave by {} · {}",
+                    hhmm(leave_instant),
+                    e.location.as_deref().unwrap_or("")
+                );
+                out.push(Candidate {
+                    kind,
+                    score,
+                    headline: format!("{} in {} min", e.title, t_until),
+                    line2: line2.trim().to_string(),
+                    tap: Tap::Event(e.id),
+                });
             }
             _ => {}
         }
     }
 
     // --- All-day event candidates ---
-    for e in f.day.iter().filter(|e| e.all_day && !e.self_status.is_rejected()) {
+    for e in f
+        .day
+        .iter()
+        .filter(|e| e.all_day && !e.self_status.is_rejected())
+    {
         let t_until = f.now.minutes_until(e.start);
         let is_today_or_tomorrow = t_until >= -1440 && t_until <= 1440;
-        if !is_today_or_tomorrow { continue }
+        if !is_today_or_tomorrow {
+            continue;
+        }
         let score = base_score(CandidateKind::AllDay) * moment_factor * score_adjustment(e.id, s);
         out.push(Candidate {
             kind: CandidateKind::AllDay,
@@ -372,18 +487,38 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     // --- DayBrief: only when there are events today but none soon ---
     if soon.is_empty() && !today_timed.is_empty() {
         let timed_count = today_timed.len();
-        let all_day_count = f.day.iter().filter(|e| e.all_day && !e.self_status.is_rejected()).count();
+        let all_day_count = f
+            .day
+            .iter()
+            .filter(|e| e.all_day && !e.self_status.is_rejected())
+            .count();
         let score = base_score(CandidateKind::DayBrief) * moment_factor;
         let mut headline = format!("{} thangs today", timed_count + all_day_count);
-        if let Some(first) = today_timed.iter().filter(|e| f.now.minutes_until(e.start) < 1440).min_by_key(|e| e.start.secs) {
+        if let Some(first) = today_timed
+            .iter()
+            .filter(|e| f.now.minutes_until(e.start) < 1440)
+            .min_by_key(|e| e.start.secs)
+        {
             let m = f.now.minutes_until(first.start);
-            if m > 0 { headline = format!("{} thangs today, first at {}", timed_count + all_day_count, hhmm(first.start)); }
+            if m > 0 {
+                headline = format!(
+                    "{} thangs today, first at {}",
+                    timed_count + all_day_count,
+                    hhmm(first.start)
+                );
+            }
         }
         let mut line2 = String::new();
         if let Some(gap) = biggest_gap(f) {
             line2 = format!("biggest gap {} min", gap);
         }
-        out.push(Candidate { kind: CandidateKind::DayBrief, score, headline, line2, tap: Tap::Calendar });
+        out.push(Candidate {
+            kind: CandidateKind::DayBrief,
+            score,
+            headline,
+            line2,
+            tap: Tap::Calendar,
+        });
     }
 
     // --- Alarm candidate ---
@@ -391,7 +526,13 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         let m = f.now.minutes_until(*at);
         if (0..=ALARM_WINDOW_MIN).contains(&m) {
             let score = base_score(CandidateKind::Alarm) * moment_factor;
-            out.push(Candidate { kind: CandidateKind::Alarm, score, headline: String::new(), line2: label.clone(), tap: Tap::Alarm });
+            out.push(Candidate {
+                kind: CandidateKind::Alarm,
+                score,
+                headline: String::new(),
+                line2: label.clone(),
+                tap: Tap::Alarm,
+            });
         }
     }
 
@@ -401,21 +542,48 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         if b.charging {
             let mut line2 = format!("Chargin' · {} %", b.percent);
             if let (Some(m), true) = (b.full_in_min, b.percent < 100) {
-                let full = Instant { secs: f.now.secs + m as i64 * 60 };
+                let full = Instant {
+                    secs: f.now.secs + m as i64 * 60,
+                };
                 line2.push_str(&format!(" · full by {}", hhmm(full)));
             }
-            out.push(Candidate { kind: CandidateKind::Battery, score, headline: String::new(), line2, tap: Tap::Battery });
+            out.push(Candidate {
+                kind: CandidateKind::Battery,
+                score,
+                headline: String::new(),
+                line2,
+                tap: Tap::Battery,
+            });
         } else if b.percent <= LOW_BATTERY {
-            out.push(Candidate { kind: CandidateKind::Battery, score, headline: String::new(), line2: format!("{} %", b.percent), tap: Tap::Battery });
+            out.push(Candidate {
+                kind: CandidateKind::Battery,
+                score,
+                headline: String::new(),
+                line2: format!("{} %", b.percent),
+                tap: Tap::Battery,
+            });
         }
     }
 
     // --- Between candidate: gap ≥ 45 min ---
     // Only consider events whose end is not yet passed (still ongoing or future).
-    let timed: Vec<&Event> = f.day.iter().filter(|e| !e.self_status.is_rejected() && !e.all_day && e.end.map(|end| f.now.minutes_until(end) >= 0).unwrap_or(false)).collect();
+    let timed: Vec<&Event> = f
+        .day
+        .iter()
+        .filter(|e| {
+            !e.self_status.is_rejected()
+                && !e.all_day
+                && e.end
+                    .map(|end| f.now.minutes_until(end) >= 0)
+                    .unwrap_or(false)
+        })
+        .collect();
     if timed.len() >= 2 {
         for i in 0..timed.len() - 1 {
-            let gap = timed[i].end.unwrap_or(timed[i].start).minutes_until(timed[i + 1].start);
+            let gap = timed[i]
+                .end
+                .unwrap_or(timed[i].start)
+                .minutes_until(timed[i + 1].start);
             if gap >= 45 {
                 let score = base_score(CandidateKind::Between) * moment_factor;
                 out.push(Candidate {
@@ -433,7 +601,9 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     // --- Tomorrow candidate (evening: nothing left today) ---
     // --- Tomorrow candidate (evening: nothing left today) ---
     if today_timed.is_empty() && hour >= 19 && timed_events.len() > 0 {
-        if let Some(first_tomorrow) = f.day.iter()
+        if let Some(first_tomorrow) = f
+            .day
+            .iter()
             .filter(|e| !e.all_day && !e.self_status.is_rejected())
             .min_by_key(|e| e.start.secs)
         {
@@ -444,7 +614,11 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     kind: CandidateKind::Tomorrow,
                     score,
                     headline: "Day's done — no more thangs".into(),
-                    line2: format!("Tomorrow: {} at {}", first_tomorrow.title, hhmm(first_tomorrow.start)),
+                    line2: format!(
+                        "Tomorrow: {} at {}",
+                        first_tomorrow.title,
+                        hhmm(first_tomorrow.start)
+                    ),
                     tap: Tap::Event(first_tomorrow.id),
                 });
             }
@@ -452,7 +626,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     }
 
     // --- Date fallback (lowest priority) ---
-    let has_candidates = out.iter().any(|c| !matches!(c.kind, CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery));
+    let has_candidates = out.iter().any(|c| {
+        !matches!(
+            c.kind,
+            CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery
+        )
+    });
     if !has_candidates {
         let score = base_score(CandidateKind::Date) * moment_factor;
         out.push(Candidate {
@@ -465,18 +644,33 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     }
 
     // Sort by score descending
-    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     out
 }
 
 /// Biggest gap in minutes between any two consecutive timed events (today).
 fn biggest_gap(f: &Facts) -> Option<i64> {
-    let timed: Vec<&Event> = f.day.iter().filter(|e| !e.self_status.is_rejected() && !e.all_day && f.now.minutes_until(e.start) >= 0).collect();
-    if timed.len() < 2 { return None }
+    let timed: Vec<&Event> = f
+        .day
+        .iter()
+        .filter(|e| !e.self_status.is_rejected() && !e.all_day && f.now.minutes_until(e.start) >= 0)
+        .collect();
+    if timed.len() < 2 {
+        return None;
+    }
     let mut max_gap = 0i64;
     for i in 0..timed.len() - 1 {
-        let gap = timed[i].end.unwrap_or(timed[i].start).minutes_until(timed[i + 1].start);
-        if gap > max_gap { max_gap = gap }
+        let gap = timed[i]
+            .end
+            .unwrap_or(timed[i].start)
+            .minutes_until(timed[i + 1].start);
+        if gap > max_gap {
+            max_gap = gap
+        }
     }
     Some(max_gap)
 }
@@ -507,7 +701,13 @@ pub enum Tap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Glyph { Calendar, Alarm, Battery, Weather(WeatherGlyph), AllDay }
+pub enum Glyph {
+    Calendar,
+    Alarm,
+    Battery,
+    Weather(WeatherGlyph),
+    AllDay,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -543,13 +743,29 @@ fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
     let line2 = candidates.get(1);
 
     let headline = match top {
-        Some(c) if !c.headline.is_empty() => Span { glyph: glyph_for(&c.kind), text: c.headline.clone(), tap: c.tap.clone() },
-        _ => Span { glyph: None, text: f.date.clone(), tap: Tap::Calendar },
+        Some(c) if !c.headline.is_empty() => Span {
+            glyph: glyph_for(&c.kind),
+            text: c.headline.clone(),
+            tap: c.tap.clone(),
+        },
+        _ => Span {
+            glyph: None,
+            text: f.date.clone(),
+            tap: Tap::Calendar,
+        },
     };
 
     let weather = f.weather.as_ref().map(|w| {
-        let text = if w.age_min > WEATHER_STALE_MIN { format!("{} · {}", w.temp, age(w.age_min)) } else { w.temp.clone() };
-        Span { glyph: Some(Glyph::Weather(w.glyph)), text, tap: Tap::Weather }
+        let text = if w.age_min > WEATHER_STALE_MIN {
+            format!("{} · {}", w.temp, age(w.age_min))
+        } else {
+            w.temp.clone()
+        };
+        Span {
+            glyph: Some(Glyph::Weather(w.glyph)),
+            text,
+            tap: Tap::Weather,
+        }
     });
 
     let mut details = Vec::new();
@@ -557,51 +773,86 @@ fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
     // Top candidate's line2 goes first as a detail (time_range, location, alarm text, etc.)
     if let Some(c) = top {
         if !c.line2.is_empty() {
-            details.push(Span { glyph: glyph_for(&c.kind), text: c.line2.clone(), tap: c.tap.clone() });
+            details.push(Span {
+                glyph: glyph_for(&c.kind),
+                text: c.line2.clone(),
+                tap: c.tap.clone(),
+            });
         }
     }
 
     // Second candidate (e.g. AllDay, Battery, Alarm when not top) — only its line2
     if let Some(c) = line2 {
         if !c.line2.is_empty() && !details.iter().any(|d| d.text == c.line2) {
-            details.push(Span { glyph: glyph_for(&c.kind), text: c.line2.clone(), tap: c.tap.clone() });
+            details.push(Span {
+                glyph: glyph_for(&c.kind),
+                text: c.line2.clone(),
+                tap: c.tap.clone(),
+            });
         }
     }
 
     // Also include alarm/battery if they're not already in details
     if !details.iter().any(|d| matches!(d.tap, Tap::Alarm)) {
         if let Some((at, s)) = &f.alarm {
-            if (0..=ALARM_WINDOW_MIN).contains(&f.now.minutes_until(*at)) &&
-               !candidates.iter().any(|c| matches!(c.kind, CandidateKind::Alarm)) {
-                details.push(Span { glyph: Some(Glyph::Alarm), text: s.clone(), tap: Tap::Alarm });
+            if (0..=ALARM_WINDOW_MIN).contains(&f.now.minutes_until(*at))
+                && !candidates
+                    .iter()
+                    .any(|c| matches!(c.kind, CandidateKind::Alarm))
+            {
+                details.push(Span {
+                    glyph: Some(Glyph::Alarm),
+                    text: s.clone(),
+                    tap: Tap::Alarm,
+                });
             }
         }
     }
     if !details.iter().any(|d| matches!(d.tap, Tap::Battery)) {
         if let Some(b) = f.battery {
             let show = b.charging || b.percent <= LOW_BATTERY;
-            if show && !candidates.iter().any(|c| matches!(c.kind, CandidateKind::Battery)) {
+            if show
+                && !candidates
+                    .iter()
+                    .any(|c| matches!(c.kind, CandidateKind::Battery))
+            {
                 let text = if b.charging {
                     let mut t = format!("Chargin' · {} %", b.percent);
                     if let (Some(m), true) = (b.full_in_min, b.percent < 100) {
-                        let full = Instant { secs: f.now.secs + m as i64 * 60 };
+                        let full = Instant {
+                            secs: f.now.secs + m as i64 * 60,
+                        };
                         t.push_str(&format!(" · full by {}", hhmm(full)));
                     }
                     t
                 } else {
                     format!("{} %", b.percent)
                 };
-                details.push(Span { glyph: Some(Glyph::Battery), text, tap: Tap::Battery });
+                details.push(Span {
+                    glyph: Some(Glyph::Battery),
+                    text,
+                    tap: Tap::Battery,
+                });
             }
         }
     }
 
-    Lowdown { headline, weather, details, date_short: f.date_short.clone(), date_long: f.date_long.clone() }
+    Lowdown {
+        headline,
+        weather,
+        details,
+        date_short: f.date_short.clone(),
+        date_long: f.date_long.clone(),
+    }
 }
 
 fn glyph_for(kind: &CandidateKind) -> Option<Glyph> {
     match kind {
-        CandidateKind::NextUp | CandidateKind::Now | CandidateKind::LeaveBy | CandidateKind::DayBrief | CandidateKind::Clash => Some(Glyph::Calendar),
+        CandidateKind::NextUp
+        | CandidateKind::Now
+        | CandidateKind::LeaveBy
+        | CandidateKind::DayBrief
+        | CandidateKind::Clash => Some(Glyph::Calendar),
         CandidateKind::AllDay => Some(Glyph::AllDay),
         CandidateKind::Alarm => Some(Glyph::Alarm),
         CandidateKind::Battery => Some(Glyph::Battery),
@@ -639,8 +890,16 @@ pub fn fit_width(g: &Lowdown, cols: u32, rows: u32, avail: f32, char_w: f32) -> 
 /// whenever it truly fits. `avail` is the padded slot; the long-press
 /// ring's border (`RING_BORDER` each side) always comes off it, and each
 /// measured width is rounded up plus `FIT_SLACK` for shaping / snapping.
-pub fn fit_measured(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Lowdown {
-    fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, |s| w(s).ceil() + FIT_SLACK)
+pub fn fit_measured(
+    g: &Lowdown,
+    cols: u32,
+    rows: u32,
+    avail: f32,
+    mut w: impl FnMut(&str) -> f32,
+) -> Lowdown {
+    fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, |s| {
+        w(s).ceil() + FIT_SLACK
+    })
 }
 
 /// The lowdown ring's border (dp per side) while its menu is open.
@@ -648,7 +907,13 @@ pub const RING_BORDER: f32 = 2.0;
 /// Safety margin (dp) added to each measured H2 width.
 pub const FIT_SLACK: f32 = 2.0;
 
-fn fit_room(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Lowdown {
+fn fit_room(
+    g: &Lowdown,
+    cols: u32,
+    rows: u32,
+    avail: f32,
+    mut w: impl FnMut(&str) -> f32,
+) -> Lowdown {
     let mut out = fit(g, cols, rows);
     if out.headline.tap != Tap::Calendar {
         return out;
@@ -656,7 +921,10 @@ fn fit_room(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&st
     // The date adapts to the room: the long form when it fits beside the
     // weather (or alone when there is none), else the usual one.
     if !g.date_long.is_empty() && cols > 2 {
-        let wx = out.weather.as_ref().map_or(0.0, |x| WEATHER_CHROME + w(&x.text));
+        let wx = out
+            .weather
+            .as_ref()
+            .map_or(0.0, |x| WEATHER_CHROME + w(&x.text));
         if w(&g.date_long) + wx <= avail {
             out.headline.text = g.date_long.clone();
             return out;
@@ -678,7 +946,13 @@ fn fit_room(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&st
 pub const WEATHER_CHROME: f32 = 1.0 + 8.0 + 8.0 + 16.0 + 8.0;
 
 fn age(min: u32) -> String {
-    if min < 60 { format!("{min} min ago") } else if min < 48 * 60 { format!("{} h ago", min / 60) } else { format!("{} d ago", min / 1440) }
+    if min < 60 {
+        format!("{min} min ago")
+    } else if min < 48 * 60 {
+        format!("{} h ago", min / 60)
+    } else {
+        format!("{} d ago", min / 1440)
+    }
 }
 
 /// 24 h wall clock of a local-time instant.
@@ -686,9 +960,18 @@ fn age(min: u32) -> String {
 /// there is none) and the weather, e.g. "Sat, Nov 28 · 64°". `None` → the
 /// lowdown hasn't composed yet.
 pub fn preview_line(g: Option<&Lowdown>) -> String {
-    let Some(g) = g else { return "The lowdown, hangin' tight".into() };
-    let date = if g.date_short.is_empty() { g.headline.text.clone() } else { g.date_short.clone() };
-    match &g.weather { Some(w) if !w.text.is_empty() => format!("{date} · {}", w.text), _ => date }
+    let Some(g) = g else {
+        return "The lowdown, hangin' tight".into();
+    };
+    let date = if g.date_short.is_empty() {
+        g.headline.text.clone()
+    } else {
+        g.date_short.clone()
+    };
+    match &g.weather {
+        Some(w) if !w.text.is_empty() => format!("{date} · {}", w.text),
+        _ => date,
+    }
 }
 
 pub fn hhmm(t: Instant) -> String {
@@ -700,20 +983,53 @@ pub fn hhmm(t: Instant) -> String {
 mod tests {
     use super::*;
 
-    fn at(h: i64, m: i64) -> Instant { Instant { secs: 20_000 * 86_400 + h * 3600 + m * 60 } }
-    pub(super) fn base_facts() -> Facts { base() }
+    fn at(h: i64, m: i64) -> Instant {
+        Instant {
+            secs: 20_000 * 86_400 + h * 3600 + m * 60,
+        }
+    }
+    pub(super) fn base_facts() -> Facts {
+        base()
+    }
     fn base() -> Facts {
-        Facts { now: at(12, 35), date: "Fri, Nov 23".into(), date_short: "Fri 23".into(), date_long: String::new(), event: None, day: vec![], alarm: None, battery: None, weather: None }
+        Facts {
+            now: at(12, 35),
+            date: "Fri, Nov 23".into(),
+            date_short: "Fri 23".into(),
+            date_long: String::new(),
+            event: None,
+            day: vec![],
+            alarm: None,
+            battery: None,
+            weather: None,
+        }
     }
     fn ev(h: i64, m: i64) -> Event {
-        Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7, colour: None,
-               end: Some(at(h, m + 30)), all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted }
+        Event {
+            title: "Standup".into(),
+            start: at(h, m),
+            time_range: "13:00 – 13:30".into(),
+            location: Some("Room 3".into()),
+            id: 7,
+            colour: None,
+            end: Some(at(h, m + 30)),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }
     }
 
     #[test]
     fn fit_width_drops_weather_before_cutting_the_date() {
-        let w = Weather { temp: "12°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 };
-        let g = compose(&Facts { weather: Some(w), ..base() });
+        let w = Weather {
+            temp: "12°".into(),
+            glyph: WeatherGlyph::Cloud,
+            age_min: 0,
+        };
+        let g = compose(&Facts {
+            weather: Some(w),
+            ..base()
+        });
         // Roomy: date and weather both stay.
         let f = fit_width(&g, 4, 1, 400.0, 14.4);
         assert_eq!(f.headline.text, "Fri, Nov 23");
@@ -729,8 +1045,15 @@ mod tests {
 
     #[test]
     fn fit_measured_keeps_weather_whenever_it_truly_fits() {
-        let w = Weather { temp: "12°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 };
-        let g = compose(&Facts { weather: Some(w), ..base() });
+        let w = Weather {
+            temp: "12°".into(),
+            glyph: WeatherGlyph::Cloud,
+            age_min: 0,
+        };
+        let g = compose(&Facts {
+            weather: Some(w),
+            ..base()
+        });
         // Narrow real glyphs (~10 dp/char, fractional like real advances).
         let m = |s: &str| s.chars().count() as f32 * 10.0 - 0.4;
         // The 14.4 dp/char estimate would drop it at 220; the measure keeps it.
@@ -753,8 +1076,14 @@ mod tests {
         // The long date alone needs its slack and the ring too.
         let head = 110.0 + FIT_SLACK + 2.0 * RING_BORDER;
         let g2 = compose(&base());
-        assert_eq!(fit_measured(&g2, 5, 1, head, m).headline.text, "Fri, Nov 23");
-        assert_eq!(fit_measured(&g2, 5, 1, head - 4.0, m).headline.text, "Fri 23");
+        assert_eq!(
+            fit_measured(&g2, 5, 1, head, m).headline.text,
+            "Fri, Nov 23"
+        );
+        assert_eq!(
+            fit_measured(&g2, 5, 1, head - 4.0, m).headline.text,
+            "Fri 23"
+        );
     }
 
     #[test]
@@ -768,7 +1097,11 @@ mod tests {
     #[test]
     fn event_within_an_hour_is_the_headline() {
         let e = ev(13, 0);
-        let g = compose(&Facts { event: Some(e.clone()), day: vec![e], ..base() });
+        let g = compose(&Facts {
+            event: Some(e.clone()),
+            day: vec![e],
+            ..base()
+        });
         assert_eq!(g.headline.text, "Standup in 25 min");
         assert_eq!(g.headline.tap, Tap::Event(7));
         assert_eq!(g.details[0].text, "13:00 – 13:30 · Room 3");
@@ -777,7 +1110,11 @@ mod tests {
     #[test]
     fn far_event_stays_quiet() {
         let e = ev(14, 0);
-        let g = compose(&Facts { event: Some(e.clone()), day: vec![e], ..base() });
+        let g = compose(&Facts {
+            event: Some(e.clone()),
+            day: vec![e],
+            ..base()
+        });
         // Phase 9: far events now show DayBrief instead of date
         assert_eq!(g.headline.text, "1 thangs today, first at 14:00");
         assert_eq!(g.headline.tap, Tap::Calendar);
@@ -785,24 +1122,74 @@ mod tests {
 
     #[test]
     fn alarm_only_within_12h() {
-        let g = compose(&Facts { alarm: Some((at(23, 0), "23:00".into())), ..base() });
+        let g = compose(&Facts {
+            alarm: Some((at(23, 0), "23:00".into())),
+            ..base()
+        });
         assert_eq!(g.details[0].text, "23:00");
-        let g = compose(&Facts { alarm: Some((Instant { secs: at(12, 35).secs + 13 * 3600 }, "x".into())), ..base() });
+        let g = compose(&Facts {
+            alarm: Some((
+                Instant {
+                    secs: at(12, 35).secs + 13 * 3600,
+                },
+                "x".into(),
+            )),
+            ..base()
+        });
         assert!(g.details.is_empty());
     }
 
     #[test]
     fn battery_only_low_or_charging() {
-        let b = |p, c| Some(Battery { percent: p, charging: c, full_in_min: Some(155) });
-        assert!(compose(&Facts { battery: b(64, false), ..base() }).details.is_empty());
-        assert_eq!(compose(&Facts { battery: b(15, false), ..base() }).details[0].text, "15 %");
-        assert_eq!(compose(&Facts { battery: b(64, true), ..base() }).details[0].text, "Chargin' · 64 % · full by 15:10");
+        let b = |p, c| {
+            Some(Battery {
+                percent: p,
+                charging: c,
+                full_in_min: Some(155),
+            })
+        };
+        assert!(compose(&Facts {
+            battery: b(64, false),
+            ..base()
+        })
+        .details
+        .is_empty());
+        assert_eq!(
+            compose(&Facts {
+                battery: b(15, false),
+                ..base()
+            })
+            .details[0]
+                .text,
+            "15 %"
+        );
+        assert_eq!(
+            compose(&Facts {
+                battery: b(64, true),
+                ..base()
+            })
+            .details[0]
+                .text,
+            "Chargin' · 64 % · full by 15:10"
+        );
     }
 
     #[test]
     fn fits_widget_sizes() {
-        let w = Some(Weather { temp: "14°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 });
-        let g = compose(&Facts { weather: w, battery: Some(Battery { percent: 9, charging: false, full_in_min: None }), ..base() });
+        let w = Some(Weather {
+            temp: "14°".into(),
+            glyph: WeatherGlyph::Cloud,
+            age_min: 0,
+        });
+        let g = compose(&Facts {
+            weather: w,
+            battery: Some(Battery {
+                percent: 9,
+                charging: false,
+                full_in_min: None,
+            }),
+            ..base()
+        });
         let f = fit(&g, 4, 1);
         assert!(f.weather.is_some() && f.details.is_empty() && f.headline.text == "Fri, Nov 23");
         let f = fit(&g, 3, 1);
@@ -811,15 +1198,43 @@ mod tests {
         assert_eq!(fit(&g, 4, 2).details.len(), 1);
         // An event headline never shortens to the date.
         let e = ev(13, 0);
-        let g = compose(&Facts { event: Some(e.clone()), day: vec![e], ..base() });
+        let g = compose(&Facts {
+            event: Some(e.clone()),
+            day: vec![e],
+            ..base()
+        });
         assert_eq!(fit(&g, 2, 1).headline.text, "Standup in 25 min");
     }
 
     #[test]
     fn stale_weather_shows_age() {
-        let w = |a: u32| Some(Weather { temp: "14°".into(), glyph: WeatherGlyph::Cloud, age_min: a });
-        assert_eq!(compose(&Facts { weather: w(30), ..base() }).weather.unwrap().text, "14°");
-        assert_eq!(compose(&Facts { weather: w(300), ..base() }).weather.unwrap().text, "14° · 5 h ago");
+        let w = |a: u32| {
+            Some(Weather {
+                temp: "14°".into(),
+                glyph: WeatherGlyph::Cloud,
+                age_min: a,
+            })
+        };
+        assert_eq!(
+            compose(&Facts {
+                weather: w(30),
+                ..base()
+            })
+            .weather
+            .unwrap()
+            .text,
+            "14°"
+        );
+        assert_eq!(
+            compose(&Facts {
+                weather: w(300),
+                ..base()
+            })
+            .weather
+            .unwrap()
+            .text,
+            "14° · 5 h ago"
+        );
     }
 
     // -- Phase 9 tests --
@@ -883,9 +1298,9 @@ mod tests {
     #[test]
     fn next_returns_first_timed_not_ended() {
         let mut f = base();
-        let e1 = ev(11, 0);  // past
+        let e1 = ev(11, 0); // past
         let e2 = ev(12, 50); // in progress (started but not ended)
-        let e3 = ev(14, 0);  // future
+        let e3 = ev(14, 0); // future
         f.day = vec![e1, e2, e3];
         assert_eq!(f.next().map(|e| e.id), Some(7)); // e2
     }
@@ -893,7 +1308,10 @@ mod tests {
     #[test]
     fn next_filters_declined() {
         let mut f = base();
-        let e1 = Event { self_status: SelfStatus::Declined, ..ev(13, 0) };
+        let e1 = Event {
+            self_status: SelfStatus::Declined,
+            ..ev(13, 0)
+        };
         f.day = vec![e1];
         // compose still works (declined events don't crash)
         let g = compose(&f);
@@ -914,7 +1332,12 @@ mod tests {
         let mut f = base();
         f.day = vec![ev(13, 0)]; // 25 min away
         let c = rank(&f, &Signals::default());
-        assert_eq!(c.len(), 1, "only NextUp: {:?}", c.iter().map(|c| (c.kind, c.score)).collect::<Vec<_>>());
+        assert_eq!(
+            c.len(),
+            1,
+            "only NextUp: {:?}",
+            c.iter().map(|c| (c.kind, c.score)).collect::<Vec<_>>()
+        );
         assert_eq!(c[0].kind, CandidateKind::NextUp);
     }
 
@@ -932,7 +1355,11 @@ mod tests {
         f.day = vec![ev(15, 0)]; // >90 min away
         let c = rank(&f, &Signals::default());
         // DayBrief because it's the soonest event and >90 min out
-        assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "got kinds: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        assert!(
+            c.iter().any(|c| c.kind == CandidateKind::DayBrief),
+            "got kinds: {:?}",
+            c.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -940,30 +1367,62 @@ mod tests {
         let mut f = base();
         f.now = at(12, 35);
         let e1 = ev(12, 30); // now
-        let e2 = Event { title: "Design review".into(), start: at(12, 45), time_range: "12:45 – 13:15".into(), location: None, id: 8, colour: None,
-                         end: Some(at(13, 0)), all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted };
+        let e2 = Event {
+            title: "Design review".into(),
+            start: at(12, 45),
+            time_range: "12:45 – 13:15".into(),
+            location: None,
+            id: 8,
+            colour: None,
+            end: Some(at(13, 0)),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        };
         f.day = vec![e1, e2];
         let c = rank(&f, &Signals::default());
-        assert!(c.iter().any(|c| c.kind == CandidateKind::Now || c.kind == CandidateKind::Clash), "kinds: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        assert!(
+            c.iter()
+                .any(|c| c.kind == CandidateKind::Now || c.kind == CandidateKind::Clash),
+            "kinds: {:?}",
+            c.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn rank_all_day_shown_on_day() {
         let mut f = base();
-        f.day = vec![Event { title: "Mom's birthday".into(), start: at(0, 0), time_range: String::new(), location: None, id: 9, colour: None,
-                             end: Some(at(23, 59)), all_day: true, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted }];
+        f.day = vec![Event {
+            title: "Mom's birthday".into(),
+            start: at(0, 0),
+            time_range: String::new(),
+            location: None,
+            id: 9,
+            colour: None,
+            end: Some(at(23, 59)),
+            all_day: true,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }];
         let c = rank(&f, &Signals::default());
-        assert!(c.iter().any(|c| c.kind == CandidateKind::AllDay), "kinds: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        assert!(
+            c.iter().any(|c| c.kind == CandidateKind::AllDay),
+            "kinds: {:?}",
+            c.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn rejected_events_filtered() {
         let mut f = base();
-        f.day = vec![
-            Event { self_status: SelfStatus::Declined, ..ev(13, 0) },
-        ];
+        f.day = vec![Event {
+            self_status: SelfStatus::Declined,
+            ..ev(13, 0)
+        }];
         let c = rank(&f, &Signals::default());
-        assert!(!c.iter().any(|c| matches!(c.kind, CandidateKind::NextUp | CandidateKind::Now)));
+        assert!(!c
+            .iter()
+            .any(|c| matches!(c.kind, CandidateKind::NextUp | CandidateKind::Now)));
         assert_eq!(c[0].kind, CandidateKind::Date);
     }
 
@@ -975,12 +1434,30 @@ mod tests {
         // Put the tomorrow event in. `tom` is at day 20000 + 12*3600 = 20000.5 days.
         // `now` is at day 20000 + 20*3600 = 20000.833.
         // Make tomorrow: add 86400 to the start
-        let tomorrow_start = Instant { secs: at(12, 0).secs + 86400 };
-        let tom = Event { title: "Kickoff".into(), start: tomorrow_start, time_range: "12:00 – 13:00".into(), location: None, id: 10, colour: None,
-                           end: Some(Instant { secs: tomorrow_start.secs + 3600 }), all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted };
+        let tomorrow_start = Instant {
+            secs: at(12, 0).secs + 86400,
+        };
+        let tom = Event {
+            title: "Kickoff".into(),
+            start: tomorrow_start,
+            time_range: "12:00 – 13:00".into(),
+            location: None,
+            id: 10,
+            colour: None,
+            end: Some(Instant {
+                secs: tomorrow_start.secs + 3600,
+            }),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        };
         f.day = vec![tom];
         let c = rank(&f, &Signals::default());
-        assert!(c.iter().any(|c| c.kind == CandidateKind::Tomorrow), "kinds: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        assert!(
+            c.iter().any(|c| c.kind == CandidateKind::Tomorrow),
+            "kinds: {:?}",
+            c.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1005,11 +1482,18 @@ mod tests {
     fn sort_is_by_score_descending() {
         let mut f = base();
         f.day = vec![ev(13, 0)]; // NextUp
-        // add alarm to create multiple candidates
+                                 // add alarm to create multiple candidates
         f.alarm = Some((at(7, 0), "07:00".into()));
         let c = rank(&f, &Signals::default());
         for i in 1..c.len() {
-            assert!(c[i-1].score >= c[i].score, "rank {} ({:.2}) < rank {} ({:.2})", i-1, c[i-1].score, i, c[i].score);
+            assert!(
+                c[i - 1].score >= c[i].score,
+                "rank {} ({:.2}) < rank {} ({:.2})",
+                i - 1,
+                c[i - 1].score,
+                i,
+                c[i].score
+            );
         }
     }
 
@@ -1021,10 +1505,20 @@ mod tests {
         s.seen_ids = vec!["7".into()];
         s.seen_count = 3;
         let c = rank(&f, &s);
-        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
+        let nextup = c
+            .iter()
+            .find(|c| c.kind == CandidateKind::NextUp)
+            .expect("should have NextUp");
         // Score should be reduced by penalty fraction (0.5)
-        let unpenalized = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
-        assert!((nextup.score - unpenalized * 0.5).abs() < 1e-6, "score={}, expected={}", nextup.score, unpenalized * 0.5);
+        let unpenalized = base_score(CandidateKind::NextUp)
+            * urgency(25, 90, 10)
+            * moment(12, &SCORE_TABLE.moment_table);
+        assert!(
+            (nextup.score - unpenalized * 0.5).abs() < 1e-6,
+            "score={}, expected={}",
+            nextup.score,
+            unpenalized * 0.5
+        );
     }
 
     #[test]
@@ -1035,9 +1529,19 @@ mod tests {
         s.seen_ids = vec!["7".into()];
         s.seen_count = 2; // below threshold of 3
         let c = rank(&f, &s);
-        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
-        let unpenalized = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
-        assert!((nextup.score - unpenalized).abs() < 1e-6, "score={}, expected={}", nextup.score, unpenalized);
+        let nextup = c
+            .iter()
+            .find(|c| c.kind == CandidateKind::NextUp)
+            .expect("should have NextUp");
+        let unpenalized = base_score(CandidateKind::NextUp)
+            * urgency(25, 90, 10)
+            * moment(12, &SCORE_TABLE.moment_table);
+        assert!(
+            (nextup.score - unpenalized).abs() < 1e-6,
+            "score={}, expected={}",
+            nextup.score,
+            unpenalized
+        );
     }
 
     #[test]
@@ -1046,13 +1550,23 @@ mod tests {
         f.day = vec![ev(13, 0)];
         let mut s = Signals::default();
         s.sim_bonus_pct = 0.1; // smart is on
-        // Set similarity above max (0.3 > 0.2 cap)
+                               // Set similarity above max (0.3 > 0.2 cap)
         s.similarity = vec![(7, 0.3)];
         let c = rank(&f, &s);
-        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
-        let base = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
+        let nextup = c
+            .iter()
+            .find(|c| c.kind == CandidateKind::NextUp)
+            .expect("should have NextUp");
+        let base = base_score(CandidateKind::NextUp)
+            * urgency(25, 90, 10)
+            * moment(12, &SCORE_TABLE.moment_table);
         let expected = base * (1.0 + SCORE_TABLE.sim_max_fraction);
-        assert!((nextup.score - expected).abs() < 1e-6, "score={}, expected={}", nextup.score, expected);
+        assert!(
+            (nextup.score - expected).abs() < 1e-6,
+            "score={}, expected={}",
+            nextup.score,
+            expected
+        );
     }
 
     #[test]
@@ -1063,9 +1577,19 @@ mod tests {
         s.sim_bonus_pct = 0.0; // smart is off
         s.similarity = vec![(7, 0.3)]; // ignored
         let c = rank(&f, &s);
-        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
-        let expected = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
-        assert!((nextup.score - expected).abs() < 1e-6, "score={}, expected={}", nextup.score, expected);
+        let nextup = c
+            .iter()
+            .find(|c| c.kind == CandidateKind::NextUp)
+            .expect("should have NextUp");
+        let expected = base_score(CandidateKind::NextUp)
+            * urgency(25, 90, 10)
+            * moment(12, &SCORE_TABLE.moment_table);
+        assert!(
+            (nextup.score - expected).abs() < 1e-6,
+            "score={}, expected={}",
+            nextup.score,
+            expected
+        );
     }
 }
 
@@ -1073,12 +1597,28 @@ mod tests {
 mod preview_tests {
     use super::*;
     fn g(date: &str, w: Option<&str>) -> Lowdown {
-        Lowdown { headline: Span { glyph: None, text: "Saturday, November 28".into(), tap: Tap::Calendar }, date_short: date.into(), date_long: String::new(),
-                  weather: w.map(|t| Span { glyph: None, text: t.into(), tap: Tap::Weather }), details: vec![] }
+        Lowdown {
+            headline: Span {
+                glyph: None,
+                text: "Saturday, November 28".into(),
+                tap: Tap::Calendar,
+            },
+            date_short: date.into(),
+            date_long: String::new(),
+            weather: w.map(|t| Span {
+                glyph: None,
+                text: t.into(),
+                tap: Tap::Weather,
+            }),
+            details: vec![],
+        }
     }
     #[test]
     fn preview_is_live_not_hardcoded() {
-        assert_eq!(preview_line(Some(&g("Sat, Nov 28", Some("64°")))), "Sat, Nov 28 · 64°");
+        assert_eq!(
+            preview_line(Some(&g("Sat, Nov 28", Some("64°")))),
+            "Sat, Nov 28 · 64°"
+        );
         assert_eq!(preview_line(Some(&g("Sat, Nov 28", None))), "Sat, Nov 28");
         assert_eq!(preview_line(Some(&g("", None))), "Saturday, November 28");
         assert!(preview_line(None).contains("ang"));
@@ -1090,7 +1630,10 @@ mod preview_tests {
         f.date_long = "Monday, November 30th".into();
         let g = compose(&f);
         let w = |s: &str| s.chars().count() as f32 * 10.0;
-        assert_eq!(fit_room(&g, 4, 2, 400.0, w).headline.text, "Monday, November 30th");
+        assert_eq!(
+            fit_room(&g, 4, 2, 400.0, w).headline.text,
+            "Monday, November 30th"
+        );
         assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
     }
 }

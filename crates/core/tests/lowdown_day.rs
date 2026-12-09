@@ -8,8 +8,8 @@
 //! - No slot filled from outside `Facts`.
 
 use tang_core::lowdown::{
-    compose, fit, rank, Signals, Facts, Event, Instant, Battery,
-    SelfStatus, CandidateKind, Tap, Weather, WeatherGlyph, base_score,
+    base_score, compose, fit, rank, Battery, CandidateKind, Event, Facts, Instant, SelfStatus,
+    Signals, Tap, Weather, WeatherGlyph,
 };
 
 // ---------------------------------------------------------------------------
@@ -19,7 +19,9 @@ use tang_core::lowdown::{
 const EPOCH_DAY: i64 = 20_000;
 
 fn at(h: i64, m: i64) -> Instant {
-    Instant { secs: EPOCH_DAY * 86_400 + h * 3600 + m * 60 }
+    Instant {
+        secs: EPOCH_DAY * 86_400 + h * 3600 + m * 60,
+    }
 }
 
 fn base(now_h: i64, now_m: i64) -> Facts {
@@ -41,14 +43,19 @@ fn ev(title: &str, start_h: i64, start_m: i64, dur_min: i64) -> Event {
     Event {
         title: title.into(),
         start: s,
-        time_range: format!("{:02}:{:02} – {:02}:{:02}",
-            start_h, start_m,
+        time_range: format!(
+            "{:02}:{:02} – {:02}:{:02}",
+            start_h,
+            start_m,
             (s.secs + dur_min * 60) / 3600 % 24,
-            (s.secs + dur_min * 60) / 60 % 60),
+            (s.secs + dur_min * 60) / 60 % 60
+        ),
         location: None,
         id: 0,
         colour: None,
-        end: Some(Instant { secs: s.secs + dur_min * 60 }),
+        end: Some(Instant {
+            secs: s.secs + dur_min * 60,
+        }),
         all_day: false,
         calendar_id: "dev-1".into(),
         self_status: SelfStatus::Accepted,
@@ -56,7 +63,10 @@ fn ev(title: &str, start_h: i64, start_m: i64, dur_min: i64) -> Event {
 }
 
 fn ev_id(title: &str, start_h: i64, start_m: i64, dur_min: i64, id: i64) -> Event {
-    Event { id, ..ev(title, start_h, start_m, dur_min) }
+    Event {
+        id,
+        ..ev(title, start_h, start_m, dur_min)
+    }
 }
 
 fn aday(title: &str) -> Event {
@@ -76,7 +86,11 @@ fn aday(title: &str) -> Event {
 
 #[allow(dead_code)]
 fn weather(temp: &str, glyph: WeatherGlyph) -> Weather {
-    Weather { temp: temp.into(), glyph, age_min: 0 }
+    Weather {
+        temp: temp.into(),
+        glyph,
+        age_min: 0,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -142,9 +156,17 @@ fn back_to_back_events() {
     ];
     let c = rank(&f, &Signals::default());
     // First event is Now (started), next shows NextUp
-    assert!(c.iter().any(|c| c.kind == CandidateKind::Now), "expected Now: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::Now),
+        "expected Now: {:?}",
+        c
+    );
     let g = compose(&f);
-    assert!(g.headline.text.contains("Standup"), "headline: {}", g.headline.text);
+    assert!(
+        g.headline.text.contains("Standup"),
+        "headline: {}",
+        g.headline.text
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +181,11 @@ fn overlapping_events_show_clash() {
         ev_id("Design review", 12, 15, 30, 2),
     ];
     let c = rank(&f, &Signals::default());
-    assert!(c.iter().any(|c| c.kind == CandidateKind::Clash), "expected Clash: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::Clash),
+        "expected Clash: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -169,11 +195,17 @@ fn overlapping_events_show_clash() {
 #[test]
 fn declined_events_are_filtered() {
     let mut f = base(12, 0);
-    f.day = vec![
-        Event { self_status: SelfStatus::Declined, ..ev("Skipped meeting", 13, 0, 30) },
-    ];
+    f.day = vec![Event {
+        self_status: SelfStatus::Declined,
+        ..ev("Skipped meeting", 13, 0, 30)
+    }];
     let c = rank(&f, &Signals::default());
-    assert_eq!(c[0].kind, CandidateKind::Date, "declined events should not produce candidates: {:?}", c);
+    assert_eq!(
+        c[0].kind,
+        CandidateKind::Date,
+        "declined events should not produce candidates: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -192,14 +224,20 @@ fn event_spanning_midnight() {
         location: None,
         id: 42,
         colour: None,
-        end: Some(Instant { secs: s.secs + 2 * 3600 }),
+        end: Some(Instant {
+            secs: s.secs + 2 * 3600,
+        }),
         all_day: false,
         calendar_id: "dev-1".into(),
         self_status: SelfStatus::Accepted,
     };
     f.day = vec![e];
     let c = rank(&f, &Signals::default());
-    assert!(c.iter().any(|c| c.kind == CandidateKind::Now), "spans-midnight event should be Now: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::Now),
+        "spans-midnight event should be Now: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -220,14 +258,20 @@ fn dst_spring_forward_event_still_shows() {
         location: None,
         id: 1,
         colour: None,
-        end: Some(Instant { secs: event_start.secs + 1800 }),
+        end: Some(Instant {
+            secs: event_start.secs + 1800,
+        }),
         all_day: false,
         calendar_id: "dev-1".into(),
         self_status: SelfStatus::Accepted,
     };
     f.day = vec![e];
     let c = rank(&f, &Signals::default());
-    assert!(c.iter().any(|c| c.kind == CandidateKind::NextUp), "DST event should be NextUp: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::NextUp),
+        "DST event should be NextUp: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -241,7 +285,11 @@ fn timezone_change_uses_wall_clock_times() {
     let mut f = base(12, 0);
     f.day = vec![ev("Arrival meeting", 14, 0, 60)];
     let c = rank(&f, &Signals::default());
-    assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "far event should be DayBrief: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::DayBrief),
+        "far event should be DayBrief: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -251,14 +299,26 @@ fn timezone_change_uses_wall_clock_times() {
 #[test]
 fn many_events_rank() {
     let mut f = base(8, 0);
-    f.day = (0..30).map(|i| {
-        // Events from 13:00 onward, so all are >60 min away → DayBrief
-        ev_id(&format!("Event {}", i), 13 + i as i64 / 4, (i % 4) * 15, 30, i as i64)
-    }).collect();
+    f.day = (0..30)
+        .map(|i| {
+            // Events from 13:00 onward, so all are >60 min away → DayBrief
+            ev_id(
+                &format!("Event {}", i),
+                13 + i as i64 / 4,
+                (i % 4) * 15,
+                30,
+                i as i64,
+            )
+        })
+        .collect();
     let c = rank(&f, &Signals::default());
     assert!(!c.is_empty(), "should have candidates with 30 events");
     // All events are far away (starting at 13:00, now is 08:00) → DayBrief
-    assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "expected DayBrief: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::DayBrief),
+        "expected DayBrief: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -269,7 +329,9 @@ fn many_events_rank() {
 fn late_night_no_today_events_shows_tomorrow() {
     // At 20:00, tomorrow's event at 09:00 is 780 min away (>= 720 required).
     let mut f = base(20, 0);
-    let tomorrow_start = Instant { secs: at(9, 0).secs + 86400 };
+    let tomorrow_start = Instant {
+        secs: at(9, 0).secs + 86400,
+    };
     f.day = vec![Event {
         title: "Morning standup".into(),
         start: tomorrow_start,
@@ -277,13 +339,19 @@ fn late_night_no_today_events_shows_tomorrow() {
         location: None,
         id: 99,
         colour: None,
-        end: Some(Instant { secs: tomorrow_start.secs + 1800 }),
+        end: Some(Instant {
+            secs: tomorrow_start.secs + 1800,
+        }),
         all_day: false,
         calendar_id: "dev-1".into(),
         self_status: SelfStatus::Accepted,
     }];
     let c = rank(&f, &Signals::default());
-    assert!(c.iter().any(|c| c.kind == CandidateKind::Tomorrow), "expected Tomorrow: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::Tomorrow),
+        "expected Tomorrow: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -296,9 +364,15 @@ fn alarm_as_detail_when_event_is_headline() {
     f.day = vec![ev("Standup", 13, 0, 30)];
     f.alarm = Some((at(7, 0), "07:00".into())); // alarm already passed (7am)
     let g = compose(&f);
-    assert!(g.headline.text.contains("Standup"), "headline should be event");
+    assert!(
+        g.headline.text.contains("Standup"),
+        "headline should be event"
+    );
     // Alarm already passed, so it shouldn't show
-    assert!(!g.details.iter().any(|d| d.tap == Tap::Alarm), "passed alarm should not show");
+    assert!(
+        !g.details.iter().any(|d| d.tap == Tap::Alarm),
+        "passed alarm should not show"
+    );
 }
 
 #[test]
@@ -307,8 +381,14 @@ fn future_alarm_as_detail() {
     f.day = vec![ev("Standup", 13, 0, 30)];
     f.alarm = Some((at(22, 0), "22:00".into())); // future alarm
     let g = compose(&f);
-    assert!(g.headline.text.contains("Standup"), "headline should be event");
-    assert!(g.details.iter().any(|d| d.tap == Tap::Alarm), "future alarm should show in details");
+    assert!(
+        g.headline.text.contains("Standup"),
+        "headline should be event"
+    );
+    assert!(
+        g.details.iter().any(|d| d.tap == Tap::Alarm),
+        "future alarm should show in details"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -319,12 +399,23 @@ fn future_alarm_as_detail() {
 fn low_battery_mid_meeting() {
     let mut f = base(12, 35);
     f.day = vec![ev("Standup", 12, 30, 30)]; // started 5 min ago
-    f.battery = Some(Battery { percent: 8, charging: false, full_in_min: None });
+    f.battery = Some(Battery {
+        percent: 8,
+        charging: false,
+        full_in_min: None,
+    });
     let g = compose(&f);
     // Headline should be the meeting (Now)
-    assert!(g.headline.text.contains("Standup"), "headline should be event: {}", g.headline.text);
+    assert!(
+        g.headline.text.contains("Standup"),
+        "headline should be event: {}",
+        g.headline.text
+    );
     // Battery should show in details
-    assert!(g.details.iter().any(|d| d.tap == Tap::Battery), "low battery should show in details");
+    assert!(
+        g.details.iter().any(|d| d.tap == Tap::Battery),
+        "low battery should show in details"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -336,10 +427,7 @@ fn golden_all_day_and_event_4x1() {
     let mut f = base(12, 0);
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
-    f.day = vec![
-        aday("Holiday party"),
-        ev("Team sync", 14, 0, 60),
-    ];
+    f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
     let g = compose(&f);
     let f1 = fit(&g, 4, 1);
     // 4×1: headline should be DayBrief or NextUp, weather none, no details
@@ -351,15 +439,17 @@ fn golden_all_day_and_event_4x2() {
     let mut f = base(12, 0);
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
-    f.day = vec![
-        aday("Holiday party"),
-        ev("Team sync", 14, 0, 60),
-    ];
+    f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
     let g = compose(&f);
     let f2 = fit(&g, 4, 2);
     // 4×2: headline is DayBrief, detail includes all-day
-    assert!(f2.details.iter().any(|d| d.text.contains("All day: Holiday party")),
-        "4×2 should show all-day detail: {:?}", f2.details);
+    assert!(
+        f2.details
+            .iter()
+            .any(|d| d.text.contains("All day: Holiday party")),
+        "4×2 should show all-day detail: {:?}",
+        f2.details
+    );
 }
 
 #[test]
@@ -367,10 +457,7 @@ fn golden_all_day_and_event_2x1() {
     let mut f = base(12, 0);
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
-    f.day = vec![
-        aday("Holiday party"),
-        ev("Team sync", 14, 0, 60),
-    ];
+    f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
     let g = compose(&f);
     let f1 = fit(&g, 2, 1);
     // 2×1: short date only
@@ -387,12 +474,16 @@ fn golden_all_day_and_event_2x1() {
 fn between_shows_gap_for_future_events() {
     let mut f = base(9, 0);
     f.day = vec![
-        ev("Morning meeting", 9, 30, 30),   // ends 10:00
-        ev("Lunch", 11, 0, 60),              // starts 11:00, gap 60 min
+        ev("Morning meeting", 9, 30, 30), // ends 10:00
+        ev("Lunch", 11, 0, 60),           // starts 11:00, gap 60 min
     ];
     let c = rank(&f, &Signals::default());
     // First event is NextUp (at 9:30, 30 min away), second has a gap
-    assert!(c.iter().any(|c| c.kind == CandidateKind::NextUp), "expected NextUp: {:?}", c);
+    assert!(
+        c.iter().any(|c| c.kind == CandidateKind::NextUp),
+        "expected NextUp: {:?}",
+        c
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -407,9 +498,17 @@ fn seen_penalty_applied_in_rank() {
     s.seen_ids = vec!["0".into()];
     s.seen_count = 3;
     let c = rank(&f, &s);
-    let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("NextUp expected");
+    let nextup = c
+        .iter()
+        .find(|c| c.kind == CandidateKind::NextUp)
+        .expect("NextUp expected");
     let base = base_score(CandidateKind::NextUp);
-    assert!(nextup.score < base, "score should be penalized, got {} vs base {}", nextup.score, base);
+    assert!(
+        nextup.score < base,
+        "score should be penalized, got {} vs base {}",
+        nextup.score,
+        base
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -423,11 +522,22 @@ fn sim_bonus_applied_in_rank() {
     let mut s = Signals::default();
     s.sim_bonus_pct = 0.1;
     s.similarity = vec![(0, 0.15)]; // 15% bonus, within cap
-    // Compute unbonused score for comparison
+                                    // Compute unbonused score for comparison
     let unbonused_s = Signals::default();
     let c_unbonused = rank(&f, &unbonused_s);
-    let unbonused = c_unbonused.iter().find(|c| c.kind == CandidateKind::NextUp).expect("NextUp expected");
+    let unbonused = c_unbonused
+        .iter()
+        .find(|c| c.kind == CandidateKind::NextUp)
+        .expect("NextUp expected");
     let c = rank(&f, &s);
-    let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("NextUp expected");
-    assert!(nextup.score > unbonused.score, "score should have sim bonus, got {} vs unbonused {}", nextup.score, unbonused.score);
+    let nextup = c
+        .iter()
+        .find(|c| c.kind == CandidateKind::NextUp)
+        .expect("NextUp expected");
+    assert!(
+        nextup.score > unbonused.score,
+        "score should have sim bonus, got {} vs unbonused {}",
+        nextup.score,
+        unbonused.score
+    );
 }
