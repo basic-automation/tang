@@ -283,7 +283,7 @@ pub(super) struct Feed {
 
 /// Load state of a reading face; the reader draws in DM Mono until it is `Ready`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum FaceLoad { Loading, Ready, Failed }
+pub(super) enum FaceLoad { Loading, Ready, Failed }
 
 /// Reading-text swap: fade out, then (once the new face is ready, at most `SWAP_WAIT`) fade in.
 const SWAP_OUT: f32 = 0.09;
@@ -2173,7 +2173,12 @@ impl LauncherView {
 
     /// Start loading `f` if it has never been tried. A failed face is not marked loaded:
     /// it stays `Failed` (logged once) and the reader shows DM Mono, never an unknown family.
-    fn feed_load_face(&mut self, f: Face, cx: &mut Context<Self>) {
+    /// Inter is registered (the paper look's lowdown uses it; else DM Mono).
+    pub(super) fn inter_ready(&self) -> bool {
+        self.feed.read_faces.get(&Face::Sans) == Some(&FaceLoad::Ready)
+    }
+
+    pub(super) fn feed_load_face(&mut self, f: Face, cx: &mut Context<Self>) {
         if f == Face::Tang || self.feed.read_faces.contains_key(&f) { return }
         self.feed.read_faces.insert(f, FaceLoad::Loading);
         let task = cx.background_executor().spawn(async move { f.font_data() });
