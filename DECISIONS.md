@@ -445,6 +445,66 @@ on-device/offline chat, embeddings, and retrieval.
 6. **Device legs stay user-owned.** No on-device model downloads, Android build
    verification, or performance benchmarks were done in this docs-only slice.
 
+## 2026-12-08 — Models research for Phase 19 (`roadmap/model-research`)
+
+Phase 19 research item: evaluate embeddings, chat, and STT model candidates for
+Ask Tang, with cited sources and device measurement recommendations.
+
+1. **ROADMAP Models checkbox NOT ticked.** Measurement legs (tokens/s, RAM, WER,
+   battery) are device-bound and user-owned; this docs-only slice provides the
+   research but cannot complete the item. The checkbox stays unticked until the
+   10a measurements are done.
+
+2. **Embeddings: reuse all-MiniLM-L6-v2 int8.** The current smart-topics model is
+   sufficient for a personal-scale corpus (~thousands of articles). 384-dim int8
+   has adequate retrieval quality; upgrade to BGE-small-en-v1.5 (MIT, same dim)
+   is possible without index migration but should wait until Phase 19 build tests
+   show a recall failure. No runtime change needed (ORT already used).
+
+3. **Chat: Qwen2.5-1.5B-Instruct (Apache-2.0) via llama.cpp.** Cleanest licence
+   among candidates. Requires adding `libllama.so` as a second native runtime
+   (~5–10 MB APK delta). Runner-up: Llama 3.2-1B (faster, Llama Community
+   licence — user sign-off needed). Phi-3-mini (MIT, ONNX) is the only chat
+   candidate that could run through existing ORT, but 3.8B may be too slow.
+   Independent of Phase 17 — if Phase 17 picks Rig+Candle, rig-candle may
+   replace llama.cpp for chat.
+
+4. **STT: Moonshine Tiny (MIT) via existing ORT runtime.** Strongest
+   recommendation: Moonshine Tiny at ~27 MB int8 ONNX runs on Tang's already-
+   downloaded `libonnxruntime.so`, requires no new native dependency. WER 4.52%
+   on LibriSpeech (arXiv:2410.15608) is well under the Phase 19.5 ≤10% gate. Runner-up: Whisper tiny
+   (MIT, ~37 MB int8) via whisper.cpp, better-known but needs new native dep.
+
+5. **Device legs enumerated in docs/ask-tang-models.md.** Seven measurement
+   items listed under "Device legs (user-owned)", suggesting reuse of existing
+   scripts/embed-bench patterns. No measurements performed in this slice.
+
+## 2026-12-09 — Model research review-fix round (PR #37 BLOCK findings)
+
+Goldfish-reviewer BLOCK on PR #37. All findings fixed in this commit.
+
+1. **P0-1: Removed phantom "Moonshine Small" row** from the Moonshine table
+   and all downstream references. The family has only Tiny and Base (paper
+   arXiv:2410.15608; model card).
+2. **P0-2: Corrected Moonshine parameter counts** — Tiny 23M→27M, Base
+   43M→61M (safetensors totals).
+3. **P1-1: Replaced wrong WER numbers** — Tiny ~8.1%→4.52%, Base
+   ~6.5%→3.23% (arXiv:2410.15608 Tables 2–3).
+4. **P1-2: Fixed architecture claim** — "encoder-only + CTC decoder" →
+   "encoder-decoder transformer with RoPE" (paper Section 3.1).
+5. **P1-3: Updated Moonshine Tiny int8 ONNX size** from ~22 MB to ~27 MB
+   (verified onnx-community/moonshine-tiny-ONNX LFS sizes).
+6. **P1-4: Updated Qwen2.5-1.5B Q4_K_M size** from ~0.9 GB to ~1.1 GB.
+7. **P1-5: Aligned DECISIONS.md numbers** with corrected values in this
+   entry.
+8. **P2: Fixed dead URLs** — `stephenhousman/llama-android` → llama.cpp
+   Android build docs; `rig/tree/main/rig-candle` → `rig/tree/main/crates/rig-candle`.
+9. **P2: Added Whisper licence note** — GitHub repo is MIT; HF metadata
+   says apache-2.0. Both stated.
+
+No code, no ROADMAP.md changes. Only docs/ask-tang-models.md and
+DECISIONS.md touched.
+
 ## 2026-12-08 — Storage research: Turso + WeftDB (roadmap/storage-research)
 
 Phase 19 storage research: evaluate Turso (libSQL, MIT, the Rust SQLite rewrite with
