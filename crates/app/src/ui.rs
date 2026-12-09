@@ -3471,6 +3471,7 @@ impl LauncherView {
                 div().h(px(pill_h)).flex().items_center().rounded(px(pill_h / 2.0))
                     .bg(tang_ui::enter::fade(ca(t.surface(), tang_ui::tokens::CARD_ALPHA).into(), (1.0 - fl) * if paper { 0.0 } else { 1.0 }))
                     .border(px(tang_ui::tokens::BORDER)).border_color(tang_ui::enter::fade(c(t.text()), (1.0 - fl) * if paper { 0.0 } else { 1.0 })).when(live, |d| d.occlude())
+                    .when(paper, |d| d.text_color(c(tang_ui::wall_text_pair(t.text(), t.bg()).0)))
                     .when(paper, |d| { let seen = self.folder_label_painted.clone(); d.relative().child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0()) })
                     .child(
                         div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w)).child(name).children(ax_title).children(ax_rename)
@@ -4481,7 +4482,8 @@ impl LauncherView {
             let text = r.text;
             let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
             let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
-            for (dx, dy) in offsets {
+            let offsets: &[(f32, f32)] = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { &[] } else { &offsets[..] };
+            for &(dx, dy) in offsets {
                 el = el.child(div().absolute().w_full().top(px(dy + r.dy)).left(px(dx)).opacity(r.alpha).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
             }
             el.child(div().relative().top(px(r.dy)).opacity(r.alpha).text_color(c(fill)).child(text))
@@ -7237,7 +7239,7 @@ impl LauncherView {
             let sample = task.await;
             let _ = this.update(cx, |_, cx| {
                 log::info!("wallpaper top strip: {}", sample.map_or("unmeasured".to_string(), |c| format!("#{:06x}", c.0)));
-                tang_ui::set_wall_sample(sample);
+                if !emboss_proto::paper() { tang_ui::set_wall_sample(sample); }
                 cx.notify();
             });
         })
@@ -11107,7 +11109,7 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     let paper = tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
     let layers: Vec<(f32, tang_theme::Rgb)> = if paper {
         // v2 design: one flat layer in the ink colour; the shadow is drawn below.
-        vec![(0.0, t.text())]
+        vec![(0.0, fill)]
     } else {
         vec![(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)]
     };
@@ -11130,7 +11132,7 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
         // Soft drop shadow: a few faint copies down-right (no blur in GPUI).
         for (k, (dx, dy)) in [(1.0, 2.0), (2.0, 3.0), (2.0, 4.0), (3.0, 5.0)].into_iter().enumerate() {
             let a = [0x22u8, 0x1a, 0x12, 0x0c][k];
-            stack = stack.child(layer(0.0, dx, dy, t.text()).text_color(ca(t.text(), a)).child(text.to_string()));
+            stack = stack.child(layer(0.0, dx, dy, fill).text_color(ca(fill, a)).child(text.to_string()));
         }
     } else {
         for &(off, _) in &layers {
@@ -11944,7 +11946,7 @@ impl Render for LauncherView {
         self.search.set_focused(search_on);
         let label = {
             // v2 paper look: the bar is pressed into the paper, so its text is ink.
-            let ink = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { t.text() } else { t.bg() };
+            let ink = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { tang_ui::wall_text_pair(t.text(), t.bg()).0 } else { t.bg() };
             let style = tang_ui::text_field::TextFieldStyle::on(&t, ink, ink).noodle(ink);
             div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, tang_core::a11y::pill_hint(filtering), cx)).into_any_element()
         };

@@ -635,7 +635,7 @@ pub fn animated_search_pill(
             (false, Some(ms)) => b.child(crate::text_motion::key_wave(c(t.text()), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
             (false, None) => b.bg(c(t.text())),
         })
-        .text_color(match (paper, empty) { (true, true) => ca(t.text(), 0x99), (true, false) => c(t.text()), (false, true) => ca(t.bg(), 0xb8), (false, false) => c(t.bg()) })
+        .text_color(match (paper, empty) { (true, true) => ca(crate::wall_text_pair(t.text(), t.bg()).0, 0x99), (true, false) => c(crate::wall_text_pair(t.text(), t.bg()).0), (false, true) => ca(t.bg(), 0xb8), (false, false) => c(t.bg()) })
         // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
         // (drawn left of the text) is not clipped.
         // The label (the shared text field) gets the whole row: it keeps the

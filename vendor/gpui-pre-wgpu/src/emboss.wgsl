@@ -123,10 +123,8 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
         if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
     }
     // Pills (dock, folder name) and the palette flow together.
-    if (r.x > 1e8) { r.x = blob; } else if (blob < 1e8) {
-        let hb = clamp(0.5 + 0.5 * (r.x - blob) / k, 0.0, 1.0);
-        r.x = mix(r.x, blob, hb) - k * hb * (1.0 - hb);
-    }
+    // The palette and the dock are separate pieces of glass: no blending.
+    r.x = min(r.x, blob);
     return r;
 }
 

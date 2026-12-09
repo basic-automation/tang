@@ -45,7 +45,7 @@ pub fn set_background(i: usize) {
     reload();
 }
 
-fn paper() -> bool {
+pub fn paper() -> bool {
     std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim().starts_with("paper"))
 }
 
@@ -169,6 +169,11 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
+    // Solid paper: text on home reads against the paper, not the hidden photo.
+    if paper() {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        tang_ui::set_wall_sample(Some(tang_theme::Rgb((q(base[0]) << 16) | (q(base[1]) << 8) | q(base[2]))));
+    }
     set_look(Look {
         // Paper lifted, not a hard object: little bending (the grain stays the
         // paper's), soft shading.
