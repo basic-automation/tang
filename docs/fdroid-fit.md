@@ -61,7 +61,7 @@ both OSI-approved.
 | `libbz2-rs-sys` | 0.2.7 | bzip2-1.0.6 | OK — bzip2 license is FOSS |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | OK — dual FOSS |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | OK |
-| `icu_*` (10 packages) | 2.4.0 | Unicode-3.0 | OK — Unicode License is FOSS |
+| `icu_*` (7 packages) | 2.4.0 | Unicode-3.0 | OK — Unicode License is FOSS |
 | `encoding_rs` | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | OK |
 | `r-efi` (v5/v6) | 5.3.0, 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | OK — MIT/Apache-2.0 chosen |
 | `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | OK |
