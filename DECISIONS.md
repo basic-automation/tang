@@ -321,3 +321,6 @@ constructor tries all palette label colours in preference order before falling b
 to pure black/white, which always pass. The test verifies every permutation.
 
 **No new dependencies added.**
+
+## 2026-12-08 — user handles all PR merges
+User: "don't merge any prs yourself ill handle the mereges". The buildout loop still reviews (goldfish-reviewer) and pushes resolution commits to PR branches, but no agent merges. PRs are left open for the user. Note: PR #29 (roadmap/radar-tile-motions) had a ROADMAP.md conflict with merged PR #28 at this point; review verdict was OK.
