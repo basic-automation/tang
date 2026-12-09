@@ -3454,6 +3454,9 @@ impl LauncherView {
         let fl = self.tog(98, tkey(&fid), renaming).clamp(0.0, 1.0);
         let body: AnyElement = if renaming {
             self.text_field_el("folder-name-field", FocusedField::FolderRename, &tang_ui::text_field::TextFieldStyle::from_theme(t), "Name", cx)
+        } else if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+            // On the folder's light glass the name is the paper's ink, not the accent.
+            div().text_color(c(tang_ui::wall_text_pair(t.text(), t.bg()).0)).child(f.name.clone()).into_any_element()
         } else {
             f.name.clone().into_any_element()
         };
