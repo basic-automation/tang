@@ -410,7 +410,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - Other: calendar events, reminders, the Lowdown's items and notifications (if Phase 12 lands), each behind its own switch.
 
 **Research (do first)**
-- [ ] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer.
+- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md
 - [x] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]). — 2026-12-08 docs: docs/rig-on-device.md
 - [ ] Models (local only, licences F-Droid accepts):
   - embeddings: reuse the smart-topics ONNX model if its vectors are good enough for retrieval;

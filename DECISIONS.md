@@ -445,6 +445,63 @@ on-device/offline chat, embeddings, and retrieval.
 6. **Device legs stay user-owned.** No on-device model downloads, Android build
    verification, or performance benchmarks were done in this docs-only slice.
 
+## 2026-12-08 — Storage research: Turso + WeftDB (roadmap/storage-research)
+
+Phase 19 storage research: evaluate Turso (libSQL, MIT, the Rust SQLite rewrite with
+vector search) for documents/memories/vectors and WeftDB (MIT OR Apache-2.0,
+basic-automation) for time-series weather and call history.
+
+1. **Turso vector search confirmed working in embedded mode.** The C source
+   (`vectorvtab.c`, `vectorfloat32.c`) and a 10,000-op Rust integration test prove
+   vector search works in `:memory:` / local mode — no server required. Risk:
+   pre-1.0 (`0.9.0-pre.9`) with recent vector-index shadow-table bug (#2363, fixed
+   2026-12-07). Android build via `cc` + `cargo-ndk` follows the same path as
+   `rusqlite`'s bundled SQLite — no blockers found.
+
+2. **WeftDB is a pure-Rust library usable in-process.** Not just a server — Tang
+   calls `Database::new()` directly. Already depends on Turso 0.8 with
+   `default-features=false`. Active development (commits as recent as 2026-12-09).
+
+3. **Two-store query pattern: Rust joins.** Query Turso for documents/vectors, query
+   WeftDB for time series, join in application code. No cross-store transactions;
+   write partial-failure handling is Tang's responsibility.
+
+4. **Adopt WeftDB now; defer Turso until vector search is built.** WeftDB solves an
+   immediate need (weather time series with interpolation, replacing
+   `weather.json`), is low-risk (pure Rust, same org, already pins Turso). Turso's
+   value is vector search, which only matters when Phase 19's vector index is built.
+   The feed store stays on `rusqlite` until Phase 21 consolidation.
+
+5. **Device legs stay user-owned.** No Android build, APK size measurement, or RAM
+   measurement done in this docs-only slice. Listed in the research doc as follow-up
+   items.
+
+## 2026-12-09 — Review-fix round on PR #36 (roadmap/storage-research)
+
+Review verdict was BLOCK with two P0 findings and one P1. Fixes applied to
+`docs/turso-weftdb.md` only:
+
+1. **P0-1: Invented MATCH operator syntax replaced.** The doc showed
+   `WHERE v MATCH vector(...)` which does not exist in libSQL. Fixed to use the
+   real `vector_top_k('users_idx', ?, ?)` table-valued function, confirmed from
+   vectorvtab.c:239 (`sqlite3_declare_vtab`) and integration_tests.rs:843
+   (`SELECT * FROM vector_top_k('users_idx', ?, ?)`). The `distance` column is
+   not in the TVF result schema (only `id`), so the example and surrounding
+   prose were updated to remove the computed-distance reference.
+
+2. **P0-2: Wrong sqlean-extensions feature description corrected.** The doc
+   claimed `sqlean-extensions` pulls in `tantivy` + `zstd-sys` for full-text
+   search. False — verified from `libsql-ffi/Cargo.toml`: it pulls sqlean
+   extension crates (uuid, crypto, fuzzy, math, stats, text, regexp). All six
+   occurrences of the wrong description across the doc were fixed, including
+   the license audit table, APK size section, Android build path, WeftDB's use
+   of Turso subsection, and pre-1.0 stability notes.
+
+3. **P1: Uncited claims cited.** Added GitHub commits API URL for last-commit
+   date, GitHub issues search URL for Android CI claim, and clarified crate-vs-
+   repo naming (repo is tursodatabase/libsql; Rust SDK crate is `turso` on
+   crates.io).
+
 ## 2026-12-08 — smart-topics-v1 release assets verified host-side (Phase 9 gate prep)
 
 The Phase 9 ground rule ("device-check the real `smart-topics-v1` release download on
