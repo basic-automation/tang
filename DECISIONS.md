@@ -352,6 +352,29 @@ to pure black/white, which always pass. The test verifies every permutation.
 
 **No new dependencies added.**
 
+## 2026-12-08 — user handles all PR merges
+User: "don't merge any prs yourself ill handle the mereges". The buildout loop still reviews (goldfish-reviewer) and pushes resolution commits to PR branches, but no agent merges. PRs are left open for the user. Note: PR #29 (roadmap/radar-tile-motions) had a ROADMAP.md conflict with merged PR #28 at this point; review verdict was OK.
+
+## 2026-12-08 — Loop state: on-device testing is user-owned; remaining roadmap gates
+
+- User instruction (standing, this session): the assistant never merges PRs and never
+  does on-device testing. Device verification happens when the user merges, or as new
+  ROADMAP checklist items the user handles later.
+- Next slices shipped for review: #33 F-Droid fit audit (docs-only, Phase 17) and a
+  Rig on-device orchestration research slice (Phase 19, docs/rig-on-device.md).
+- Blocked / not started, with why:
+  - Phase 9 (Lowdown core + smart stack): gated by the unchecked ground rule
+    "Before work starts: device-check the real smart-topics-v1 release download on the
+    10a" — a Needs-human item (no phone attached per earlier DECISIONS entry).
+  - Phase 15 keyboard drivers / settings, Phase 16 weather keys + map layer, all of
+    crates/app UI items: need device verification and/or live API keys (user-owned).
+  - Phase 17 decide-item ("Mummu, Rig, or stay on ort"): significant cross-crate design
+    decision waiting on the rig research and Mummu spikes; oracle consultation planned
+    before recording it.
+  - Phase 18 store submissions: dated hold (F-Droid 2027-02-23) / invite-only / human action.
+  - Phase 21 lint set + warning clearing: would touch every crate including crates/app,
+    which another loop is actively editing; deliberately deferred to avoid conflicts.
+
 ## 2026-12-08 — Rig on-device orchestration research (roadmap/rig-research)
 
 Phase 19 research item: evaluate `rig-core` as the orchestration layer for Tang's
