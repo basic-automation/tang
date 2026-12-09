@@ -125,7 +125,9 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
         let d = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
         if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
     }
-    if (blob < r.x) { r.x = blob; }
+    // Pills (dock, folder name) and the palette flow together.
+    let hb = clamp(0.5 + 0.5 * (r.x - blob) / k, 0.0, 1.0);
+    r.x = mix(r.x, blob, hb) - k * hb * (1.0 - hb);
     return r;
 }
 
@@ -275,23 +277,31 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             let gg = vec2(dock_d(p + vec2(ee, 0.0)).x - dock_d(p - vec2(ee, 0.0)).x,
                           dock_d(p + vec2(0.0, ee)).x - dock_d(p - vec2(0.0, ee)).x);
             let outn = gg / max(length(gg), 1e-5);
-            // Refraction: strongest at the rim (depth 34 in the mock), none in the middle.
-            let edge = 1.0 - smoothstep(0.0, 22.0 * sc, -gd);
-            let q = p - outn * edge * edge * 34.0 * sc;
-            // Frost: a small blur of what's behind.
-            let fr = 4.0 * sc;
-            var g0 = vec3(0.0);
-            g0 += wall_at(q + vec2(fr, 0.0)); g0 += wall_at(q - vec2(fr, 0.0));
-            g0 += wall_at(q + vec2(0.0, fr)); g0 += wall_at(q - vec2(0.0, fr));
-            g0 += wall_at(q) * 2.0;
-            var gc = g0 / 6.0;
-            gc = mix(gc, vec3(1.0), 0.2);                       // white 20% tint
-            gc = mix(gc, vec3(1.0), 0.33 * (1.0 - smoothstep(0.0, 18.0 * sc, -gd)));   // inner glow
-            // Rim: 2 dp, white, brightest facing the light, faint opposite, lifted again behind.
+            // Liquid glass (reference: clear, the background bent at the
+            // edge, thin bright rims on the lit and opposite corners).
+            let edge = 1.0 - smoothstep(0.0, 16.0 * sc, -gd);
+            let bend = edge * edge * edge * 26.0 * sc;
+            let q = p - outn * bend;
+            // Dispersion: the channels bend a little differently at the edge.
+            let dsp = outn * edge * edge * 2.5 * sc;
+            // Light frost: a small blur of what's behind (lighter than before).
+            let fr = 2.5 * sc;
+            var gc = vec3(wall_at(q - dsp).r, wall_at(q).g, wall_at(q + dsp).b) * 2.0;
+            gc += wall_at(q + vec2(fr, 0.0)); gc += wall_at(q - vec2(fr, 0.0));
+            gc += wall_at(q + vec2(0.0, fr)); gc += wall_at(q - vec2(0.0, fr));
+            gc = gc / 6.0;
+            // A light white tint, a soft darkening just inside the edge (the
+            // glass's thickness), then the rims.
+            gc = mix(gc, vec3(1.0), 0.12);
+            let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
+            gc = gc * (1.0 - 0.07 * thick);
             let face = dot(outn, tw);
-            let ra = mix(0.06, 0.94, clamp(face, 0.0, 1.0)) + 0.32 * clamp(-face, 0.0, 1.0);
-            let rim = 1.0 - smoothstep(1.0 * sc, 2.0 * sc, -gd);
-            gc = mix(gc, vec3(1.0), rim * ra);
+            let rim = 1.0 - smoothstep(0.6 * sc, 2.2 * sc, -gd);
+            let lit = pow(clamp(face, 0.0, 1.0), 2.0) * 0.95 + pow(clamp(-face, 0.0, 1.0), 2.0) * 0.6 + 0.12;
+            gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
+            // A soft glint inside the lit rim.
+            let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
+            gc = mix(gc, vec3(1.0), glint * 0.25);
             col = gc;
         }
     }

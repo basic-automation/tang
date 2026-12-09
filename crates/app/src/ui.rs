@@ -827,6 +827,8 @@ struct LauncherView {
     folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
     /// The dock's box painted last frame (the v2 glass dock).
     dock_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The open folder's name chip painted last frame (glass under the paper look).
+    folder_label_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
@@ -1241,6 +1243,7 @@ impl LauncherView {
             folder_faces: Default::default(),
             folder_faces_painted: Default::default(),
             dock_painted: Default::default(),
+            folder_label_painted: Default::default(),
             folder_rename: None,
             folder_rename_sel: false,
             folder_menu: None,
@@ -3445,13 +3448,17 @@ impl LauncherView {
         let ax_rename = (!renaming).then(|| self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE)).flatten();
         // The name pill is the field: tap the name to edit it in place; ✓
         // (or the keyboard's ✓) submits. The ✓ fades in with the field.
+        let paper = tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
         let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
             .child(
                 // Resting chip; it hands over to the Pill field's own fill and
                 // ring as the edit fades in (fl), so only one outline shows.
+                // Under the paper look the resting chip is glass (the shader
+                // draws it, merged into the folder's palette): no fill or ring.
                 div().h(px(pill_h)).flex().items_center().rounded(px(pill_h / 2.0))
-                    .bg(tang_ui::enter::fade(ca(t.surface(), tang_ui::tokens::CARD_ALPHA).into(), 1.0 - fl))
-                    .border(px(tang_ui::tokens::BORDER)).border_color(tang_ui::enter::fade(c(t.text()), 1.0 - fl)).when(live, |d| d.occlude())
+                    .bg(tang_ui::enter::fade(ca(t.surface(), tang_ui::tokens::CARD_ALPHA).into(), (1.0 - fl) * if paper { 0.0 } else { 1.0 }))
+                    .border(px(tang_ui::tokens::BORDER)).border_color(tang_ui::enter::fade(c(t.text()), (1.0 - fl) * if paper { 0.0 } else { 1.0 })).when(live, |d| d.occlude())
+                    .when(paper, |d| { let seen = self.folder_label_painted.clone(); d.relative().child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0()) })
                     .child(
                         div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w)).child(name).children(ax_title).children(ax_rename)
                             // motion: static (a click handler, nothing drawn)
@@ -3491,7 +3498,7 @@ impl LauncherView {
         });
         // Under the paper look the glass palette sits under this scrim: keep it
         // light so the glass still reads.
-        let scrim_a = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 0x40 as f32 } else { 0x8c as f32 };
+        let scrim_a = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 0.0 } else { 0x8c as f32 };
         let scrim_el = div().id("folder-scrim").absolute().inset_0().bg(ca(t.bg(), (scrim_a * scrim).round() as u8));
         let scrim_el = if live {
             scrim_el
@@ -11494,6 +11501,7 @@ impl Render for LauncherView {
             // each painted folder's face box instead.
             let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
             let dock_b = self.dock_painted.take().filter(|_| !covered);
+            let label_b = self.folder_label_painted.take().filter(|_| self.folder_open.is_some());
             for (id, (b, d)) in painted.iter().enumerate().filter(|_| !covered) {
                 u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
             }
@@ -11522,7 +11530,7 @@ impl Render for LauncherView {
                 }
                 Some(arcs)
             })().unwrap_or_default();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);

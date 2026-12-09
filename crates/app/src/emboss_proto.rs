@@ -157,7 +157,7 @@ fn light_up() -> [f32; 3] {
     *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -234,6 +234,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // An open folder's glass palette: one lobe per icon (centre x, y, radius).
     // Each is an arc band: rect = (centre x, y, radius, half thickness), radius
     // field = mid angle (0 up, clockwise), height = half span (radians).
+    // The folder's name chip: a glass pill merged into the palette.
+    if let Some([x, y, w, h]) = label {
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Dock });
+    }
     for &[x, y, r, th, mid, half] in lobes {
         shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe });
     }
