@@ -444,3 +444,37 @@ on-device/offline chat, embeddings, and retrieval.
 
 6. **Device legs stay user-owned.** No on-device model downloads, Android build
    verification, or performance benchmarks were done in this docs-only slice.
+
+## 2026-12-08 — Models research for Phase 19 (`roadmap/model-research`)
+
+Phase 19 research item: evaluate embeddings, chat, and STT model candidates for
+Ask Tang, with cited sources and device measurement recommendations.
+
+1. **ROADMAP Models checkbox NOT ticked.** Measurement legs (tokens/s, RAM, WER,
+   battery) are device-bound and user-owned; this docs-only slice provides the
+   research but cannot complete the item. The checkbox stays unticked until the
+   10a measurements are done.
+
+2. **Embeddings: reuse all-MiniLM-L6-v2 int8.** The current smart-topics model is
+   sufficient for a personal-scale corpus (~thousands of articles). 384-dim int8
+   has adequate retrieval quality; upgrade to BGE-small-en-v1.5 (MIT, same dim)
+   is possible without index migration but should wait until Phase 19 build tests
+   show a recall failure. No runtime change needed (ORT already used).
+
+3. **Chat: Qwen2.5-1.5B-Instruct (Apache-2.0) via llama.cpp.** Cleanest licence
+   among candidates. Requires adding `libllama.so` as a second native runtime
+   (~5–10 MB APK delta). Runner-up: Llama 3.2-1B (faster, Llama Community
+   licence — user sign-off needed). Phi-3-mini (MIT, ONNX) is the only chat
+   candidate that could run through existing ORT, but 3.8B may be too slow.
+   Independent of Phase 17 — if Phase 17 picks Rig+Candle, rig-candle may
+   replace llama.cpp for chat.
+
+4. **STT: Moonshine Tiny (MIT) via existing ORT runtime.** Strongest
+   recommendation: Moonshine Tiny at ~22 MB int8 ONNX runs on Tang's already-
+   downloaded `libonnxruntime.so`, requires no new native dependency. WER ~8.1%
+   on LibriSpeech is under the Phase 19.5 ≤10% gate. Runner-up: Whisper tiny
+   (MIT, ~37 MB int8) via whisper.cpp, better-known but needs new native dep.
+
+5. **Device legs enumerated in docs/ask-tang-models.md.** Seven measurement
+   items listed under "Device legs (user-owned)", suggesting reuse of existing
+   scripts/embed-bench patterns. No measurements performed in this slice.
