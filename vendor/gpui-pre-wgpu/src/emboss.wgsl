@@ -106,7 +106,7 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z < 2.5) { continue; }
+        if (b.z < 2.5 || b.z > 4.5) { continue; }
         if (b.z > 3.5) {
             // Arc band around centre a.xy: radius a.z, half thickness a.w,
             // mid angle b.x (0 up, clockwise), half span b.y; round ends.
@@ -131,6 +131,44 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
     r.x = mix(r.x, blob, hb) - k * hb * (1.0 - hb);
     return r;
 }
+
+// Floating glass panels (dock folders): hard union of their pills.
+fn panel_d(p: vec2<f32>) -> f32 {
+    var d = 1e9;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        if (b.z < 4.5) { continue; }
+        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+    }
+    return d;
+}
+
+// The liquid-glass body at p, gd px inside an edge whose outward normal is
+// outn; tw: toward the light; sc: px per dp.
+fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
+    let edge = 1.0 - smoothstep(0.0, 16.0 * sc, -gd);
+    let bend = edge * edge * edge * 26.0 * sc;
+    let q = p - outn * bend;
+    let dsp = outn * edge * edge * 2.5 * sc;
+    let fr = 2.5 * sc;
+    var gc = vec3(wall_at(q - dsp).r, wall_at(q).g, wall_at(q + dsp).b) * 2.0;
+    gc += wall_at(q + vec2(fr, 0.0)); gc += wall_at(q - vec2(fr, 0.0));
+    gc += wall_at(q + vec2(0.0, fr)); gc += wall_at(q - vec2(0.0, fr));
+    gc = gc / 6.0;
+    gc = mix(gc, u.tint.rgb, u.tint.a);
+    let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
+    gc = gc * (1.0 - 0.07 * thick);
+    let face = dot(outn, tw);
+    let rim = 1.0 - smoothstep(0.6 * sc, 2.2 * sc, -gd);
+    let lit = pow(clamp(face, 0.0, 1.0), 2.0) * 0.95 + pow(clamp(-face, 0.0, 1.0), 2.0) * 0.6 + 0.12;
+    gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
+    let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
+    return mix(gc, vec3(1.0), glint * 0.25);
+}
+
+// Outward normal of a distance field at p.
+fn grad_n(gd_px: vec2<f32>) -> vec2<f32> { return gd_px / max(length(gd_px), 1e-5); }
 
 // Direction to the room's (overhead) light, screen axes with y down. Shadows
 // and slope shading use this real light; the sheen uses its reflection.
@@ -277,32 +315,21 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             let gg = vec2(dock_d(p + vec2(ee, 0.0)).x - dock_d(p - vec2(ee, 0.0)).x,
                           dock_d(p + vec2(0.0, ee)).x - dock_d(p - vec2(0.0, ee)).x);
             let outn = gg / max(length(gg), 1e-5);
-            // Liquid glass (reference: clear, the background bent at the
-            // edge, thin bright rims on the lit and opposite corners).
-            let edge = 1.0 - smoothstep(0.0, 16.0 * sc, -gd);
-            let bend = edge * edge * edge * 26.0 * sc;
-            let q = p - outn * bend;
-            // Dispersion: the channels bend a little differently at the edge.
-            let dsp = outn * edge * edge * 2.5 * sc;
-            // Light frost: a small blur of what's behind (lighter than before).
-            let fr = 2.5 * sc;
-            var gc = vec3(wall_at(q - dsp).r, wall_at(q).g, wall_at(q + dsp).b) * 2.0;
-            gc += wall_at(q + vec2(fr, 0.0)); gc += wall_at(q - vec2(fr, 0.0));
-            gc += wall_at(q + vec2(0.0, fr)); gc += wall_at(q - vec2(0.0, fr));
-            gc = gc / 6.0;
-            // A light white tint, a soft darkening just inside the edge (the
-            // glass's thickness), then the rims.
-            gc = mix(gc, u.tint.rgb, u.tint.a);   // the command bar's fill
-            let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
-            gc = gc * (1.0 - 0.07 * thick);
-            let face = dot(outn, tw);
-            let rim = 1.0 - smoothstep(0.6 * sc, 2.2 * sc, -gd);
-            let lit = pow(clamp(face, 0.0, 1.0), 2.0) * 0.95 + pow(clamp(-face, 0.0, 1.0), 2.0) * 0.6 + 0.12;
-            gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
-            // A soft glint inside the lit rim.
-            let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
-            gc = mix(gc, vec3(1.0), glint * 0.25);
-            col = gc;
+            col = glass_body(p, gd, outn, tw, sc);
+        }
+    }
+    // Dock folders: glass panels floating above the dock, casting a soft
+    // shadow on it.
+    let pd = panel_d(p);
+    if (pd < 1e8) {
+        let sc = u.shadow / 8.0;
+        if (pd > 0.0) {
+            let so = panel_d(p - tw * 4.0 * sc - vec2(0.0, -3.0 * sc));
+            let sh = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));
+            col = col * (1.0 - 0.18 * sh);
+        } else {
+            let pg = vec2(panel_d(p + vec2(1.0, 0.0)) - panel_d(p - vec2(1.0, 0.0)), panel_d(p + vec2(0.0, 1.0)) - panel_d(p - vec2(0.0, 1.0)));
+            col = glass_body(p, pd, grad_n(pg), tw, sc);
         }
     }
     // Alpha 0 marks paper: the UI fills alpha in, and the light passes use it.
@@ -369,6 +396,19 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
                  height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
     let n = normalize(vec3(-g.x, g.y, 1.0));
+    // Glass (dock, palettes, panels) takes the light like glass: a sharp
+    // glare on its flat top and a bright line where its rounded edge curves.
+    let gd = min(dock_d(p).x, panel_d(p));
+    if (gd < 0.0) {
+        let sc = u.shadow / 8.0;
+        let gg = vec2(min(dock_d(p + vec2(1.0, 0.0)).x, panel_d(p + vec2(1.0, 0.0))) - min(dock_d(p - vec2(1.0, 0.0)).x, panel_d(p - vec2(1.0, 0.0))),
+                      min(dock_d(p + vec2(0.0, 1.0)).x, panel_d(p + vec2(0.0, 1.0))) - min(dock_d(p - vec2(0.0, 1.0)).x, panel_d(p - vec2(0.0, 1.0))));
+        let out = grad_n(gg);
+        let t = clamp(1.0 + gd / (10.0 * sc), 0.0, 1.0);
+        let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
+        let gs = (spec(p, gn, 420.0) * 0.7 + spec(p, gn, 60.0) * 0.3) * 0.5 * u.sheen.z / 0.15;
+        return vec4(vec3(gs), 0.0);
+    }
     let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.25;
     return vec4(vec3(s), 0.0);
 }

@@ -203,7 +203,11 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         best.entry(n.key.as_str()).and_modify(|b| *b = b.min(w)).or_insert(w);
     }
     let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5)).filter_map(|n| {
-        if n.key.starts_with("dock-face/") { return None; }
+        // Dock folders: floating glass panels above the dock.
+        if n.key.starts_with("dock-face/") {
+            let [x, y, w, h] = n.rect;
+            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(w * 0.3), height: 0.0, finish: Finish::Panel });
+        }
         // A folder face drawn under an app icon is a hidden preview (the
         // folder-forming drop target), not a folder on the grid.
         if n.key.starts_with("folder-face/") {
@@ -235,7 +239,8 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     if let Some([x, y, w, h]) = dock {
         // Sides: 12 dp in from the screen. Height: the
         // icons, centred, with 12 dp above and below.
-        let (x0, x1) = (x + 12.0, x + w - 12.0);
+        // The same 12 dp margin round the icons on all four sides.
+        let (x0, x1) = ib.map_or((x + 12.0, x + w - 12.0), |b| ((b[0] - 12.0).max(x + 4.0), (b[2] + 12.0).min(x + w - 4.0)));
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
         shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(((y1 - y0) * 0.5).min(39.0)), height: 0.0, finish: Finish::Dock });
     }

@@ -3173,7 +3173,9 @@ impl LauncherView {
                     .child(
                         // Folder shapes match icon shapes: a 2 px outline in
                         // the icon's corner shape, the face inset inside it.
-                        folder_face_box(icon + 2.0 * grow, c(t.text()), c(t.surface()), face).absolute().top(px(dip - grow)).left(px(dip - grow)),
+                        // Under the paper look a dock folder is a clear glass panel (the shader draws it).
+                        { let clear = in_dock && tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
+                          folder_face_box(icon + 2.0 * grow, if clear { gpui::transparent_black().into() } else { c(t.text()) }, if clear { gpui::transparent_black().into() } else { c(t.surface()) }, face) }.absolute().top(px(dip - grow)).left(px(dip - grow)),
                     )
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
