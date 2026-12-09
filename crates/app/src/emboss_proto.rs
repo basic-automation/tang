@@ -152,7 +152,13 @@ pub fn reload() {
 /// four corners), so the raised key follows the icon's outline.
 fn key_radius(size: f32) -> f32 {
     let c = tang_ui::icon_shape().corners(size);
-    (c.iter().map(|c| c.radius).sum::<f32>() / 4.0).clamp(0.0, size * 0.5)
+    // A rounded rect stands in for each corner shape: a squircle's corner
+    // reads like a round one of radius/k, a bevel or scoop like ~half its
+    // radius, a square or notch like none.
+    let eff = |c: &tang_theme::corner_shape::Corner| {
+        if !c.k.is_finite() { 0.0 } else if c.k <= 0.0 { c.radius * 0.5 } else { c.radius / c.k.max(1.0) }
+    };
+    (c.iter().map(eff).sum::<f32>() / 4.0).clamp(0.0, size * 0.5)
 }
 
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.
