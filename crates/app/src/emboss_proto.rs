@@ -22,7 +22,15 @@ fn on_flag() -> bool {
 
 /// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
 fn paper() -> bool {
-    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim() == "paper")
+    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim().starts_with("paper"))
+}
+
+/// `paper #RRGGBB`: the sheet in that exact colour instead of the theme's.
+fn paper_colour() -> Option<[f32; 3]> {
+    let t = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok()?;
+    let h = t.trim().strip_prefix("paper")?.trim().strip_prefix('#')?;
+    let v = u32::from_str_radix(h.get(..6)?, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8].map(|c| c as f32 / 255.0))
 }
 
 /// `files/emboss` says `grain`: the paper grain as a film over the wallpaper.
@@ -41,6 +49,8 @@ fn oklab_l(rgb: [f32; 3]) -> f32 {
 
 /// Lightness step of the paper specks (OKLab L), as in the design mock.
 const GRAIN: f32 = 0.010;
+/// Over a photo the specks compete with its own detail: a stronger step.
+const GRAIN_PHOTO: f32 = 0.025;
 
 fn srgb_to_lin(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
 fn lin_to_srgb(c: f32) -> f32 { if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
@@ -134,7 +144,7 @@ fn light_at(vw: f32, vh: f32) -> [f32; 2] {
 pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, vw: f32, vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Look, Shape};
     let f = |v: f32| v * s;
-    let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
+    let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
     set_look(Look {
         band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0),
@@ -147,9 +157,9 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, vw: f3
         // way to black, light: GRAIN/(1-L) of the way to white).
         grain_over: grain(),
         glint: light_at(vw, vh),
-        sheen: 0.07,
+        sheen: 0.15,
         sheen_r: vw.max(vh) * 0.45,
-        alphas: { let l = oklab_l(base).clamp(0.05, 0.95); [(GRAIN / l).min(0.2), (GRAIN / (1.0 - l)).min(0.2)] },
+        alphas: { let l = oklab_l(base).clamp(0.05, 0.95); [(GRAIN_PHOTO / l).min(0.3), (GRAIN_PHOTO / (1.0 - l)).min(0.3)] },
     });
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
