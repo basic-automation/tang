@@ -12,6 +12,18 @@ pub struct Shape {
     pub rect: [f32; 4],
     pub radius: f32,
     pub height: f32,
+    pub finish: Finish,
+}
+
+/// How a raised shape's surface takes the light (the paper itself is satin).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Finish {
+    /// Glossy tile (icons, folders): a sharp highlight and a bright rim on
+    /// the edges facing the light. No paper grain.
+    #[default]
+    Gloss,
+    /// Glass (dock, command bar): sharper and brighter still.
+    Glass,
 }
 
 /// Look of the sheet; px values are device pixels.
@@ -85,6 +97,8 @@ const MAX_SHAPES: usize = 128;
 
 pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
+    /// Light and grain drawn over the UI (premultiplied over).
+    over: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     shapes: wgpu::Buffer,
@@ -125,12 +139,28 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
+        let over = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("emboss-over"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_over"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, layout, uniforms, shapes, sampler, tex: None }
+        Gpu { pipeline, over, layout, uniforms, shapes, sampler, tex: None }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -164,7 +194,7 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 8);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, 0.0, 0.0]); }
+        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0 }, 0.0]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         let l = st.look;
@@ -181,6 +211,14 @@ impl Gpu {
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// The light and grain pass, after the UI.
+    pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some((_, _, bg)) = self.tex.as_ref() else { return };
+        pass.set_pipeline(&self.over);
         pass.set_bind_group(0, bg, &[]);
         pass.draw(0..3, 0..1);
     }

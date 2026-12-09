@@ -72,10 +72,12 @@ fn vnoise(p: vec2<f32>) -> f32 {
 // Paper at p, as in the design mock: the surface colour with dark specks on a
 // fine grid and light specks on a coarser one (each a fixed lightness step
 // from the surface, so one setting looks the same on light and dark themes).
-fn paper(p: vec2<f32>) -> vec3<f32> {
+// `lift` strengthens the light specks where the room light falls (the tooth
+// catching it).
+fn paper(p: vec2<f32>, lift: f32) -> vec3<f32> {
     var c = u.paper.rgb;
     if (hash(floor(p / u.cells.x)) < u.dark.a) { c = u.dark.rgb; }
-    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = u.light.rgb; }
+    if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = mix(u.paper.rgb, u.light.rgb, lift); }
     return c;
 }
 
@@ -89,34 +91,30 @@ fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
     return c;
 }
 
-// Lustre sheen at p (0..1): the reflection of a long horizontal strip light
-// overhead, seen from an eye in front of the screen's centre. Upright, the
-// reflection lies past the top edge, so only a faint wide wash reaches the
-// glass; tipping the top back brings it down the screen as a brighter, tighter
-// bar; rolling left or right turns the bar and widens it on the low side.
-fn sheen_at(p: vec2<f32>) -> f32 {
+// Reflection of a long level strip light overhead (0..1) at screen point p for
+// a surface with normal n (screen axes: x right, y up, z out of the glass),
+// seen from an eye in front of the screen's centre; k: how glossy. Upright, the
+// light's mirror image lies past the top edge, so flat paper gets only a faint
+// wash; tipping the top back brings it down the screen as a brighter, tighter
+// bar; rolling turns the bar and widens it on the low side.
+fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 {
     let vp = u.viewport;
     let up = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
-    // Screen point in px, y up, centred; eye ~0.8 screen heights out.
     let pt = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, 0.0);
     let eye = vec3(0.0, 0.0, vp.y * 0.8);
     let v = normalize(eye - pt);
-    let r = vec3(-v.x, -v.y, v.z);              // view ray mirrored in the glass
-    // The strip runs level in the room: across the screen, perpendicular to up.
+    let r = reflect(-v, n);
     var a = cross(up, vec3(0.0, 0.0, 1.0));
     if (length(a) < 0.05) { a = vec3(1.0, 0.0, 0.0); }
     a = normalize(a);
     // Along the strip every direction is lit: compare only across it.
     let rp = normalize(r - a * dot(r, a));
     let lp = normalize(up - a * dot(up, a));
-    let c = max(dot(rp, lp), 0.0);
-    // A tight bar, a soft glow around it, and a faint wash that is all an
-    // upright phone shows.
-    return pow(c, 60.0) * 0.8 + pow(c, 6.0) * 0.2 + c * c * 0.3;
+    return pow(max(dot(rp, lp), 0.0), k);
 }
 
 fn wall_at(p: vec2<f32>) -> vec3<f32> {
-    if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p); }
+    if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p, tooth_lift(p)); }
     // Cover-fit the wallpaper to the viewport, centred.
     let sc = max(u.viewport.x / u.tex.x, u.viewport.y / u.tex.y);
     let off = (u.viewport - u.tex * sc) * 0.5;
@@ -148,22 +146,58 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     occl = occl + max(height(p - o * 0.5) - h0, 0.0);
     let maxh = max(1.0, u.shadow);
     col = col * (1.0 - clamp(occl / (maxh * 2.0), 0.0, 1.0) * 0.28);
-    // Lustre sheen: a broad soft highlight where the room light reflects (it
-    // moves with the phone's tilt), brighter on slopes facing it.
-    let s = sheen_at(p) * u.sheen.z * clamp(1.0 + diff * 2.0, 0.0, 2.0);
     if (u.paper.a > 1.5) {
-        // The film is read where the print is read, so it bends with the bumps.
-        // Lustre paper shows its tooth mostly in the sheen: grain x(1 + 4s/strength).
-        // Only the light specks lift in the sheen; the dark ones stay as they are.
-        let f = film(p + g * u.refract, clamp(1.0 + 4.0 * s / max(u.sheen.z, 0.001), 1.0, 5.0));
-        if (u.has_wall < 0.5) {   // over the system wallpaper: specks and sheen only
-            let a = clamp(f.a + s * (1.0 - f.a), 0.0, 1.0);
-            return vec4(f.rgb + vec3(s) * (1.0 - f.a), a);
-        }
+        // Grain film over the photo: the paper's own material, under the UI.
+        let f = film(p + g * u.refract, tooth_lift(p));
+        if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
         col = col * (1.0 - f.a) + f.rgb;
     }
-    // Colour dodge: the sheen brightens in proportion to what's there, so
-    // colours keep their hue and darks stay dark.
-    col = col / max(vec3(1.0 - s), vec3(0.05));
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
+}
+
+// How much the paper's light specks lift at p: up to 4x where the light falls.
+fn tooth_lift(p: vec2<f32>) -> f32 {
+    let s = spec(p, vec3(0.0, 0.0, 1.0), 10.0) * 0.6 + spec(p, vec3(0.0, 0.0, 1.0), 70.0) * 0.4;
+    return 1.0 + 3.0 * s;
+}
+
+// ---- Over the UI: outside light, by surface. (The grain stays on the paper.) ----
+@fragment fn fs_over(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    // The raised shape under p, if any (its top, not its shoulder).
+    var d = 1e9;
+    var fin = 0.0;
+    var c = vec2(0.0);
+    var hs = vec2(0.0);
+    var rr = 0.0;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        let ci = (a.xy + a.zw) * 0.5;
+        let hi = (a.zw - a.xy) * 0.5;
+        let di = sd_round_rect(p, ci, hi, b.x);
+        if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
+    }
+    if (d <= 0.0) {
+        // Glossy top: flat in the middle, curving over a rim of a few px so
+        // the edges facing the light catch a bright line.
+        let e = 1.0;
+        let gx = sd_round_rect(p + vec2(e, 0.0), c, hs, rr) - sd_round_rect(p - vec2(e, 0.0), c, hs, rr);
+        let gy = sd_round_rect(p + vec2(0.0, e), c, hs, rr) - sd_round_rect(p - vec2(0.0, e), c, hs, rr);
+        let out = normalize(vec2(gx, -gy) + vec2(1e-5));          // outward, y up
+        let rim = max(4.0, u.band * 0.15);
+        let t = clamp(1.0 + d / rim, 0.0, 1.0);
+        let n = normalize(vec3(out * t * t * 2.0, 1.0));
+        let glass = fin > 1.5;
+        let k = select(160.0, 420.0, glass);
+        let peak = select(0.22, 0.34, glass);
+        let s = (spec(p, n, k) * peak + spec(p, n, 12.0) * peak * 0.15) * u.sheen.z / 0.15;
+        return vec4(vec3(s), 0.0);
+    }
+    // Paper and printed ink: satin. The bumps' slopes tilt it.
+    let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
+                 height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
+    let n = normalize(vec3(-g.x, g.y, 1.0));
+    let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.25;
+    return vec4(vec3(s), 0.0);
 }

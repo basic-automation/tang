@@ -1643,6 +1643,8 @@ impl WgpuRenderer {
                     PrimitiveBatch::Surfaces(_surfaces) => {}
                 }
             }
+            // Tang prototype: light and grain over everything just drawn.
+            if sheet { if let Some(e) = self.emboss.as_ref() { e.draw_over(&mut pass) } }
         }
 
         self.resources()

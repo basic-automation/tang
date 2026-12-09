@@ -134,7 +134,7 @@ fn light_up() -> [f32; 3] {
 }
 
 pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
-    use gpui_wgpu::emboss::{set_look, set_shapes, Look, Shape};
+    use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
@@ -150,12 +150,17 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
         grain_over: grain(),
         up: light_up(),
         sheen: 0.15,
-        alphas: { let l = oklab_l(base).clamp(0.05, 0.95); [(GRAIN_PHOTO / l).min(0.3), (GRAIN_PHOTO / (1.0 - l)).min(0.3)] },
+        // Specks are black / white at the opacity that makes the lightness step.
+        alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
     });
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
-        ((36.0..=72.0).contains(&w) && (w - h).abs() < 3.0)
-            .then(|| Shape { rect: [f(x + 2.0), f(y + 2.0), f(x + w - 2.0), f(y + h - 2.0)], radius: f(15.0), height: f(12.0) })
+        if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
+            Some(Shape { rect: [f(x + 2.0), f(y + 2.0), f(x + w - 2.0), f(y + h - 2.0)], radius: f(15.0), height: f(12.0), finish: Finish::Gloss })
+        } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {
+            // The command bar: glass, not raised.
+            Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })
+        } else { None }
     }).collect();
     set_shapes(shapes)
 }
