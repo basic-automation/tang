@@ -148,6 +148,13 @@ pub fn reload() {
     });
 }
 
+/// Corner radius of a `size` icon in the current icon shape (mean of its
+/// four corners), so the raised key follows the icon's outline.
+fn key_radius(size: f32) -> f32 {
+    let c = tang_ui::icon_shape().corners(size);
+    (c.iter().map(|c| c.radius).sum::<f32>() / 4.0).clamp(0.0, size * 0.5)
+}
+
 /// Raise the app tiles (`under`, `over`: logical px) at window scale `s`.
 /// True when the shapes changed (draw once more).
 /// Up, towards the room's light, in screen axes (x right, y up, z out of the
@@ -219,7 +226,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // Dock icons sit on the glass, not raised.
         if let Some([dx, dy, dw, dh]) = dock { let (cx, cy) = (x + w * 0.5, y + h * 0.5); if cx > dx && cx < dx + dw && cy > dy && cy < dy + dh { return None; } }
         if n.key.starts_with("folder/") { return None; }
-        if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
+        if (36.0..=110.0).contains(&w) && (w - h).abs() < 3.0 {
             // The key is padded past the icon, so its ridge stands clear of the
             // icon and the cup shows as a ring between them.
             const PAD: f32 = tang_core::layout::KEY_PAD;
@@ -227,7 +234,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
             // hard shadow at its bottom-right; the icon is the rest.
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
             let (w, h) = (w - sh, h - sh);
-            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(15.0 + PAD), height: 0.0, finish: Finish::Gloss })
+            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_radius(w) + PAD), height: 0.0, finish: Finish::Gloss })
         } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {
             // The command bar: glass, not raised.
             Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })
