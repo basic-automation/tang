@@ -66,6 +66,17 @@ fn height(p: vec2<f32>) -> f32 {
     return h;
 }
 
+// Signed distance to the nearest key (negative inside one).
+fn key_d(p: vec2<f32>) -> f32 {
+    var d = 1e9;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+    }
+    return d;
+}
+
 // Direction to the room's (overhead) light, screen axes with y down. Shadows
 // and slope shading use this real light; the sheen uses its reflection.
 fn key_light() -> vec3<f32> {
@@ -175,6 +186,22 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             occl = max(occl, height(p + toward * t) - h0 - t * rise);
         }
         col = col * (1.0 - clamp(occl / max(u.shadow * 1.2, 1.0), 0.0, 1.0) * 0.3);
+        // Inner shadow in the cup, as in the design's inset look: the ridge on
+        // the light's side shades the wall below it; the far wall, facing the
+        // light, is lifted.
+        let kd = key_d(p);
+        if (kd < 0.0) {
+            let w = u.band * 0.5;                        // how far in it reaches
+            let near = key_d(p + toward * w * 0.35);     // toward the light
+            // 1 at the light-side ridge, fading inward.
+            let into = clamp(1.0 + kd / w, 0.0, 1.0);
+            let lit_side = clamp(near - kd, -w, w) / (w * 0.35);   // + toward light edge
+            let sh = clamp(lit_side, 0.0, 1.0) * into * into;
+            let li = clamp(-lit_side, 0.0, 1.0) * into * into;
+            let el = clamp(lxy, 0.0, 1.0);               // grazing light: deeper shade
+            col = col * (1.0 - sh * 0.5 * (0.4 + 0.6 * el));
+            col = col + (vec3(1.0) - col) * li * 0.25 * (0.4 + 0.6 * el);
+        }
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
