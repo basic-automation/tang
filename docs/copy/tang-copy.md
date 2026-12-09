@@ -1,6 +1,6 @@
-# Tang copy deck — approved
+# Tang copy deck — approved (plus proposed Lowdown-day strings)
 
-All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 wallpaper-picker strings added 2026-11-24). Voice guide: git history 2af011d.
+All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 wallpaper-picker strings added 2026-11-24) plus 29 proposed Lowdown-day strings 2026-12-09, pending approval. Voice guide: git history 2af011d.
 
 **Button rule (2026-12-03):** every button says plainly what it does: confirm/cancel, snackbar actions, form submits, sheet buttons and the text-selection toolbar. Titles, empty states, toasts and body lines keep the -ang voice. Menus and settings rows are literal too.
 
@@ -408,3 +408,53 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Clipboard's empty, dang. | (new: Paste guard) | toast | crates/ui/src/text_field.rs toast::EMPTY_CLIP |
 | Too long, it went clang. Trimmed it, mang. | (new: over the cap) | toast | crates/ui/src/text_field.rs toast::TRIMMED |
 | Cut / Copy / Paste / Select all *(screen-reader labels stay plain)* | — | a11y | crates/core/src/a11y.rs TF_* |
+
+### The Lowdown — day (proposed 2026-12-09, pending approval)
+
+| New | Current | Kind | Where |
+|---|---|---|---|
+| The Lowdown — day | — | heading | pending · Phase 9 · tang_widgets.rs lowdown header |
+| Your day in the lowdown | — | heading | pending · Phase 9 · lowdown settings sheet |
+| Mornin' brief | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Evenin' look-ahead | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Leave-by buffer | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Your day stays on this phone — no cloud thang | — | privacy | pending · Phase 9 · lowdown_settings.rs |
+| Summarize with on-device AI | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Calendars to show | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Smart picks | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| Not this thang | — | button | pending · Phase 9 · long-press menu |
+| Forget mutes | — | settings-row | pending · Phase 9 · lowdown_settings.rs |
+| | | | |
+| **Headline (2×1)** | | | |
+| Standup in 24 min | — | headline | pending · Phase 9 · NextUp headline |
+| Standup's on, go bang | — | headline | pending · Phase 9 · Now headline |
+| Leave by 8:40 | — | headline | pending · Phase 9 · LeaveBy headline |
+| 3 thangs today, first at 9 | — | headline | pending · Phase 9 · DayBrief headline |
+| Free till 2 — catch that hang | — | headline | pending · Phase 9 · Between headline |
+| Day's done — no more thangs | — | headline | pending · Phase 9 · Tomorrow headline |
+| All day: Mom's birthday | — | chip | pending · Phase 9 · AllDay chip |
+| 2 events clash | — | chip | pending · Phase 9 · Clash chip |
+| 2 reads for your 3pm | — | chip | pending · Phase 9 · Related chip (smart) |
+| 7:00 AM alarm | — | label | pending · Phase 9 · Alarm candidate |
+| Chargin' · 45 % | — | label | pending · Phase 9 · Battery candidate |
+| 12° · Rain at 5 | — | label | pending · Phase 9 · WeatherTurn candidate |
+| Fri, Nov 28 | — | label | pending · Phase 9 · Date candidate (Phase 6 fallback) |
+| | | | |
+| **Line 2 (4×2)** | | | |
+| 9:00 – 10:00 · Room 3 · Leave by 8:40 | — | hint | pending · Phase 9 · NextUp line 2 |
+| then Design review at 11 | — | hint | pending · Phase 9 · Now line 2 |
+| Today's biggest gap: weather turn | — | hint | pending · Phase 9 · DayBrief line 2 |
+| Next: Standup at 11 · one Digest read | — | hint | pending · Phase 9 · Between line 2 |
+| Tomorrow: 8:30 kickoff · alarm 7 AM | — | hint | pending · Phase 9 · Tomorrow line 2 |
+| All day on Mom's birthday | — | chip | pending · Phase 9 · AllDay line 2 |
+| | | | |
+| **Weather turn (4×1)** | | | |
+| 12° · feels like 9° | — | label | pending · Phase 9 · WeatherTurn 4×1 |
+| A few thangs up there / Clear skies / Drizzlin' | — | label | pending · Phase 9 · WeatherTurn sky (see weather.ts) |
+| Rang in 12 min ago · Open-Meteo | — | label | pending · Phase 9 · WeatherTurn age |
+| | | | |
+| **Size fallbacks** | | | |
+| 2×1: headline only · fits every candidate above | — | fit | pending · Phase 9 · fit(cols=2) |
+| 4×1: headline + weather (WeatherTurn replaces headline weather) | — | fit | pending · Phase 9 · fit(cols=4) |
+| 4×2: headline + line 2 (details, chips, next event) | — | fit | pending · Phase 9 · fit(rows=2) |
+| Long date in headline: weather gives way before date shortens | — | fit | pending · Phase 9 · fit_weather_before_date |
