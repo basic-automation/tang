@@ -244,12 +244,20 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     {
         // A raised tile: flat in the middle, curving over a rim of a few px,
         // so edges facing the light catch a bright line.
-        // The key's surface is the sheet's: the cup reads as a dish and the
-        // ridge at the edge catches a sharp line.
+        // The icon is its own glossy object sitting in the paper's cup (the
+        // cup and ridge are the background, lit as lustre): a flat face with
+        // a slight rim, measured from the icon's own edge (the key is padded
+        // PAD px past it).
+        let pad = u.band * 0.2;
+        let di = d + pad;
+        if (di > 0.0) { return vec4(0.0); }
         let e = 1.0;
-        let hx = height(p + vec2(e, 0.0)) - height(p - vec2(e, 0.0));
-        let hy = height(p + vec2(0.0, e)) - height(p - vec2(0.0, e));
-        n = normalize(vec3(-hx / (2.0 * e), hy / (2.0 * e), 1.0));   // y up
+        let gx = sd_round_rect(p + vec2(e, 0.0), c, hs - vec2(pad), max(rr - pad, 0.0)) - sd_round_rect(p - vec2(e, 0.0), c, hs - vec2(pad), max(rr - pad, 0.0));
+        let gy = sd_round_rect(p + vec2(0.0, e), c, hs - vec2(pad), max(rr - pad, 0.0)) - sd_round_rect(p - vec2(0.0, e), c, hs - vec2(pad), max(rr - pad, 0.0));
+        let out = normalize(vec2(gx, -gy) + vec2(1e-5));          // outward, y up
+        let rim = max(3.0, u.band * 0.1);
+        let t = clamp(1.0 + di / rim, 0.0, 1.0);
+        n = normalize(vec3(out * t * t * 1.5, 1.0));
         glass = fin > 1.5;
     }
     let k = select(160.0, 420.0, glass);
