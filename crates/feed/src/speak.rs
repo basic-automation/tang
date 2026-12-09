@@ -83,7 +83,8 @@ fn words(t: &str) -> usize { t.split_whitespace().count() }
 fn same_text(a: &str, b: &str) -> bool {
     let n = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (n(a), n(b));
-    !a.is_empty() && (a == b || (a.len() > 20 && (a.starts_with(&b) || b.starts_with(&a))))
+    // An empty title matches nothing (it's a prefix of every line).
+    !a.is_empty() && !b.is_empty() && (a == b || (a.len() > 20 && (a.starts_with(&b) || b.starts_with(&a))))
 }
 
 /// A paragraph that reads like article prose: enough words, written as a sentence.
@@ -111,8 +112,15 @@ fn is_end_heading(t: &str) -> bool {
 }
 
 /// Short leftovers inside the body: ad labels, "Read more", photo credits.
+/// A line that is only a URL ("https://github.com/…"): shown, never read aloud.
+fn is_bare_url(t: &str) -> bool {
+    let t = t.trim();
+    (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace)
+}
+
 fn is_clutter(b: &Block) -> bool {
     let Some(t) = plain_text(b) else { return false };
+    if is_bare_url(&t) { return true }
     let l = t.trim().to_lowercase();
     if words(&l) > 8 { return false }
     ["advertisement", "sponsored", "read more", "continue reading", "image credit", "photo credit", "image:", "photo:", "credit:", "getty images", "click here", "sign up", "subscribe"]
@@ -136,6 +144,7 @@ pub fn main_blocks(a: &Article, title: Option<&str>) -> std::ops::Range<usize> {
         let t = plain_text(b).unwrap_or_default();
         let keep = match b {
             Block::Heading(..) => !title.is_some_and(|ti| same_text(&t, ti)) && !is_end_heading(&t) && !matches!(a.blocks[start], Block::Heading(..)),
+            Block::Para(_) if is_bare_url(&t) => true,
             // A lead-in to a list ("Changes since the last release:") at any length.
             Block::Para(_) => (words(&t) >= 6 && t.trim().ends_with(['.', '!', '?'])) || (words(&t) >= 1 && t.trim().ends_with(':')),
             // List items with substance (changelogs, notes); short ones are nav / breadcrumbs.
@@ -533,6 +542,16 @@ mod main_tests {
     fn spoken(html: &str, title: &str, byline: Option<&str>) -> Vec<String> {
         let a = extract("https://ex.com/a", html);
         build_script(Some(title), byline, &a, Options::default()).chunks.into_iter().map(|c| c.text).collect()
+    }
+
+    #[test]
+    fn untitled_social_post() {
+        // Mastodon RSS: no title, link-only lines between the sentences.
+        let h = r#"<p>Auditor app version 93 released:</p><p><a href="https://github.com/x/93">https://github.com/x/93</a></p>
+            <p>See the linked release notes for a summary of the improvements over the previous release.</p><p><a href="https://t/g">#GrapheneOS</a></p>"#;
+        let s = spoken(h, "", None).join(" | ");
+        assert!(s.contains("version 93 released") && s.contains("release notes"), "{s}");
+        assert!(!s.contains("https"), "{s}");
     }
 
     #[test]
