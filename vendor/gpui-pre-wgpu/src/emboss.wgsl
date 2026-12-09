@@ -184,6 +184,10 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     if (kd > 0.0) {
         let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
         let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
+        // A small even halo so the tile's edge shows on the lit side too
+        // (white barely shows on cream paper).
+        let am = 1.0 / (1.0 + exp(kd * 1.7 / (sig * 0.5)));
+        col = mix(col, col * 0.95, am);
         col = mix(col, col * 0.86, dk);
         col = mix(col, vec3(1.0), lt * 0.9);
     } else {
@@ -192,8 +196,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let isg = u.shadow * 0.35;
         let di = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
         let li = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
-        col = mix(col, col * 0.9, di * 0.6);
-        col = mix(col, vec3(1.0), li * 0.5);
+        col = mix(col, col * 0.84, di);
+        col = mix(col, vec3(1.0), li * 0.7);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.

@@ -7,6 +7,9 @@
 //! shadow vanishes when a light theme sits on a dark wallpaper); the search
 //! pill is inverted (`text` fill, `bg` label).
 
+/// The v2 paper look is on (the shader draws icon shadows; set by the app).
+pub static PAPER_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub mod button;
 pub use button::{button, button_pair, danger_callout, Button, Fill as ButtonFill};
 pub mod chip_row;

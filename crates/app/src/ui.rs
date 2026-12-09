@@ -2821,7 +2821,7 @@ impl LauncherView {
             let ox = b.origin.x + px((cell_w - face) / 2.0);
             let oy = b.origin.y;
             let sq = |x: f32, y: f32, s: f32| gpui::Bounds::new(gpui::point(ox + px(x), oy + px(y)), gpui::size(px(s), px(s)));
-            tang_ui::paint_icon_fill(sq(sh, sh, icon), shadow_c, window, cx);
+            if !tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { tang_ui::paint_icon_fill(sq(sh, sh, icon), shadow_c, window, cx); }
             let ib = sq(0.0, 0.0, icon);
             let _ = window.paint_image(ib, ib, gpui::Corners::default(), image.clone(), 0, false);
             if dot {

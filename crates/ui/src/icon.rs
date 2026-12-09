@@ -222,10 +222,11 @@ pub fn animated_icon_with(t: &Theme, id: impl Into<ElementId>, m: IconMotion, si
         );
 
     // Sticker: a static hard shadow in the icon's (system) shape.
-    let shadow = crate::icon_fill_at(SHADOW, SHADOW, size, c(t.text()));
+    // Not under the v2 paper look: the raised paper casts the shadow there.
+    let shadow = (!crate::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed)).then(|| crate::icon_fill_at(SHADOW, SHADOW, size, c(t.text())));
     // One box holds the shadow's room too (it is never clipped by the
     // cell): a separate padding wrapper cost a layout node per icon.
-    let sticker = div().relative().w(px(size + SHADOW)).h(px(size + SHADOW)).flex_none().child(shadow).child(body).children(extras);
+    let sticker = div().relative().w(px(size + SHADOW)).h(px(size + SHADOW)).flex_none().children(shadow).child(body).children(extras);
 
     // Drop refused: the whole sticker shakes its head (the pill's shake, at half travel).
     let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
