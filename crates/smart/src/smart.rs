@@ -403,6 +403,31 @@ pub trait Embedder {
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, String>;
 }
 
+// ---------------------------------------------------------------- DocKey
+
+/// A document identifier usable as a DB key and for hashing.
+/// Feed items use `Feed(feed_url, key)`; calendar events use `Event(calendar_id, event_id, begin)`.
+pub enum DocKey {
+    /// Feed item identified by its feed URL and item key.
+    Feed(String, String),
+    /// Calendar event identified by calendar ID, event ID, and begin time (Unix seconds).
+    Event(String, i64, i64),
+}
+
+impl std::fmt::Display for DocKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DocKey::Feed(feed_url, key) => write!(f, "F:{feed_url}:{key}"),
+            DocKey::Event(cal_id, ev_id, begin) => write!(f, "E:{cal_id}:{ev_id}:{begin}"),
+        }
+    }
+}
+
+impl DocKey {
+    /// Stable string form usable as a SQLite PRIMARY KEY and for hashing.
+    pub fn as_str(&self) -> String { self.to_string() }
+}
+
 // ---------------------------------------------------------------- using vectors
 
 pub type Key = (String, String);

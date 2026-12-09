@@ -3,6 +3,20 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-09 — event_vectors store location (roadmap/smart-dockey-vectors)
+
+1. **LowdownStore as a separate struct in `crates/feed/src/store.rs`, not folded into the feed `Store`.**
+   Ambiguous: should event vectors live in the feed's main `feed.db` (reusing migrations, busy_timeout, and WAL setup) or in a separate `files/lowdown.db`? The ROADMAP says "Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`" — a distinct file owned by the Lowdown/smart side. Decision: follow the ROADMAP. `LowdownStore` is a small struct wrapping rusqlite (same `open`/`in_memory` pattern as `Store`) with its own schema (`PRAGMA journal_mode=WAL`, `event_vectors` table) and does not touch the feed store's schema, migrations, or table set. The caller provides the path (typically `files/lowdown.db`). This avoids coupling the feed store to event schemas and makes `remove_db` (delete the whole file on smart removal or READ_CALENDAR revoke) trivially safe.
+
+2. **`end_secs` column for self-contained pruning.**
+   Ambiguous: should `prune_events_ended_before` take a cutoff and trust the caller to know event end times, or store the end time so pruning is self-contained? Decision: store `end_secs INTEGER NOT NULL DEFAULT 0` so `prune_ended_before(cutoff)` can delete rows whose end is known and expired. Callers that know the end time (from snapshot data) pass it in `put_event_vec`; events with `end_secs = 0` (unknown) are never pruned.
+
+3. **Hash-change skip before the write, not after.**
+   Ambiguous: check after INSERT (catch the ON CONFLICT) or before (SELECT first)? Decision: SELECT before INSERT because it's simpler (no `INSERT OR REPLACE` + comparing text_hash from a separate row read) and avoids churning the WAL on every re-embed of unchanged content. Returns `bool` (true = wrote, false = skipped) so callers can count.
+
+4. **BLOB encoding: f32 little-endian, matching the feed vectors table.**
+   `put_vectors` in `Store` uses `x.iter().flat_map(|f| f.to_le_bytes()).collect()`, decoded with `chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))`. LowdownStore reuses exactly this encoding.
+
 ## 2026-12-07 — HOME contract regression slice (`roadmap/home-contract`)
 
 1. **Feed→HOME freeze recorded, not fixed in this slice.** On desktop headless,
