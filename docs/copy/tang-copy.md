@@ -1,6 +1,6 @@
 # Tang copy deck — approved (plus proposed Lowdown-day strings)
 
-All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 wallpaper-picker strings added 2026-11-24) plus 29 proposed Lowdown-day strings 2026-12-09, pending approval. Voice guide: git history 2af011d.
+All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 wallpaper-picker strings added 2026-11-24) plus 38 proposed Lowdown-day strings 2026-12-09, pending approval. Voice guide: git history 2af011d.
 
 **Button rule (2026-12-03):** every button says plainly what it does: confirm/cancel, snackbar actions, form submits, sheet buttons and the text-selection toolbar. Titles, empty states, toasts and body lines keep the -ang voice. Menus and settings rows are literal too.
 
@@ -450,8 +450,8 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | | | | |
 | **Weather turn (4×1)** | | | |
 | 12° · feels like 9° | — | label | pending · Phase 9 · WeatherTurn 4×1 |
-| A few thangs up there / Clear skies / Drizzlin' | — | label | pending · Phase 9 · WeatherTurn sky (see weather.ts) |
-| Rang in 12 min ago · Open-Meteo | — | label | pending · Phase 9 · WeatherTurn age |
+| A few thangs up there / Clear Skies / Drizzlin' | — | label | pending · Phase 9 · WeatherTurn sky (see weather.rs) |
+| Rang in 12 min ago · Open-Meteo | — | label | pending · Phase 9 · WeatherTurn age (dup of approved p6_weather_sheet string; do not double-count at approval) |
 | | | | |
 | **Size fallbacks** | | | |
 | 2×1: headline only · fits every candidate above | — | fit | pending · Phase 9 · fit(cols=2) |
