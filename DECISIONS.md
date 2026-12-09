@@ -3,6 +3,32 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-09 — widget-overlay-rule slice (`roadmap/widget-overlay-rule`)
+
+1. **Predicate extraction shape** — Extracted the 24-clause hiding rule into
+   `fn overlays_cover_home(&self) -> bool` returning true when ANY overlay is
+   active, negated in `sync_widgets` as `home_visible && !overlays_cover_home()`.
+   This is logically equivalent to the original conjunction `home_visible && !a
+   && !b && !c …` (De Morgan). Chose a named predicate over a struct summarising
+   overlay state because the predicate is called from only one place and a
+   struct would add indirection without benefit.
+
+2. **Test placement** — `crates/app` (`tang` crate) is `#![cfg(target_os =
+   "android")]`, so integration tests in `crates/app/tests/` also compile
+   nowhere. Added `#[cfg(test)] mod overlay_rule_tests` inside `ui.rs` with a
+   minimal `OverlayFlags` struct that mirrors the boolean state the predicate
+   consults. Full `LauncherView` is not host-constructible (depends on
+   gpui-mobile and JNI). The leaked-widget-ids regression test uses
+   `tang_core::Layout` directly (IS host-constructible) and is placed in the
+   same module.
+
+3. **Layout round-trip with widgets on every page type (not host-testable)** —
+   The persist layer (`crates/app/src/persist.rs`) reads/writes layout.toml
+   via `tang_android_bridge::actions::files_dir()` which is a JNI call. There
+   is no in-memory round-trip API on `Layout` that serialises/deserialises
+   without the filesystem bridge. Documented here as not host-testable; no test
+   added.
+
 ## 2026-12-07 — HOME contract regression slice (`roadmap/home-contract`)
 
 1. **Feed→HOME freeze recorded, not fixed in this slice.** On desktop headless,
