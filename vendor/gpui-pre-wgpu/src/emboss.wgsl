@@ -358,6 +358,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 // the paper is lustre; text and other UI are left unlit for now.
 @fragment fn fs_gloss(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
+    if (u.tint.a < 0.0) { return vec4(0.0); }   // debug: no light passes
     var d = 1e9;
     var fin = 0.0;
     var c = vec2(0.0);
@@ -404,6 +405,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 // The paper: lustre, tilted by the bumps' slopes.
 @fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
+    if (u.tint.a < 0.0) { return vec4(0.0); }   // debug: no light passes
     let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
                  height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
     let n = normalize(vec3(-g.x, g.y, 1.0));
