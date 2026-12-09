@@ -1927,6 +1927,9 @@ pub fn grid_icon(cell_w: f32) -> f32 {
     grid_icon_for(cell_w, 4)
 }
 
+/// Paper look: the raised key's padding round each icon, dp (design).
+pub const KEY_PAD: f32 = 10.0;
+
 /// Home row height: the same pitch as the columns (the design's even key
 /// spacing), plus the label line; never less than icon + label + 8 dp.
 pub fn grid_cell_h(cell_w: f32, icon: f32, label: f32) -> f32 {
@@ -1935,7 +1938,7 @@ pub fn grid_cell_h(cell_w: f32, icon: f32, label: f32) -> f32 {
 
 /// Home icon for `cols` columns (column-dependent gap).
 pub fn grid_icon_for(cell_w: f32, cols: u32) -> f32 {
-    let v = (cell_w * 0.714 - 12.0).min(cell_w - grid_gap(cols)).clamp(24.0, 96.0);
+    let v = (cell_w * 0.714 - 2.0 * KEY_PAD).min(cell_w - grid_gap(cols)).clamp(24.0, 96.0);
     (v / 2.0).floor() * 2.0
 }
 
@@ -2636,9 +2639,9 @@ mod tests {
     #[test]
     fn icon_sizes_clamp() {
         // Design proportion: key (icon + 12) ≈ 71% of the cell.
-        assert_eq!(grid_icon(84.0), 46.0);
-        assert_eq!(grid_icon(100.0), 58.0);
-        assert_eq!(grid_icon(130.0), 80.0);
+        assert_eq!(grid_icon(84.0), 38.0);
+        assert_eq!(grid_icon(100.0), 50.0);
+        assert_eq!(grid_icon(130.0), 72.0);
         assert_eq!(grid_icon(20.0), 24.0);
         assert_eq!(grid_icon(45.0), 24.0);
         assert_eq!(dock_icon(80.0), 48.0);

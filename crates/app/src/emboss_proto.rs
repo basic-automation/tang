@@ -222,7 +222,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
             // The key is padded past the icon, so its ridge stands clear of the
             // icon and the cup shows as a ring between them.
-            const PAD: f32 = 6.0;
+            const PAD: f32 = tang_core::layout::KEY_PAD;
             // The node is the sticker box, which keeps room for the icon's
             // hard shadow at its bottom-right; the icon is the rest.
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };

@@ -3784,6 +3784,9 @@ impl LauncherView {
         // The lowdown and wordmark are Tang widgets now (tang_widgets.rs).
         let lowdown_h = 0.0;
         let total_rows = lay::home_rows(0.0, avail - dock_h - lowdown_h, cell_h);
+        // Rows share the whole height: the remainder would sit above the
+        // grid as a dead band the top widget can't move into.
+        let cell_h = if total_rows > 0 { ((avail - dock_h - lowdown_h) / total_rows as f32).max(cell_h) } else { cell_h };
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
         // Older layouts kept some widgets unplaced (a stack above the grid):
