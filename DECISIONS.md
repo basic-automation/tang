@@ -603,3 +603,22 @@ not verified here because the read-aloud pins live in another loop's unmerged wo
 - Still Needs-human after these land: Phase 9 ground-rule device check; Phase 15/16 app UI
   + live API keys; Phase 17 Mummu spike + measurements + decision (oracle consult once
   spikes report); Phase 18 store submissions; Phase 20 design; Phase 21 lint wave.
+
+## 2026-12-09 — Phase 16 map base layer item checked and ticked (roadmap/basemap-verify)
+
+1. **ROADMAP Phase 16 "Map base layer under the radar" checkbox ticked.** The item was
+   effectively delivered by 38c0a51 (bundled Natural Earth lines in theme colours)
+   + 25457be (hillshade, roads, water, rivers, place labels). Host-side code audit
+   confirms every colour in the base map chain derives from the theme's text colour
+   via `rgb3(th.text())` → `Style::themed(ink)` for basemap lines; road alphas are
+   class-specific multipliers on the same ink; hillshade uses ink at up to 120 alpha;
+   water uses the theme's cyan palette. No hard-coded light/dark constants anywhere.
+   The full composition (terrain hillshade → water/rivers → roads → coast/borders →
+   place labels) sits on `t.bg()`, so it reads in both light and dark themes.
+2. **ROADMAP status line updated** from "no base map" to "with a themed base map
+   (coastlines, borders, hillshade, roads, place labels)".
+3. **Remaining: on-device eyeball check on the 10a.** The item is ticked with host
+   evidence; a device leg confirming the rasterised result reads correctly in both
+   themes the user actually uses remains gated on device testing.
+4. **No code changes.** All edits are to ROADMAP.md (ticked checkbox + status line)
+   and DECISIONS.md (this section).
