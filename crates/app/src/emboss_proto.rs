@@ -139,7 +139,9 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
     set_look(Look {
-        band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0),
+        // Paper lifted, not a hard object: little bending (the grain stays the
+        // paper's), soft shading.
+        band: f(30.0), refract: f(3.0), shade: 0.25, shadow: f(8.0),
         paper: (paper() || grain()).then_some(base),
         // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
         dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],
@@ -159,7 +161,7 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
             // The key is padded past the icon, so its ridge stands clear of the
             // icon and the cup shows as a ring between them.
             const PAD: f32 = 6.0;
-            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(15.0 + PAD), height: f(12.0), finish: Finish::Gloss })
+            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(15.0 + PAD), height: f(8.0), finish: Finish::Gloss })
         } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {
             // The command bar: glass, not raised.
             Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })

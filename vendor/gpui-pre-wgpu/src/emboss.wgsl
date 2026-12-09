@@ -170,7 +170,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // Lighten toward white on lit slopes, darken toward black on shaded ones, so
     // pale paper still shows its rims instead of clipping.
     let k = clamp(diff * u.shade, -1.0, 1.0);
-    col = select(col * (1.0 + k), col + (vec3(1.0) - col) * k * 0.6, k > 0.0);
+    col = select(col * (1.0 + k * 0.6), col + (vec3(1.0) - col) * k * 0.4, k > 0.0);
     // Soft cast shadow away from the light: march toward it, and see how far
     // the domes rise above the ray. Grazing light (upright) throws long
     // shadows; light from straight above (flat) throws none.
@@ -185,7 +185,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             let t = reach * f32(i) / 6.0;
             occl = max(occl, height(p + toward * t) - h0 - t * rise);
         }
-        col = col * (1.0 - clamp(occl / max(u.shadow * 1.2, 1.0), 0.0, 1.0) * 0.3);
+        col = col * (1.0 - clamp(occl / max(u.shadow * 1.2, 1.0), 0.0, 1.0) * 0.18);
         // Inner shadow in the cup, as in the design's inset look: the ridge on
         // the light's side shades the wall below it; the far wall, facing the
         // light, is lifted.
@@ -199,8 +199,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             let sh = clamp(lit_side, 0.0, 1.0) * into * into;
             let li = clamp(-lit_side, 0.0, 1.0) * into * into;
             let el = clamp(lxy, 0.0, 1.0);               // grazing light: deeper shade
-            col = col * (1.0 - sh * 0.5 * (0.4 + 0.6 * el));
-            col = col + (vec3(1.0) - col) * li * 0.25 * (0.4 + 0.6 * el);
+            col = col * (1.0 - sh * 0.22 * (0.4 + 0.6 * el));
+            col = col + (vec3(1.0) - col) * li * 0.12 * (0.4 + 0.6 * el);
         }
     }
     if (u.paper.a > 1.5) {
