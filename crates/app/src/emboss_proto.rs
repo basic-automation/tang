@@ -156,7 +156,10 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
         if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
-            Some(Shape { rect: [f(x + 2.0), f(y + 2.0), f(x + w - 2.0), f(y + h - 2.0)], radius: f(15.0), height: f(12.0), finish: Finish::Gloss })
+            // The key is padded past the icon, so its ridge stands clear of the
+            // icon and the cup shows as a ring between them.
+            const PAD: f32 = 6.0;
+            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(15.0 + PAD), height: f(12.0), finish: Finish::Gloss })
         } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {
             // The command bar: glass, not raised.
             Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })
