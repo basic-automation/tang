@@ -84,6 +84,13 @@ impl Root {
         let _ = tang_android_bridge::theme::wallpaper_seed();
         self.wallpaper = std::fs::read(host::wallpaper_path()).ok().map(|b| {
             let fmt = image::guess_format(&b).ok().and_then(|f| gpui::ImageFormat::from_mime_type(f.to_mime_type())).unwrap_or(gpui::ImageFormat::Png);
+            if emboss_on() {
+                // Prototype: the renderer draws the wallpaper itself, raised under the icons.
+                if let Ok(im) = image::load_from_memory(&b) {
+                    let im = im.to_rgba8();
+                    gpui_wgpu::emboss::set_wallpaper(Some((im.width(), im.height(), im.into_raw())));
+                }
+            }
             Arc::new(gpui::Image::from_bytes(fmt, b))
         });
     }
@@ -96,12 +103,40 @@ impl Render for Root {
         let s = window.scale_factor();
         *gpui_mobile::android::jni::SCALE.lock().unwrap() = s;
         *host::DENSITY.lock().unwrap() = s;
+        if emboss_on() {
+            if gpui_wgpu::emboss::set_shapes(emboss_shapes(s)) {
+                window.on_next_frame(|w, _| w.refresh());
+            }
+            return div().size_full().child(div().absolute().inset_0().child(self.launcher.clone()));
+        }
         div()
             .size_full()
             .bg(gpui::black())
             .child(div().absolute().inset_0().children(self.wallpaper.clone().map(|w| img(w).size_full().object_fit(ObjectFit::Cover))))
             .child(div().absolute().inset_0().child(self.launcher.clone()))
     }
+}
+
+/// Prototype (`TANG_EMBOSS=1`): wallpaper raised under the home icons and the command bar.
+fn emboss_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TANG_EMBOSS").is_ok_and(|v| v == "1"))
+}
+
+/// Shapes to raise, from the a11y tree (dp) at window scale `s`: app icons
+/// (square ~50 dp nodes) and the command bar.
+fn emboss_shapes(s: f32) -> Vec<gpui_wgpu::emboss::Shape> {
+    use gpui_wgpu::emboss::{set_look, Look, Shape};
+    let f = |v: f32| v * s;
+    set_look(Look { band: f(30.0), refract: f(14.0), shade: 0.55, shadow: f(8.0) });
+    tang_android_bridge::a11y::nodes().into_iter().filter_map(|n| {
+        let [l, t, r, b] = n.rect;
+        let (w, h) = (r - l, b - t);
+        if n.text.starts_with("Command bar") {
+            return Some(Shape { rect: [f(l + 12.0), f(t + 12.0), f(r - 12.0), f(b - 12.0)], radius: f(22.0), height: f(9.0) });
+        }
+        ((40.0..=64.0).contains(&w) && (w - h).abs() < 2.0).then(|| Shape { rect: [f(l + 2.0), f(t + 2.0), f(r - 2.0), f(b - 2.0)], radius: f(15.0), height: f(12.0) })
+    }).collect()
 }
 
 fn key_to_ime(k: &gpui::Keystroke) -> Option<String> {
@@ -122,6 +157,7 @@ fn main() {
         std::env::set_var("GPUI_MOUSE_AS_TOUCH", "1");
         std::env::set_var("GPUI_FRAME_CAPTURE", "1");
         std::env::set_var("TANG_HOST_IME", "1");
+        if std::env::var("TANG_EMBOSS").is_ok_and(|v| v == "1") { std::env::set_var("TANG_A11Y", "1"); }
     }
     *host::DENSITY.lock().unwrap() = opts.density;
     log::info!("tang-desktop: data dir {}", host::data_dir().display());

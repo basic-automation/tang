@@ -216,6 +216,8 @@ pub struct WgpuRenderer {
     /// Tang patch: frames drawn since the last one with paths; past
     /// FREE_PATH_TEXTURES_AFTER the path textures are released.
     frames_without_paths: u32,
+    /// Tang prototype: the raised-wallpaper sheet (`crate::emboss`), made on first use.
+    emboss: Option<crate::emboss::Gpu>,
     surface_config: wgpu::SurfaceConfiguration,
     atlas: Arc<WgpuAtlas>,
     path_globals_offset: u64,
@@ -597,6 +599,7 @@ impl WgpuRenderer {
 
         Ok(Self {
             frames_without_paths: 0,
+            emboss: None,
             context: gpu_context,
             compositor_gpu,
             resources: Some(resources),
@@ -1523,6 +1526,10 @@ impl WgpuRenderer {
                 )
             })?;
 
+        let (dev, queue) = (self.resources().device.clone(), self.resources().queue.clone());
+        let format = self.surface_config.format;
+        let viewport = (self.surface_config.width, self.surface_config.height);
+        let sheet = self.emboss.get_or_insert_with(|| crate::emboss::Gpu::new(&dev, format)).prepare(&dev, &queue, viewport);
         let mut encoder =
             self.resources()
                 .device
@@ -1546,6 +1553,7 @@ impl WgpuRenderer {
                 ..Default::default()
             });
 
+            if sheet { if let Some(e) = self.emboss.as_ref() { e.draw(&mut pass) } }
             for batch in scene.batches() {
                 match batch {
                     PrimitiveBatch::Quads(range) => self.draw_instances(

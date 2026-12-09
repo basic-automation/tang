@@ -4,6 +4,7 @@ mod wgpu_context;
 mod wgpu_renderer;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod frame_capture;
+pub mod emboss;
 
 pub use cosmic_text_system::*;
 pub use wgpu;

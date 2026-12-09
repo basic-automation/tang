@@ -27,6 +27,8 @@ use crate::popup;
 mod rec_view;
 #[path = "mem_soak.rs"]
 mod mem_soak;
+#[path = "emboss_proto.rs"]
+mod emboss_proto;
 #[path = "feed_view.rs"]
 #[allow(dead_code)] // page entry points are called by the Phase 5 pager
 mod feed_view;
@@ -11458,6 +11460,11 @@ impl Render for LauncherView {
         if self.menu.is_some() { over.clear(); }
         if self.a11y.flush(under, over, window.scale_factor()) {
             window.request_animation_frame();
+        }
+        // Prototype: wallpaper raised under the icons (files/emboss).
+        if emboss_proto::on() {
+            let (u, o) = self.a11y_tiles();
+            if emboss_proto::update(&u, &o, window.scale_factor()) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
