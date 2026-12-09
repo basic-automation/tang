@@ -40,8 +40,10 @@ pub fn parse(feed_url: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
                 .iter()
                 .flat_map(|m| m.thumbnails.iter().map(|t| t.image.uri.clone()).chain(m.content.iter().filter_map(|c| c.url.as_ref().map(|u| u.to_string()))))
                 .next();
-            let content = e.content.and_then(|c| c.body);
             let summary = e.summary.map(|s| s.content);
+            // RSS puts the whole post in <description> (Mastodon, many blogs): keep its HTML as the
+            // content so the reader gets its paragraphs and links; `summary` stays plain text.
+            let content = e.content.and_then(|c| c.body).or_else(|| summary.clone().filter(|s| s.contains("</p>") || s.contains("<br")));
             // No media element: the first real picture in the item's own HTML (never a tracker or icon).
             let base = link.as_deref().unwrap_or(feed_url);
             let thumbnail = thumbnail.or_else(|| content.as_deref().into_iter().chain(summary.as_deref()).find_map(|h| crate::preview::first_img(base, h)));
@@ -141,7 +143,8 @@ pub fn clean(s: &str) -> String {
     for c in s.chars() {
         match c {
             '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
+            // A tag is a word break: "released:</p><p>https" must not run together.
+            '>' if in_tag => { in_tag = false; out.push(' ') }
             _ if !in_tag => out.push(c),
             _ => {}
         }

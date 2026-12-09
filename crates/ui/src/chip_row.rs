@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{canvas, div, prelude::*, px, AnyElement, App, ClickEvent, MouseButton, MouseDownEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, SharedString, TouchPhase, Window};
+use gpui::{canvas, div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, MouseButton, MouseDownEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, SharedString, TouchPhase, Window};
 use tang_theme::Theme;
 
 use crate::icon::motion::{HOLD_SPRING, LIFT_SPRING, SETTLE_SPRING};
@@ -30,6 +30,8 @@ pub const PRESS: f32 = 2.0;
 pub const GAP: f32 = 8.0;
 /// Scroll-into-view margin (dp).
 pub const MARGIN: f32 = 16.0;
+/// Width of the edge fades on a row that scrolls (dp).
+pub const FADE: f32 = 24.0;
 /// Pop-in rise (dp).
 pub const RISE: f32 = 6.0;
 /// Removed chip collapse.
@@ -532,7 +534,13 @@ pub fn chip_row(
     }
     let wheel = m.live.clone();
     let wheel_scroll = scroll.clone();
-    div()
+    // Edge fades hint there's more to scroll; each fades in over its first FADE dp of travel.
+    let off = -f32::from(scroll.offset().x);
+    let max = f32::from(scroll.max_offset().x);
+    let (fade_l, fade_r) = ((off / FADE).clamp(0.0, 1.0), ((max - off) / FADE).clamp(0.0, 1.0));
+    let overflows = max > 0.5;
+    let fade = |angle: f32| div().absolute().top_0().bottom_0().w(px(FADE)).bg(linear_gradient(angle, linear_color_stop(c(t.bg()), 0.0), linear_color_stop(c(t.bg()).opacity(0.0), 1.0)));
+    let row = div()
         .id(id)
         .w_full()
         .h(px(row_h))
@@ -540,7 +548,7 @@ pub fn chip_row(
         .mb(px(-vpad))
         .overflow_x_scroll()
         .track_scroll(scroll)
-        .on_scroll_wheel(move |e: &ScrollWheelEvent, window, _| {
+        .on_scroll_wheel(move |e: &ScrollWheelEvent, window, cx| {
             let mut l = wheel.get();
             l.user_scrolled = true;
             if e.touch_phase == TouchPhase::Ended {
@@ -563,8 +571,19 @@ pub fn chip_row(
             }
             wheel.set(l);
             window.refresh();
+            // A row with more chips than fit owns its swipes: the page under it doesn't move.
+            if f32::from(wheel_scroll.max_offset().x) > 0.5 { cx.stop_propagation() }
         })
-        .child(inner)
+        .child(inner);
+    if !overflows {
+        return row.into_any_element();
+    }
+    div()
+        .relative()
+        .w_full()
+        .child(row)
+        .child(fade(90.0).left_0().opacity(fade_l))
+        .child(fade(270.0).right_0().opacity(fade_r))
         .into_any_element()
 }
 

@@ -273,7 +273,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 
 **Tests**
-- [ ] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules
+- [x] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules — 2026-12-08 host: crates/core/src/notif_model.rs
 - [ ] Device: post, update and remove notifications from a test app → dots, counts and popup rows track within one frame; reply from the popup reaches the app; revoke notification access → dots fade out and the popup says how to turn them back on
 
 **Exit:** with notification access granted, the 10a shows correct dots and counts for a day of real use, and replying to a message from the home popup works without opening the app.
@@ -318,8 +318,8 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Status (2026-12-04): not started.** No keyboard has a shared theming API, so each needs its own route, and some may not allow it at all. Find out what each one actually allows before building anything.
 
 **Research (do first)**
-- [ ] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`.
-- [ ] Keyboards to cover:
+- [x] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`. — 2026-12-08 docs: docs/keyboards.md
+- [x] Keyboards to cover — all 8 in docs/keyboards.md, 2026-12-08:
   - Gboard
   - SwiftKey
   - Samsung Keyboard
@@ -328,11 +328,11 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - AnySoftKeyboard
   - FUTO Keyboard
   - the AOSP / GrapheneOS keyboard
-- [ ] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets.
-- [ ] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI.
+- [x] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets. — 2026-12-08 docs: docs/keyboards.md
+- [x] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI. — 2026-12-08 docs: docs/keyboards.md
 
 **Build**
-- [ ] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it.
+- [x] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it. — 2026-12-08 desktop: `KeyboardPalette` (background, key_cap, key_label, key_cap_accent, key_label_accent) derived from `Palette` via `from_palette()` with accent-label repair fallback chain (foreground→bright_foreground→dark_foreground→black→white); `key_pairs()` returns the two labelled pairs for drivers and WCAG tests. All 25 lib tests + 2 cli + 2 corpus green, clippy zero new warnings.
 - [ ] One driver per supported keyboard, behind a trait:
   - detect it installed and the default IME;
   - push the palette;
@@ -341,7 +341,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Settings › Theme: a "Theme my keyboard" switch with its own row per detected keyboard, showing supported, guided or not supported. Off by default until the user opts in, and asked once, since it writes to another app.
 
 **Tests**
-- [ ] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark.
+- [x] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark. — 2026-12-08 desktop: `keyboard_palette_key_pairs_reach_wcag_aa_for_all_presets` asserts >= 4.5 for both (regular, accent) pairs across 12 hues × 3 chromas × 2 modes = 72 combinations; repair fallback ensures no pair fails.
 - [ ] Device: for each supported keyboard on the 10a:
   - switching workspaces re-themes the keyboard within a second;
   - the default IME is never changed;

@@ -76,6 +76,43 @@ ROADMAP's "Long-press empty home → … default-home role dialog opens (cancel 
 
 Probe note: Settings sections navigate via a "Back to settings" button — tapping one section then another directly fails because the sections list is replaced, not stacked; each cross-section hop needs the back step.
 
+## 2026-12-08 — Keyboard theming research (roadmap/keyboards-research)
+
+Judgement calls made while researching the 8 keyboards for docs/keyboards.md.
+
+1. **HeliBoard colour keys marked "silent theming impossible" despite known keys.**
+   The SharedPreferences colour keys are known from source code inspection (accent,
+   background, keys, functional_keys, spacebar, spacebar_text, etc.), but they are
+   in HeliBoard's app-private prefs file. No content provider or Settings.System key
+   was found. Decision: classify as guided-sheet-only unless Shizuku/root is
+   accepted as a project dependency, which Phase 15 does not assume.
+
+2. **FUTO Keyboard marked "largely unknown" due to blocked source.**
+   The primary repository on GitLab is behind Cloudflare PoW; the GitHub mirror
+   is only an issue tracker. Decision: document honestly as "unverified" rather than
+   guessing. Revisit if source becomes accessible or if FUTO publishes a design doc.
+
+3. **Ranking uses estimated install counts × openness, with GrapheneOS relevance
+   weighted by platform fit rather than raw numbers.** Gboard (10B+) ranks lower
+   than FlorisBoard (100k) because it is completely closed; HeliBoard ranks higher
+   than AnySoftKeyboard despite lower installs because it has known colour keys.
+   This maps to ROADMAP's explicit priority for open-source keyboards.
+
+4. **Gboard/SwiftKey deep-link intents marked "unverified".** The documented
+   activity names were found in community posts but no reliable reproduction was
+   confirmed with a recent Gboard/SwiftKey version. Decision: do not ship the
+   intent strings as working deep-links until device-confirmed. The guided sheet
+   works without them.
+
+5. **Samsung Keyboard rated low priority despite ~1B installs.** Tang targets
+   GrapheneOS; Samsung Keyboard is exclusive to Samsung phones and tied to the
+   Samsung Theme Store + Good Lock ecosystem. Not relevant to Tang's users.
+
+6. **AnySoftKeyboard rated low despite being open-source.** Its theme system is
+   add-on APKs only, which requires full APK installation per theme — impractical
+   for a real-time palette push from a launcher. The per-app tint feature is
+   internal only.
+
 ## 2026-12-08 — Feed tag-sheet a11y labels (roadmap/feed-taglabels)
 
 Judgement calls:
@@ -237,3 +274,80 @@ entry are the starting point.
    the corner never needs diagonals; blocks closer than that are edge cases that
    produce a slightly biased vector on both sides, which is still far better than
    today's wholesale border bias.
+
+## 2026-12-08 — Loop state: PRs 24–26 merged; device-gated items idle (no phone)
+
+- Merged the three open roadmap probe PRs (#24 drop-matrix b22b4f1, #25
+  folderdrop a2161ee, #26 reflow 5197d55) after reviewing their diffs directly:
+  all are test-script + ROADMAP/DECISIONS-only slices from the previous loop's
+  coordinator work (no worker briefs existed), content checked line by line
+  against repo conventions. #25/#26 needed DECISIONS/ROADMAP merge resolutions
+  after #24 landed (append-vs-append and adjacent-line conflicts); resolutions
+  kept both sides' entries verbatim and ticked lines in the merged state.
+- `adb devices` is empty — no Pixel 10a connected. Every device-gated item
+  (Phase 9 decision-6 gate, all "Device:" test legs, Phase 21 baselines) cannot
+  proceed; they stay under Needs human until a phone is attached.
+
+## 2026-12-08 — NotifModel: Phase 12 Host dot/count model (roadmap/notif-model)
+
+1. **Silent notifications contribute to the count, not just the dot.** The ROADMAP
+   says "silent notifications never dot" but does not say whether they count.
+   Following the safest interpretation: a silent Post still increments the badge
+   count (same as a non-silent one), so `count_for` reflects all live
+   notifications. Only `dot_for` checks the silent flag. If a future requirement
+   says silent notifications don't count, change `Post` to skip `s.count +=` when
+   `silent` is true.
+
+2. **`Update` sets, not merges, the flags.** The bridge sends Update only when a
+   notification's count/title/text changes — not every flag change separately.
+   To keep the model simple, Update fields are applied directly (not OR-ed), so
+   an Update with `silent: None` does not touch `has_silent` (via Option). The
+   model does not attempt to decrement or reset `has_silent`/`has_conversation`
+   when a Post that set them is removed; this is acceptable because the bridge
+   always sends a fresh Post with the correct flags when needed.
+
+3. **Folder aggregation model:** folders are passed as external `Vec<String>`
+   groups at query time, not stored in the model. The model has no concept of
+   folders; callers (the UI) supply the package list per folder. This keeps the
+   model testable and independent of the layout/grouping structure.
+
+4. **Privacy constraint:** the model derives `PartialEq` (the crate's std
+   partial-equality serialiser) but the `PkgState` struct only carries count,
+   flags, and serials — never title or text. The module comment documents the
+   privacy constraint; no title/text field exists on any stored type.
+
+5. **Out-of-order remove tolerance:** Remove with `count=0` treats as "remove
+   all" (because the Android bridge removes by serial, and `count=0` is the
+   serial-free variant; the model matches by package). `Remove` for an unknown
+   package is silently ignored.
+
+### Needs human
+- Connect the Pixel 10a (`adb devices`) so the Phase 9 device-check gate and the
+  on-device regression legs can run.
+
+## 2026-12-08 — Palette export: `KeyboardPalette` with WCAG AA pairs (`roadmap/palette-export`)
+
+Implemented Phase 15's first two ROADMAP items inside `crates/palette/` only.
+
+**Exported type:** `KeyboardPalette` struct (background, key_cap, key_label,
+key_cap_accent, key_label_accent), built from an existing `Palette` via
+`from_palette()` (also `From<Palette>` convenience). `key_pairs()` returns two
+`(name, label, surface)` pairs:
+- `"regular"`: key_cap = lighter_background, key_label = foreground (already AA-checked)
+- `"accent"`: key_cap_accent = accent, key_label chosen via repair fallback
+  chain (foreground → bright_foreground → dark_foreground → black → white)
+
+**Key-cap derivation:** No distinct "key cap" role existed in the palette. The
+regular key-cap surface reuses `lighter_background` (the surface colour used for
+cards and the search box, which generate_report already ensures clears 4.5:1 with
+foreground). The accent key-cap surface reuses `accent` (the accent colour).
+Judgement call: lighter_background is the lightest opaque surface colour — it reads
+as a physical key cap against the overall background. A hypothetical lighter surface
+would not contrast enough with labels.
+
+**Accent-label repair:** In dark mode, `bright_foreground` (L≈0.94) fails WCAG AA
+against `accent` (L≈0.75–0.95, depending on wallpaper). The `from_palette()`
+constructor tries all palette label colours in preference order before falling back
+to pure black/white, which always pass. The test verifies every permutation.
+
+**No new dependencies added.**
