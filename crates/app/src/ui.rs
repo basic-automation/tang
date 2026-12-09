@@ -4496,11 +4496,6 @@ impl LauncherView {
             let r = self.roll(80, tkey(id), text);
             let text = r.text;
             let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
-            // v2 design: the lowdown card's text is Inter (bold headline, regular details).
-            if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) && self.inter_ready() {
-                let (size, w) = if matches!(ty, Type::H2) { (16.0, gpui::FontWeight::BOLD) } else { (13.0, gpui::FontWeight::NORMAL) };
-                el = el.font_family("Inter").font_weight(w).text_size(tang_ui::rem(size / tang_ui::font_scale()));
-            }
             let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
             let offsets: &[(f32, f32)] = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { &[] } else { &offsets[..] };
             for &(dx, dy) in offsets {
@@ -4603,7 +4598,7 @@ impl LauncherView {
                 .flex_col()
                 .gap(px(4.0))
                 .child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0())
-                .child(div().when(self.inter_ready(), |d| d.font_family("Inter")).font_weight(gpui::FontWeight::BOLD).text_size(tang_ui::rem(11.0 / tang_ui::font_scale())).text_color(ca(ink, 0xa0)).child("L O W D O W N"))
+                .child(div().ty(Type::Label).text_color(ca(ink, 0xa0)).child("L O W D O W N"))
                 .child(line1)
                 .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2 * 0.75)))
                 .children(wx_glyph.map(|gl| div().id("lowdown-wx-icon").absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().opacity(wx).child(glyph_px(32.0, gl, c(t.accent()))).on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx)))));
@@ -11589,9 +11584,6 @@ impl Render for LauncherView {
         if emboss_proto::on() {
             // Only while home itself is the screen showing: a sheet, menu, drawer
             // or folder over it hides the tiles, so the sheet's shapes go too.
-            if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) && !self.inter_ready() {
-                self.feed_load_face(tang_ui::reading::Face::Sans, cx);
-            }
             let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
                 || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
                 || self.drawer_open();
