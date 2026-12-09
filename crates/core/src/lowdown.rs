@@ -232,6 +232,24 @@ pub fn moment(hour: i64, table: &[(i64, i64, f64)]) -> f64 {
 // Ranking engine
 // ----------------------------------------------------------------
 
+/// Apply seen-penalty and sim-bonus adjustments to an event-based score.
+fn score_adjustment(e_id: i64, s: &Signals) -> f64 {
+    let mut factor = 1.0;
+    // Seen penalty: event shown ≥ threshold times without tap → −seen_penalty_fraction.
+    if s.seen_count >= SCORE_TABLE.seen_threshold as usize
+        && s.seen_ids.iter().any(|id| id == &e_id.to_string())
+    {
+        factor *= 1.0 - SCORE_TABLE.seen_penalty_fraction;
+    }
+    // Similarity bonus: capped at sim_max_fraction; 0 when smart is off (sim_bonus_pct == 0).
+    if s.sim_bonus_pct > 0.0 {
+        if let Some(&(_, sim)) = s.similarity.iter().find(|(id, _)| *id == e_id) {
+            factor *= 1.0 + sim.min(SCORE_TABLE.sim_max_fraction);
+        }
+    }
+    factor
+}
+
 /// Build the scored candidate list from facts and signals.
 pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
@@ -287,7 +305,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             if clash_count > 0 {
                 let headline = format!("{} & {} more clash", e.title, clash_count);
                 let line2 = format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""));
-                let score = base_score(CandidateKind::Clash) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor;
+                let score = base_score(CandidateKind::Clash) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor * score_adjustment(e.id, s);
                 out.push(Candidate { kind: CandidateKind::Clash, score, headline, line2: line2.trim().to_string(), tap: Tap::Event(e.id) });
                 continue;
             }
@@ -310,7 +328,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             CandidateKind::NextUp
         };
 
-        let score = base_score(kind) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor;
+        let score = base_score(kind) * urgency(t_until, SCORE_TABLE.urgency_window_min, SCORE_TABLE.urgency_decay_after_start) * moment_factor * score_adjustment(e.id, s);
 
         match kind {
             CandidateKind::Now => {
@@ -341,7 +359,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         let t_until = f.now.minutes_until(e.start);
         let is_today_or_tomorrow = t_until >= -1440 && t_until <= 1440;
         if !is_today_or_tomorrow { continue }
-        let score = base_score(CandidateKind::AllDay) * moment_factor;
+        let score = base_score(CandidateKind::AllDay) * moment_factor * score_adjustment(e.id, s);
         out.push(Candidate {
             kind: CandidateKind::AllDay,
             score,
@@ -393,7 +411,8 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     }
 
     // --- Between candidate: gap ≥ 45 min ---
-    let timed: Vec<&Event> = f.day.iter().filter(|e| !e.self_status.is_rejected() && !e.all_day && e.end.map(|end| f.now.minutes_until(end) <= 0).unwrap_or(false)).collect();
+    // Only consider events whose end is not yet passed (still ongoing or future).
+    let timed: Vec<&Event> = f.day.iter().filter(|e| !e.self_status.is_rejected() && !e.all_day && e.end.map(|end| f.now.minutes_until(end) >= 0).unwrap_or(false)).collect();
     if timed.len() >= 2 {
         for i in 0..timed.len() - 1 {
             let gap = timed[i].end.unwrap_or(timed[i].start).minutes_until(timed[i + 1].start);
@@ -488,7 +507,7 @@ pub enum Tap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Glyph { Calendar, Alarm, Battery, Weather(WeatherGlyph), LeaveBy, NextUp, AllDay }
+pub enum Glyph { Calendar, Alarm, Battery, Weather(WeatherGlyph), AllDay }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -953,16 +972,13 @@ mod tests {
         let mut f = base();
         // Evening: set `now` to 20:00
         f.now = at(20, 0);
-        // Tomorrow's event: ~28 h from epoch day start = at(12, 0) + 86400
-        let tom = Event { title: "Kickoff".into(), start: at(12, 0), time_range: "12:00 – 13:00".into(), location: None, id: 10, colour: None,
-                          end: Some(at(13, 0)), all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted };
         // Put the tomorrow event in. `tom` is at day 20000 + 12*3600 = 20000.5 days.
         // `now` is at day 20000 + 20*3600 = 20000.833.
         // Make tomorrow: add 86400 to the start
         let tomorrow_start = Instant { secs: at(12, 0).secs + 86400 };
-        let tom2 = Event { title: "Kickoff".into(), start: tomorrow_start, time_range: "12:00 – 13:00".into(), location: None, id: 10, colour: None,
+        let tom = Event { title: "Kickoff".into(), start: tomorrow_start, time_range: "12:00 – 13:00".into(), location: None, id: 10, colour: None,
                            end: Some(Instant { secs: tomorrow_start.secs + 3600 }), all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted };
-        f.day = vec![tom2];
+        f.day = vec![tom];
         let c = rank(&f, &Signals::default());
         assert!(c.iter().any(|c| c.kind == CandidateKind::Tomorrow), "kinds: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
     }
@@ -995,5 +1011,86 @@ mod tests {
         for i in 1..c.len() {
             assert!(c[i-1].score >= c[i].score, "rank {} ({:.2}) < rank {} ({:.2})", i-1, c[i-1].score, i, c[i].score);
         }
+    }
+
+    #[test]
+    fn seen_penalty_reduces_score_after_threshold() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)]; // NextUp at 13:00, 25 min away
+        let mut s = Signals::default();
+        s.seen_ids = vec!["7".into()];
+        s.seen_count = 3;
+        let c = rank(&f, &s);
+        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
+        // Score should be reduced by penalty fraction (0.5)
+        let unpenalized = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
+        assert!((nextup.score - unpenalized * 0.5).abs() < 1e-6, "score={}, expected={}", nextup.score, unpenalized * 0.5);
+    }
+
+    #[test]
+    fn seen_penalty_not_applied_below_threshold() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let mut s = Signals::default();
+        s.seen_ids = vec!["7".into()];
+        s.seen_count = 2; // below threshold of 3
+        let c = rank(&f, &s);
+        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
+        let unpenalized = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
+        assert!((nextup.score - unpenalized).abs() < 1e-6, "score={}, expected={}", nextup.score, unpenalized);
+    }
+
+    #[test]
+    fn sim_bonus_capped_at_max_fraction() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let mut s = Signals::default();
+        s.sim_bonus_pct = 0.1; // smart is on
+        // Set similarity above max (0.3 > 0.2 cap)
+        s.similarity = vec![(7, 0.3)];
+        let c = rank(&f, &s);
+        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
+        let base = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
+        let expected = base * (1.0 + SCORE_TABLE.sim_max_fraction);
+        assert!((nextup.score - expected).abs() < 1e-6, "score={}, expected={}", nextup.score, expected);
+    }
+
+    #[test]
+    fn sim_bonus_zero_when_smart_off() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let mut s = Signals::default();
+        s.sim_bonus_pct = 0.0; // smart is off
+        s.similarity = vec![(7, 0.3)]; // ignored
+        let c = rank(&f, &s);
+        let nextup = c.iter().find(|c| c.kind == CandidateKind::NextUp).expect("should have NextUp");
+        let expected = base_score(CandidateKind::NextUp) * urgency(25, 90, 10) * moment(12, &SCORE_TABLE.moment_table);
+        assert!((nextup.score - expected).abs() < 1e-6, "score={}, expected={}", nextup.score, expected);
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    fn g(date: &str, w: Option<&str>) -> Lowdown {
+        Lowdown { headline: Span { glyph: None, text: "Saturday, November 28".into(), tap: Tap::Calendar }, date_short: date.into(), date_long: String::new(),
+                  weather: w.map(|t| Span { glyph: None, text: t.into(), tap: Tap::Weather }), details: vec![] }
+    }
+    #[test]
+    fn preview_is_live_not_hardcoded() {
+        assert_eq!(preview_line(Some(&g("Sat, Nov 28", Some("64°")))), "Sat, Nov 28 · 64°");
+        assert_eq!(preview_line(Some(&g("Sat, Nov 28", None))), "Sat, Nov 28");
+        assert_eq!(preview_line(Some(&g("", None))), "Saturday, November 28");
+        assert!(preview_line(None).contains("ang"));
+    }
+
+    #[test]
+    fn long_date_when_it_fits() {
+        let mut f = super::tests::base_facts();
+        f.date_long = "Monday, November 30th".into();
+        let g = compose(&f);
+        let w = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(fit_room(&g, 4, 2, 400.0, w).headline.text, "Monday, November 30th");
+        assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
     }
 }

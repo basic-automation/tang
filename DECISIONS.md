@@ -724,3 +724,9 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 5. **`compose_rank` pushes the top candidate's `line2` first.** The old compose_rank only used the second candidate; the new version pushes the top candidate's `line2` (e.g. time_range + location) as the first detail span, then appends the second candidate's `line2` (e.g. battery). This preserves Phase 6's `event_within_an_hour_is_the_headline` assertion that details[0] shows time range.
 
 6. **Battery candidate includes `full_by` text** in its line2, matching the Phase 6 compose behavior (previously only the compose_rank fallback had it).
+
+## 2026-12-09 — Lowdown day fixes (PR #48 goldfish P0s)
+
+1. **Between filter semantics (lowdown.rs:395).** The original filter used `f.now.minutes_until(end) <= 0`, which selects only events whose end is in the past (already finished). This means the Between candidate only looked at gaps between already-finished events. Fix: change to `>= 0`, so it considers gaps between events that are still ongoing or future (a live gap). The loop then pairs `timed[i].end → timed[i+1].start`, which is correct for a live gap: if event A ends at 10:00 and event B starts at 11:00, the gap is 60 min.
+
+2. **Seen penalty and sim bonus applied in `rank()`.** The `Signals`/`ScoreTable` structs declared `seen_ids`, `seen_count`, `sim_bonus_pct`, `similarity`, `seen_penalty_fraction`, and `sim_max_fraction` but `rank()` never read them — score was `base(kind) × urgency × moment` only. Added `score_adjustment()` helper that computes a multiplicative factor from seen penalty (event shown ≥3 opens unchanged without tap → −50% for 2h) and sim bonus (≤20% cap, 0 when smart is off). Applied to every event-based candidate in `rank()`.
