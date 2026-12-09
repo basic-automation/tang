@@ -99,7 +99,12 @@ fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
 // bar; rolling turns the bar and widens it on the low side.
 fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 {
     let vp = u.viewport;
-    let up = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
+    // The light hangs above and in front of the viewer: "up" turned 45° toward
+    // the viewer, so the bar crosses the middle with the phone at 45° (most
+    // grips are 30–60°), enters at the top near 13° and leaves the bottom near 77°.
+    let g0 = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
+    let k45 = 0.70710678;
+    let up = normalize(vec3(g0.x, g0.y * k45 - g0.z * k45, g0.y * k45 + g0.z * k45));
     let pt = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, 0.0);
     let eye = vec3(0.0, 0.0, vp.y * 0.8);
     let v = normalize(eye - pt);
