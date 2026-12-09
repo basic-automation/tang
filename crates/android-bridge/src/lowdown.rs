@@ -1,12 +1,12 @@
 //! The Lowdown facts from `LauncherBridge.lowdownFacts()` (tab-separated
 //! lines). The parser is platform-free so it runs under `cargo test`.
 
-use tang_core::lowdown::{Battery, Event, Facts, Instant};
+use tang_core::lowdown::{Battery, Event, Facts, Instant, SelfStatus};
 
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
 pub fn parse(s: &str) -> Facts {
-    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, alarm: None, battery: None, weather: None };
+    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![], alarm: None, battery: None, weather: None };
     let mut off = 0i64;
     let local = |ms: i64, off: i64| Instant { secs: ms.div_euclid(1000) + off };
     // `now` comes first; the other lines use its offset.
@@ -38,7 +38,33 @@ pub fn parse(s: &str) -> Facts {
             "event" if p.len() >= 5 => {
                 if let (Some(id), Some(st)) = (n(1), n(3)) {
                     let loc = p.get(5).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
-                    f.event = Some(Event { id, title: p[2].to_string(), start: local(st, off), time_range: p[4].to_string(), location: loc, colour: n(6).map(|c| c as u32 & 0xFF_FFFF) });
+                    let calendar_id = p.get(6).unwrap_or(&"dev-0");
+                    let all_day = p.get(7).map(|s| s.trim() == "1").unwrap_or(false);
+                    let end_ms = n(8);
+                    let self_status_val = p.get(9).map(|s| s.trim()).unwrap_or("");
+                    let self_status = match self_status_val {
+                        "1" => Some(SelfStatus::Accepted),
+                        "2" => Some(SelfStatus::Declined),
+                        "3" => Some(SelfStatus::Tentative),
+                        "4" => Some(SelfStatus::Cancelled),
+                        _ => None,
+                    };
+                    let colour = n(6).map(|c| c as u32 & 0xFF_FFFF);
+                    // Re-parse: colour moved to field 10 (old was 6)
+                    let colour = n(10).map(|c| c as u32 & 0xFF_FFFF).or(colour);
+                    let ev = Event {
+                        id,
+                        title: p[2].to_string(),
+                        start: local(st, off),
+                        time_range: p[4].to_string(),
+                        location: loc,
+                        colour,
+                        end: end_ms.map(|ms| local(ms, off)),
+                        all_day,
+                        calendar_id: calendar_id.to_string(),
+                        self_status: self_status.unwrap_or(SelfStatus::None),
+                    };
+                    f.event = Some(ev);
                 }
             }
             _ => {}

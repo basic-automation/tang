@@ -707,3 +707,20 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 2. **`BridgeEvent::send()` error path** — `events.rs:85` uses `{ev:?}` which would format the variant. `NotificationsChanged` is tag-only, so this is safe. A hypothetical future variant carrying notification text would need care — but today no such variant exists.
 
 3. **Runtime / on-device** — This audit covers the host-side code only. Confirmation that no Android system service (StatusBarManager, notification storage) logs or persists text on-device remains with the Phase 12 device item (ROADMAP line 277).
+
+## 2026-12-09 — Phase 9 core ranking engine (roadmap/lowdown-day-core)
+
+1. **`ScoreTable` constants** chosen with rationale:
+   - `urgency_window_min: 90` — urgency ramp starts 90 min before event, matching typical prep timing. Combined with `EVENT_WINDOW_MIN: 60` (NextUp/Now generation window) so only events ≤60 min away generate per-event candidates.
+   - `urgency_decay_after_start: 10` — stays at 1.0 for 10 min after start, then drops to 0.
+   - `base_score` values: Now (110) > NextUp (100) > LeaveBy (90) > Clash (70) > DayBrief (50) > Alarm (45) > Between (40) > Related (35) > Tomorrow (30) > Battery (25) > AllDay (20) > WeatherTurn (15) > Date (10). This ordering means a time-sensitive event always beats a reminder or summary.
+
+2. **`calendar_id` type: `String`.** The existing calendar code in `crates/core/src/calendar/` uses `"dev-{id}"` and `"ics-{n}"` format strings → String is the right type.
+
+3. **`self_status` representation:** `SelfStatus` enum with `None`, `Accepted`, `Declined`, `Tentative`, `Cancelled` variants (matching Android's CalendarContract ATTENDEE_STATUS). A helper `is_rejected()` on the type filters Declined/Cancelled.
+
+4. **DayBrief uses `today_timed` only.** To avoid creating a DayBrief for tomorrow's events in the evening (which would block the Tomorrow candidate), the DayBrief count and first-at time consider only events whose start falls within the current local wall-clock day (today_start ≤ start < tomorrow_start).
+
+5. **`compose_rank` pushes the top candidate's `line2` first.** The old compose_rank only used the second candidate; the new version pushes the top candidate's `line2` (e.g. time_range + location) as the first detail span, then appends the second candidate's `line2` (e.g. battery). This preserves Phase 6's `event_within_an_hour_is_the_headline` assertion that details[0] shows time range.
+
+6. **Battery candidate includes `full_by` text** in its line2, matching the Phase 6 compose behavior (previously only the compose_rank fallback had it).
