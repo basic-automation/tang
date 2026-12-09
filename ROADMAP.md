@@ -268,7 +268,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Animations: dots and rows enter and leave (nothing pops); dismiss slides out
 
 **Privacy and settings**
-- [x] Notification text is read only in memory, never stored or logged; only counts and package names persist — 2026-12-09 host: crates/core/src/notif_model.rs does not retain title/text in PkgState (ignored via `..` in handle), NotifListener.java sends both over the bridge but writes nothing to disk/logs, crates/android-bridge/src/events.rs stores title/text in memory only for the GPUI renderer (ui.rs:10331–10339), and no notification content reaches the host record log, format strings, or log::* calls; the Debug derive risks are mitigated by absence of any format! or Debug usage on notification structs
+- [x] Notification text is read only in memory, never stored or logged; only counts and package names persist — 2026-12-09 host: crates/core/src/notif_model.rs does not retain title/text in PkgState (ignored via `..` in handle), NotifListener.java sends both over the bridge but writes nothing to disk/logs, crates/android-bridge/src/events.rs stores title/text in memory only for the GPUI renderer (ui.rs:10331–10339), and no notification content reaches the host record log or any log::* call; the only format! touching notification fields is display-only GPUI rendering (ui.rs:10337, title + count); the Debug derives remain a future code-review risk noted in DECISIONS.md
 - [ ] One home for these settings (Home Shebang → Notifications), per `docs/audits/settings-menus.md`
 - [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 

@@ -651,8 +651,8 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 
 #### Java side: `android/java/dev/physics515/tang/NotifListener.java`
 
-- `NotifListener.java:28-37` — `deliver(String lines)` stores the full pipe-delimited string in `volatile static String last` (memory only) and calls `LauncherBridge.nativeNotifications(lines)` (passes to Rust). No logging (`Log.*`) of notification data anywhere in this file — confirmed by grep showing zero hits for `Log\.|log::|SharedPreferences|openFileOutput|writeText|File(` inside this file.
-- `NotifListener.java:53-82` — `publish()` builds a string from `StatusBarNotification` objects; `clean()` (line 78) replaces tabs and newlines in title/text with spaces to prevent injection. The constructed string is sent to Rust via `deliver()` — never logged, never written to `SharedPreferences`, files, or any other persistence.
+- `NotifListener.java:26-30` — `deliver(String lines)` stores the full pipe-delimited string in `volatile static String last` (memory only) and calls `LauncherBridge.nativeNotifications(lines)` (passes to Rust). No logging (`Log.*`) of notification data anywhere in this file — confirmed by grep showing zero hits for `Log\.|log::|SharedPreferences|openFileOutput|writeText|File(` inside this file.
+- `NotifListener.java:44-69` — `publish()` builds a string from `StatusBarNotification` objects; `clean()` (line 71) replaces tabs and newlines in title/text with spaces to prevent injection. The constructed string is sent to Rust via `deliver()` — never logged, never written to `SharedPreferences`, files, or any other persistence.
 - `LauncherBridge.java:1554-1560` — `expandNotifications()` only calls `StatusBarManager.expandNotificationsPanel()` with no data.
 - `LauncherBridge.java:1582-1584` — `notificationAccess()` and `openNotificationAccess()` deal with permission, not notification content.
 
@@ -665,12 +665,12 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 
 - `events.rs:41-47` — `AppNotifs` struct carries `title: String` and `text: String`. It is stored in the `NOTIFICATIONS` static `Mutex<Vec<AppNotifs>>` (in-memory only, events.rs:49).
 - `events.rs:52-62` — `parse_notifs()` parses the 5-tab-separated fields; all fields (including title and text) are stored in the in-memory vector.
-- `events.rs:82-85` — `send()` logs only the event variant tag via `log::error!("events: channel closed, dropped {ev:?}")`. This uses the `Debug` derive of `BridgeEvent`. `BridgeEvent::NotificationsChanged` is a variant with no payload (events.rs:31), so this log line logs only the variant name string `"NotificationsChanged"`, never notification content.
+- `events.rs:83-87` — `send()` logs only the event variant tag via `log::error!("events: channel closed, dropped {ev:?}")`. This uses the `Debug` derive of `BridgeEvent`. `BridgeEvent::NotificationsChanged` is a variant with no payload (events.rs:31), so this log line logs only the variant name string `"NotificationsChanged"`, never notification content.
 - `events.rs:40` — `AppNotifs` derives `Debug` (would dump fields if printed), but there is **no code path** that prints an `AppNotifs` or `Vec<AppNotifs>` via `Debug`: no `format!("{:.?}", ...)` on notifications, no `log::info!("{:.?}", ...)` on notification data.
 
 #### Bridge events channel: `crates/android-bridge/src/events.rs:75-82`
 
-- `events.rs:82-85` — The only logging of a `BridgeEvent` via `{ev:?}` is the error branch on channel-closed, and `BridgeEvent::NotificationsChanged` is a tag-only variant (payload stays in `NOTIFICATIONS` mutex, not in the event itself).
+- `events.rs:83-87` — The only logging of a `BridgeEvent` via `{ev:?}` is the error branch on channel-closed, and `BridgeEvent::NotificationsChanged` is a tag-only variant (payload stays in `NOTIFICATIONS` mutex, not in the event itself).
 
 #### Host model: `crates/core/src/notif_model.rs`
 
@@ -685,7 +685,7 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 - `ui.rs:864` — `notifs: HashMap<(u64, String), ...>` stores `AppNotifs` values (in memory).
 - `ui.rs:1701-1703` — `BridgeEvent::NotificationsChanged` handler clones the mutex into the UI's local map — in memory.
 - `ui.rs:10331-10339` — Notification row rendering reads `n.title` and `n.text` directly for display children. Only used for GPUI `div().child(...)` — not logged, not persisted.
-- No `Debug` format of notification data in `ui.rs` — confirmed by absence of `{:?}` usage with `AppNotifs`.
+- No `Debug` format of notification data in `ui.rs` — confirmed by absence of `{:?}` usage with `AppNotifs`. (The one `format!` touching notification fields is display-only rendering at ui.rs:10337, `"{} · {}"` with title and count; it feeds GPUI children, never a log or store.)
 
 #### Host actions log: `crates/android-bridge/src/host/actions.rs`
 
