@@ -231,7 +231,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Status (2026-11-30): the base shipped in Phases 4 / 4.6** (`AppWidgetHost` hosting real Views over the GPUI surface: picker with previews, bind dialog, configure activity, column spans, edit mode, `PinItemRequest`; `android/java/dev/physics515/tang/WidgetHost.java`, `crates/android-bridge/src/widgets.rs`, `crates/app/src/widget_drag.rs`). This phase is what the morning phone round (2026-11-30) found left over.
 
 **Layering**
-- [ ] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag
+- [x] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag
 - [ ] Under a scrim, show a snapshot instead of nothing: capture each widget View to a bitmap when an overlay opens and draw it in GPUI under the dim, so the widget dims with home rather than vanishing
 - [ ] Page swipes and the home ↔ search swap: widgets already ride the page offset and fade (C23); check they never lag a frame behind GPUI at 120 Hz (Perfetto trace)
 
@@ -247,7 +247,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Widgets in folders' and workspaces' edge cases: moving a widget across pages and workspaces keeps its id bound (no reconfigure)
 
 **Tests**
-- [ ] Host: overlay → widgets-hidden rule covers every overlay flag; leaked-id reconciliation; layout round-trip with widgets on every page type
+- [x] Host: overlay → widgets-hidden rule covers every overlay flag; leaked-id reconciliation; layout round-trip with widgets on every page type
 - [ ] Device: open each sheet over a placed clock widget → nothing draws above the sheet; swipe pages ×20 with widgets at columns 0, 5 and the right edge → no drift; uninstall a widget's app → it leaves cleanly
 
 **Exit:** a week of daily use on the 10a with three third-party widgets (clock, calendar, weather) placed off column 0: no widget ever draws over a sheet, drifts, goes blank or needs reconfiguring.
