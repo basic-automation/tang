@@ -559,6 +559,7 @@ impl LauncherView {
                             .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child("Radar sources"))
                             .child(self.icon_btn("radar-keys-close", "", "Close", Glyph::Close, t.text(), 44.0).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_close(cx)))))
                         .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Free: US radar and the HRRR forecast (US), RainViewer worldwide. Add a key for forecasts everywhere."))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("RainViewer's free tier is for personal, educational and small non-commercial use."))
                         .child(field(in0, in2, in4, "Rainbow Weather key", "Forecast to +2 h, worldwide", status("rainbow", &self.state.radar_rainbow_key), used("rainbow")))
                         .child(field(in1, in3, in5, "WeatherAPI.com key", "Forecast to +1 h, US & Europe", status("weatherapi", &self.state.radar_weatherapi_key), used("weatherapi")))
                         .child(self.btn(tang_ui::button::button("radar-keys-save", "Save"), false).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_save(cx)))),
