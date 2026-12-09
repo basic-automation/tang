@@ -79,15 +79,26 @@ fn key_d(p: vec2<f32>) -> f32 {
 }
 
 // The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
+// Lobes (finish 4) are circles merged with a smooth minimum into one blob.
 fn dock_d(p: vec2<f32>) -> vec4<f32> {
     var r = vec4(1e9, 0.0, 0.0, 0.0);
+    var blob = 1e9;
+    let k = u.shadow * 3.0;                    // ~24 dp of merging
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if (b.z < 2.5) { continue; }
+        if (b.z > 3.5) {
+            let c = (a.xy + a.zw) * 0.5;
+            let d = length(p - c) - (a.z - a.x) * 0.5;
+            let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
+            blob = mix(blob, d, h) - k * h * (1.0 - h);
+            continue;
+        }
         let d = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
         if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
     }
+    if (blob < r.x) { r.x = blob; }
     return r;
 }
 
@@ -230,14 +241,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
             let s = 1.0 / (1.0 + exp(sdo * 1.7 / (14.0 * sc)));
             col = col * (1.0 - 0.19 * s);
         } else {
-            let i = u32(dd.y);
-            let a = shapes[2u * i];
-            let ctr = (a.xy + a.zw) * 0.5;
-            let hs = (a.zw - a.xy) * 0.5;
-            let rr = shapes[2u * i + 1u].x;
             let ee = 1.0;
-            let gg = vec2(sd_round_rect(p + vec2(ee, 0.0), ctr, hs, rr) - sd_round_rect(p - vec2(ee, 0.0), ctr, hs, rr),
-                          sd_round_rect(p + vec2(0.0, ee), ctr, hs, rr) - sd_round_rect(p - vec2(0.0, ee), ctr, hs, rr));
+            let gg = vec2(dock_d(p + vec2(ee, 0.0)).x - dock_d(p - vec2(ee, 0.0)).x,
+                          dock_d(p + vec2(0.0, ee)).x - dock_d(p - vec2(0.0, ee)).x);
             let outn = gg / max(length(gg), 1e-5);
             // Refraction: strongest at the rim (depth 34 in the mock), none in the middle.
             let edge = 1.0 - smoothstep(0.0, 22.0 * sc, -gd);

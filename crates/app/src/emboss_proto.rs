@@ -157,7 +157,7 @@ fn light_up() -> [f32; 3] {
     *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 3]], s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -223,6 +223,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, s: f32, bg:
         let (x0, x1) = (x + 12.0, x + w - 12.0);
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
         shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(((y1 - y0) * 0.5).min(39.0)), height: 0.0, finish: Finish::Dock });
+    }
+    // An open folder's glass palette: one lobe per icon (centre x, y, radius).
+    for &[x, y, r] in lobes {
+        shapes.push(Shape { rect: [f(x - r), f(y - r), f(x + r), f(y + r)], radius: f(r), height: 0.0, finish: Finish::Lobe });
     }
     set_shapes(shapes)
 }

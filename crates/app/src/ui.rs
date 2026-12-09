@@ -11494,7 +11494,20 @@ impl Render for LauncherView {
             for (id, (b, d)) in painted.iter().enumerate().filter(|_| !covered) {
                 u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
             }
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            // Open folder: a glass palette behind its ring of icons, growing in.
+            let lobes: Vec<[f32; 3]> = (|| {
+                let (_, slots, first) = self.folder_ring_now()?;
+                let m = self.folder_motion.as_ref()?;
+                let f = self.layout.folder(&m.id)?;
+                let face = self.folder_faces.borrow().get(&m.id).copied();
+                let icon = face.map_or(48.0, |b| f32::from(b.size.width)).clamp(40.0, 64.0);
+                let n = f.apps.len().saturating_sub(first).min(slots.len());
+                let k = (m.opened_at.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
+                let k = 1.0 - (1.0 - k).powi(3);
+                if k < 1.0 { window.request_animation_frame(); }
+                Some(slots.iter().take(n).map(|s| [s.pos.x, s.pos.y, icon * 0.85 * k]).collect())
+            })().unwrap_or_default();
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
