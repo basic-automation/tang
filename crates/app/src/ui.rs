@@ -3772,7 +3772,8 @@ impl LauncherView {
         let cell_w = lay::cell_width(vw, cols);
         let icon = lay::grid_icon_for(cell_w, cols);
         let labels = self.layout.home.labels && cell_w >= 40.0;
-        let cell_h = icon + if labels { label_h() + 4.0 } else { 0.0 } + 8.0;
+        // Rows pitch like columns (the design's even key spacing), plus the label.
+        let cell_h = lay::grid_cell_h(cell_w, icon, if labels { label_h() + 4.0 } else { 0.0 });
         let dock = self.layout.ws_dock(self.current_ws()).clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);

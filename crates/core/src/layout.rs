@@ -1927,6 +1927,12 @@ pub fn grid_icon(cell_w: f32) -> f32 {
     grid_icon_for(cell_w, 4)
 }
 
+/// Home row height: the same pitch as the columns (the design's even key
+/// spacing), plus the label line; never less than icon + label + 8 dp.
+pub fn grid_cell_h(cell_w: f32, icon: f32, label: f32) -> f32 {
+    (cell_w.max(icon + 8.0) + label).round()
+}
+
 /// Home icon for `cols` columns (column-dependent gap).
 pub fn grid_icon_for(cell_w: f32, cols: u32) -> f32 {
     let v = (cell_w * 0.714 - 12.0).min(cell_w - grid_gap(cols)).clamp(24.0, 96.0);
@@ -1967,7 +1973,7 @@ impl PortraitGrid {
         let cols = clamp_columns(cols, self.width);
         let cell_w = cell_width(self.width, cols);
         let icon = grid_icon_for(cell_w, cols);
-        icon + if self.labels && cell_w >= 40.0 { self.label_h + 4.0 } else { 0.0 } + 8.0
+        grid_cell_h(cell_w, icon, if self.labels && cell_w >= 40.0 { self.label_h + 4.0 } else { 0.0 })
     }
 
     /// Canonical grid rows (below the wordmark) for `cols` columns.
