@@ -102,8 +102,22 @@ pub struct Facts {
 
 /// Next event accessor (Phase 6 compat): the soonest non-ended timed event.
 impl Facts {
+    /// Phase 9 bridge: the production feed fills only `event` (the Java side emits
+    /// one event line at a time and the parser never touches `day`), while tests fill
+    /// both. When `day` is empty, ranking treats a lone `event` as part of the day.
+    pub fn day_events(&self) -> &[Event] {
+        if !self.day.is_empty() {
+            &self.day
+        } else {
+            match &self.event {
+                Some(e) => std::slice::from_ref(e),
+                None => &[],
+            }
+        }
+    }
+
     pub fn next(&self) -> Option<&Event> {
-        self.day
+        self.day_events()
             .iter()
             .find(|e| !e.all_day && e.end.map_or(true, |end| end.secs > self.now.secs))
     }
@@ -148,6 +162,10 @@ pub struct Signals {
     pub seen_ids: Vec<String>,
     /// How many times each seen id was shown. Use 1/2/3+.
     pub seen_count: usize,
+    /// Minutes since the penalised event was last shown, when the caller knows it.
+    /// The −50% penalty expires after `SCORE_TABLE.seen_penalty_min` (2 h); None
+    /// means unknown age and the penalty applies as before.
+    pub seen_age_min: Option<i64>,
     /// Similarity bonus (0–20%), 0 when smart is off.
     pub sim_bonus_pct: f64,
     /// Optional similarity scores per event (by event id).
@@ -272,7 +290,15 @@ fn score_adjustment(e_id: i64, s: &Signals) -> f64 {
     if s.seen_count >= SCORE_TABLE.seen_threshold as usize
         && s.seen_ids.iter().any(|id| id == &e_id.to_string())
     {
-        factor *= 1.0 - SCORE_TABLE.seen_penalty_fraction;
+        // −50% *for 2 h* (SCORE_TABLE.seen_penalty_min): once the caller reports a
+        // known age at or beyond that, the penalty has expired. Unknown age keeps
+        // the conservative behaviour (penalty applies).
+        let expired = s
+            .seen_age_min
+            .is_some_and(|age| age >= SCORE_TABLE.seen_penalty_min);
+        if !expired {
+            factor *= 1.0 - SCORE_TABLE.seen_penalty_fraction;
+        }
     }
     // Similarity bonus: capped at sim_max_fraction; 0 when smart is off (sim_bonus_pct == 0).
     if s.sim_bonus_pct > 0.0 {
@@ -304,7 +330,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     // Only events within EVENT_WINDOW_MIN generate NextUp/Now/LeaveBy.
     // Events beyond that contribute to DayBrief (a single morning brief for today only).
     let timed_events: Vec<&Event> = f
-        .day
+        .day_events()
         .iter()
         .filter(|e| !e.all_day && !e.self_status.is_rejected())
         .collect();
@@ -465,7 +491,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
 
     // --- All-day event candidates ---
     for e in f
-        .day
+        .day_events()
         .iter()
         .filter(|e| e.all_day && !e.self_status.is_rejected())
     {
@@ -488,7 +514,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     if soon.is_empty() && !today_timed.is_empty() {
         let timed_count = today_timed.len();
         let all_day_count = f
-            .day
+            .day_events()
             .iter()
             .filter(|e| e.all_day && !e.self_status.is_rejected())
             .count();
@@ -568,7 +594,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     // --- Between candidate: gap ≥ 45 min ---
     // Only consider events whose end is not yet passed (still ongoing or future).
     let timed: Vec<&Event> = f
-        .day
+        .day_events()
         .iter()
         .filter(|e| {
             !e.self_status.is_rejected()
@@ -602,7 +628,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     // --- Tomorrow candidate (evening: nothing left today) ---
     if today_timed.is_empty() && hour >= 19 && timed_events.len() > 0 {
         if let Some(first_tomorrow) = f
-            .day
+            .day_events()
             .iter()
             .filter(|e| !e.all_day && !e.self_status.is_rejected())
             .min_by_key(|e| e.start.secs)
@@ -655,7 +681,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
 /// Biggest gap in minutes between any two consecutive timed events (today).
 fn biggest_gap(f: &Facts) -> Option<i64> {
     let timed: Vec<&Event> = f
-        .day
+        .day_events()
         .iter()
         .filter(|e| !e.self_status.is_rejected() && !e.all_day && f.now.minutes_until(e.start) >= 0)
         .collect();
@@ -1567,6 +1593,47 @@ mod tests {
             nextup.score,
             expected
         );
+    }
+
+    #[test]
+    fn seen_penalty_expires_after_two_hours() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)]; // NextUp at 13:00, 25 min away
+        let mut s = Signals::default();
+        s.seen_ids = vec!["7".into()];
+        s.seen_count = 3;
+        s.seen_age_min = Some(150); // last shown 2.5 h ago → penalty expired
+        let c = rank(&f, &s);
+        let nextup = c
+            .iter()
+            .find(|c| c.kind == CandidateKind::NextUp)
+            .expect("should have NextUp");
+        let unpenalized = base_score(CandidateKind::NextUp)
+            * urgency(25, 90, 10)
+            * moment(12, &SCORE_TABLE.moment_table);
+        assert!(
+            (nextup.score - unpenalized).abs() < 1e-6,
+            "expired penalty must not apply: score={}, expected={}",
+            nextup.score,
+            unpenalized
+        );
+    }
+
+    #[test]
+    fn lone_event_without_day_ranks_next_up() {
+        // Production shape: Java emits one `event` line and the parser fills only
+        // Facts::event, leaving Facts::day empty. rank() must still see it (P0 fix).
+        let mut f = base();
+        f.day = vec![];
+        f.event = Some(ev(13, 0));
+        let c = rank(&f, &Signals::default());
+        assert!(
+            c.iter().any(|c| c.kind == CandidateKind::NextUp),
+            "lone event must produce NextUp: {:?}",
+            c.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
+        // Facts::next() bridges the same way (Phase 6 compat accessor).
+        assert!(f.next().is_some());
     }
 
     #[test]
