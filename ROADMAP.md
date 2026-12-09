@@ -87,7 +87,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Ground rules (decide before work starts)**
 - [ ] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1)
 - [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2)
-- [ ] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md)
+- [x] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md). 2026-12-09 10a (main d971416): Smart topics → Download 23 MB fetched both files over Wi-Fi in <6 s; on-device sha256 matches the pins (4278337f… onnx, be50c362… tokenizer); feed-log `smart,installed` then `smart,pass,refresh,4,0,62` (4 articles embedded in 62 ms). See docs/device-legs-2026-12-09.md
 - [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
 - [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
 
@@ -364,7 +364,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Snow drawn in its own themed colours where the source flags it
 - [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
-- [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
+- [x] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial) — 2026-12-09: the ⋮ "Radar sources" sheet already carried both key fields and Save (38c0a51, budgets/reset days from d0dce1d); this adds the missing RainViewer non-commercial licence note to the sheet
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 
 **Build**
@@ -410,12 +410,13 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - Other: calendar events, reminders, the Lowdown's items and notifications (if Phase 12 lands), each behind its own switch.
 
 **Research (do first)**
-- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md
+- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md. 2026-12-09 10a: +15.8 MB libtang for Turso 0.9-pre, +35.8 MB with WeftDB 0.4.3 (two Turso copies; re-measure on WeftDB 1.0.0-beta.3); 5,000-vector top-5 in ~6 ms. See docs/device-legs-2026-12-09.md
 - [x] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]). — 2026-12-08 docs: docs/rig-on-device.md
 - [ ] Models (local only, licences F-Droid accepts):
   - embeddings: reuse the smart-topics ONNX model if its vectors are good enough for retrieval;
   - chat: a small instruct model (1–4 B, quantised) through llama.cpp (MIT) or ONNX Runtime; measure tokens per second and RAM on the 10a;
   - recordings: an on-device speech-to-text model (for example Whisper or Moonshine) for transcripts.
+  - 2026-12-09 10a: chat Qwen2.5-1.5B Q4_K_M 20.4 tok/s at 4 threads, peak RSS 1.99 GB; STT Moonshine Tiny fp32 13× real time, 7.1 % WER on LibriSpeech. Still open: embedding recall@5, the other chat/STT candidates, 30-turn RAM, battery, real-call WER. See docs/device-legs-2026-12-09.md
 - [ ] Battery and heat: index only while charging or idle, in small batches, nice'd like the read-aloud synth.
 
 **Build**

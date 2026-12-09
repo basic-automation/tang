@@ -236,10 +236,12 @@ The following must be measured on the Pixel 10a before committing to any candida
    - Measure prompt processing time (prefill) and token generation rate for each candidate: Qwen2.5-1.5B, Llama 3.2-1B, Phi-3-mini, Gemma 3 1B.
    - Target: ≥10 tok/s generation (for interactive feel). [proposed]
    - **Script:** `scripts/llama-bench` (similar to `scripts/embed-bench`).
+   - **Result 2026-12-09 (Qwen2.5-1.5B only):** 20.4 tok/s generate, 76.9 tok/s prefill at 4 threads; 8 threads collapses to 0.8. Other candidates not yet run. See docs/device-legs-2026-12-09.md
 
 3. **Chat model — RAM while generating**:
    - Measure RSS/PSS increment during a 30-turn conversation (via `dumpsys meminfo`).
    - Must fit within the 10a's ~8 GB without causing LMK. Target: ≤2 GB peak over Tang's idle.
+   - **Result 2026-12-09:** peak RSS 1.99 GB / PSS 1.93 GB at ctx 1024 (llama-bench, not a 30-turn chat). At the limit with no headroom.
 
 4. **STT model — real-time factor** (via ONNX Runtime on 10a):
    - For each candidate (Moonshine Tiny, Moonshine Base, Whisper tiny):
@@ -248,11 +250,13 @@ The following must be measured on the Pixel 10a before committing to any candida
      - Measure wall time vs audio duration → real-time factor.
    - Target: ≥0.3× real-time (3× slower than speech) for batch transcription of up to 10 min recordings. [proposed]
    - **Script:** `scripts/stt-bench` (new; pattern from `scripts/embed-bench`).
+   - **Result 2026-12-09 (Moonshine Tiny only):** fp32 13.2× real time, int8 13.1× (15.7× at 4 threads) on 481 s of LibriSpeech in ≤20 s chunks. Base and Whisper tiny not yet run. See docs/device-legs-2026-12-09.md
 
 5. **STT model — WER** (on call recording domain):
    - Transcribe 5–10 real or synthetic call recordings with ground truth text.
    - Compute word error rate.
    - Target: ≤10% WER (Phase 19.5 gate). [proposed]
+   - **Proxy 2026-12-09:** Moonshine Tiny fp32 7.1 %, int8 9.7 % on LibriSpeech read speech. Gate still open: needs real call recordings.
    - **Note:** Moonshine's LibriSpeech WER (4.52% for tiny) is on clean read speech. Call recordings have more noise, hesitations, and overlapping speech. Real WER may be higher [unverified].
 
 6. **Battery per batch** (off USB):
