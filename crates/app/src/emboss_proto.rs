@@ -271,10 +271,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // Dock icons sit on the glass, not raised.
         if let Some([dx, dy, dw, dh]) = dock { let (cx, cy) = (x + w * 0.5, y + h * 0.5); if cx > dx && cx < dx + dw && cy > dy && cy < dy + dh { return None; } }
         if n.key.starts_with("folder/") { return None; }
-        if (36.0..=110.0).contains(&w) && (w - h).abs() < 3.0 {
+        if (16.0..=160.0).contains(&w) && (w - h).abs() < 3.0 {
             // The key is padded past the icon, so its ridge stands clear of the
             // icon and the cup shows as a ring between them.
-            const PAD: f32 = tang_core::layout::KEY_PAD;
+            let pad_ = tang_core::layout::KEY_PAD.min(w * 0.2); #[allow(non_snake_case)] let PAD = pad_;
             // The node is the sticker box, which keeps room for the icon's
             // hard shadow at its bottom-right; the icon is the rest.
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
