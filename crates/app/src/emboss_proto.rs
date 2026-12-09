@@ -218,7 +218,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // half its height up to 39 dp.
     let mut shapes = shapes;
     if let Some([x, y, w, h]) = dock {
-        // Sides: 12 dp in from the screen (the icons sit 28 dp in). Height: the
+        // Sides: 12 dp in from the screen. Height: the
         // icons, centred, with 12 dp above and below.
         let (x0, x1) = (x + 12.0, x + w - 12.0);
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
@@ -227,6 +227,13 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // An open folder's glass palette: one lobe per icon (centre x, y, radius).
     for &[x, y, r] in lobes {
         shapes.push(Shape { rect: [f(x - r), f(y - r), f(x + r), f(y + r)], radius: f(r), height: 0.0, finish: Finish::Lobe });
+    }
+    #[allow(non_snake_case)] let SCALE_FOR_LOG = f(1.0);
+    // Log the glass shapes when they change (finding a stray glass plate).
+    {
+        static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        let g = format!("dock={dock:?} lobes={lobes:?} glass={:?}", shapes.iter().filter(|s| !matches!(s.finish, Finish::Gloss)).map(|s| (s.finish, s.rect.map(|v| (v / SCALE_FOR_LOG).round()))).collect::<Vec<_>>());
+        if let Ok(mut l) = LAST.lock() { if *l != g { log::info!("emboss: {g}"); *l = g; } }
     }
     set_shapes(shapes)
 }

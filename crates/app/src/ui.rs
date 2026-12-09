@@ -3982,7 +3982,7 @@ impl LauncherView {
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let dock_seen = self.dock_painted.clone();
-        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px(px(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 28.0 } else { 12.0 })).gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
+        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px(px(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 12.0 } else { 12.0 })).gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
         // The dock is a small grid: every item keeps its slot (Launcher3 hotseat).
         // Its moves FLIP like home's; rows are fed top-down (visual order).
         let (dipr, drows) = (dock.icons_per_row.max(1), dock.rows.max(1));
