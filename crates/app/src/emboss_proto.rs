@@ -149,7 +149,7 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
         // way to black, light: GRAIN/(1-L) of the way to white).
         grain_over: grain(),
         up: light_up(),
-        sheen: 0.15,
+        sheen: 0.22,
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
     });
