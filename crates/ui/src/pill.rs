@@ -618,6 +618,7 @@ pub fn animated_search_pill(
         .into_any_element()
     };
 
+    let paper = crate::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
     let body = div()
         .relative()
         .size_full()
@@ -628,11 +629,13 @@ pub fn animated_search_pill(
         .items_center()
         .justify_between()
         .rounded(px(RADIUS_PILL))
-        .map(|b| match m.key_wave_ms {
-            Some(ms) => b.child(crate::text_motion::key_wave(c(t.text()), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
-            None => b.bg(c(t.text())),
+        .map(|b| match (paper, m.key_wave_ms) {
+            // v2 paper look: the bar is pressed into the paper (the shader draws it).
+            (true, _) => b,
+            (false, Some(ms)) => b.child(crate::text_motion::key_wave(c(t.text()), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
+            (false, None) => b.bg(c(t.text())),
         })
-        .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
+        .text_color(match (paper, empty) { (true, true) => ca(t.text(), 0x99), (true, false) => c(t.text()), (false, true) => ca(t.bg(), 0xb8), (false, false) => c(t.bg()) })
         // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
         // (drawn left of the text) is not clipped.
         // The label (the shared text field) gets the whole row: it keeps the
@@ -676,9 +679,10 @@ pub fn animated_search_pill(
         .child({
             let sh = div().absolute().top(px(SHADOW)).left(px(SHADOW)).right(px(0.)).bottom(px(0.));
             // A keystroke waves the shadow with the body and ring (text_motion::key_wave).
-            match m.key_wave_ms {
-                Some(ms) => sh.child(crate::text_motion::key_wave(c(t.accent()).into(), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
-                None => sh.rounded(px(RADIUS_PILL)).bg(c(t.accent())),
+            match (paper, m.key_wave_ms) {
+                (true, _) => sh,
+                (false, Some(ms)) => sh.child(crate::text_motion::key_wave(c(t.accent()).into(), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
+                (false, None) => sh.rounded(px(RADIUS_PILL)).bg(c(t.accent())),
             }
         })
         .child(lift)

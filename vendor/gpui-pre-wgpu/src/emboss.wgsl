@@ -65,7 +65,7 @@ fn key_hard(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z > 1.5) { continue; }
+        if (b.z > 1.5 && b.z < 5.5) { continue; }
         d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
     }
     return d;
@@ -76,7 +76,7 @@ fn key_d(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z > 1.5) { continue; }            // glass (command bar, dock) isn't raised
+        if (b.z > 1.5 && b.z < 5.5) { continue; } // glass (command bar, dock) isn't raised; cards are
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
         let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
@@ -130,13 +130,25 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
     return r;
 }
 
+// Cards (flat-topped raised paper) and the command bar (pressed in).
+fn finish_d(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
+    var d = 1e9;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        if (b.z < lo || b.z > hi) { continue; }
+        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+    }
+    return d;
+}
+
 // Floating glass panels (dock folders): hard union of their pills.
 fn panel_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z < 4.5) { continue; }
+        if (b.z < 4.5 || b.z > 5.5) { continue; }
         d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
     }
     return d;
@@ -273,8 +285,11 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     let toward = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02); // y up
     let tw = toward;                               // key_light is already in screen space
     // Crisp, like the design: ~4 dp offset, ~3 dp soft edge.
-    let off = u.shadow * 0.5;
-    let sig = u.shadow * 0.35;
+    // Shadows lengthen as the light drops toward the horizon (phone tilted)
+    // and shorten as it climbs overhead (phone flat): ~1 at a normal hold.
+    let reach = clamp(lxy / 0.7, 0.4, 1.6);
+    let off = u.shadow * 0.5 * reach;
+    let sig = u.shadow * 0.35 * mix(1.0, reach, 0.5);
     let kd = key_d(p);
     // Shadows, glow and the cup's rim all follow the merged outline, so close
     // tiles read as one raised shape.
@@ -288,9 +303,11 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         col = mix(col, col * 0.82, dk);
         col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
         if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
+    } else if (finish_d(p, 5.5, 6.5) < 0.0) {
+        // A card: flat on top, no cup.
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
-        let io = u.shadow * 0.2;
+        let io = u.shadow * 0.2 * reach;
         let isg = u.shadow * 0.2;
         // Cup: shadow on the lit (top) wall, highlight on the far (bottom) one.
         let di = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
@@ -303,9 +320,19 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         // The icon sits in the cup and casts a crisp shadow onto its floor,
         // away from the light (icon = key inset by its 10 dp pad).
         let sc = u.shadow / 8.0;
-        let idist = key_hard(p + tw * 3.0 * sc) + 10.0 * sc;
+        let idist = key_hard(p + tw * 3.0 * sc * reach) + 10.0 * sc;
         let ish = 1.0 / (1.0 + exp(idist * 1.7 / (2.0 * sc)));
         col = mix(col, col * 0.8, ish);
+    }
+    // The command bar is pressed into the paper (the design): shadow inside
+    // its lit (top) wall, a highlight along the far (bottom) one.
+    let bd = finish_d(p, 1.5, 2.5);
+    if (bd < 0.0) {
+        let sc = u.shadow / 8.0;
+        let bi = 1.0 / (1.0 + exp(-finish_d(p + tw * 3.0 * sc, 1.5, 2.5) * 1.7 / (3.0 * sc)));
+        let bl = 1.0 / (1.0 + exp(-finish_d(p - tw * 2.0 * sc, 1.5, 2.5) * 1.7 / (2.0 * sc)));
+        col = mix(col, col * 0.86, bi);
+        col = mix(col, vec3(1.0), bl * 0.35);
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
@@ -387,7 +414,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let ci = (a.xy + a.zw) * 0.5;
         let hi = (a.zw - a.xy) * 0.5;
         let di = sd_round_rect(p, ci, hi, b.x);
-        if (b.z > 2.5) { continue; }           // the dock body is lit in the paper pass
+        if (b.z > 1.5) { continue; }           // glass/dock/cards: lit in the paper and lustre passes
         if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
     }
     // Only the known shapes for now; text and other UI are left unlit.

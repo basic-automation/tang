@@ -32,6 +32,8 @@ pub enum Finish {
     Lobe,
     /// A floating glass panel (a dock folder), above the dock's glass.
     Panel,
+    /// A raised paper card (the lowdown): raised like a key, flat on top (no cup).
+    Card,
 }
 
 /// Look of the sheet; px values are device pixels.
@@ -223,7 +225,7 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 8);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0 }, 0.0]); }
+        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0 }, 0.0]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);

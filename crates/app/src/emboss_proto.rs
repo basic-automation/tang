@@ -164,7 +164,7 @@ fn light_up() -> [f32; 3] {
     *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -213,7 +213,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
             let [x, y, w, h] = n.rect;
-            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(w * 0.3), height: 0.0, finish: Finish::Panel });
+            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(key_radius(w)), height: 0.0, finish: Finish::Panel });
         }
         // A folder face drawn under an app icon is a hidden preview (the
         // folder-forming drop target), not a folder on the grid.
@@ -235,9 +235,12 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
             let (w, h) = (w - sh, h - sh);
             Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_radius(w) + PAD), height: 0.0, finish: Finish::Gloss })
-        } else if n.text.to_lowercase().contains("thang") && w > 200.0 && (40.0..=80.0).contains(&h) {
+        } else if n.text.starts_with("Command bar") && w > 200.0 && (40.0..=140.0).contains(&h) {
             // The command bar: glass, not raised.
-            Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })
+            // The node keeps the pill's reserved margins (ring, lift, shadow): the body is inside them.
+            use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
+            let (x0, y0, x1, y1) = (x + RL, y + RA, x + w - RR, y + h - RB);
+            Some(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((y1 - y0) * 0.5), height: 0.0, finish: Finish::Glass })
         } else { None }
     }).collect::<Vec<_>>();
     // The liquid-glass dock: a pill inset like the mock (12 dp sides), radius
@@ -249,7 +252,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // The same 12 dp margin round the icons on all four sides.
         let (x0, x1) = ib.map_or((x + 12.0, x + w - 12.0), |b| ((b[0] - 12.0).max(x + 4.0), (b[2] + 12.0).min(x + w - 4.0)));
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
-        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(((y1 - y0) * 0.5).min(39.0)), height: 0.0, finish: Finish::Dock });
+        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((key_radius((y1 - y0) - 24.0) + 12.0).min((y1 - y0) * 0.5)), height: 0.0, finish: Finish::Dock });
     }
     // An open folder's glass palette: one lobe per icon (centre x, y, radius).
     // Each is an arc band: rect = (centre x, y, radius, half thickness), radius
@@ -267,6 +270,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
         let g = format!("dock={dock:?} lobes={lobes:?} shapes={:?}", shapes.iter().map(|s| (s.finish, s.rect.map(|v| (v / SCALE_FOR_LOG).round()))).collect::<Vec<_>>());
         if let Ok(mut l) = LAST.lock() { if *l != g { log::info!("emboss: {g}"); *l = g; } }
+    }
+    // The lowdown: a raised paper card (the design), flat on top.
+    if let Some([x, y, w, h]) = card {
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card });
     }
     set_shapes(shapes)
 }

@@ -278,7 +278,12 @@ fn dock_row_height(dock_icon: f32) -> f32 {
 const DOCK_PAD_TOP: f32 = 16.0;
 /// Room under the dock; with SEARCH_MT (8, the pill body's top margin) this
 /// leaves 16 dp between the dock icons and the pill body.
-const DOCK_PAD_BOTTOM: f32 = 8.0;
+const DOCK_PAD_BOTTOM_BASE: f32 = 8.0;
+/// Under the v2 paper look the glass pill reaches 12 dp past the icons, and
+/// the design keeps a 16 dp gap from it to the command bar.
+fn dock_pad_bottom() -> f32 {
+    if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { DOCK_PAD_BOTTOM_BASE + 10.0 } else { DOCK_PAD_BOTTOM_BASE }
+}
 const LONG_PRESS: Duration = Duration::from_millis(450);
 const STALE_LIST: Duration = Duration::from_secs(300);
 
@@ -825,6 +830,10 @@ struct LauncherView {
     folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     /// Folder faces painted last frame (taken each frame for the v2 paper shader).
     folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
+    /// The command bar's body this frame (window dp), for the paper shader.
+    cmd_rect: std::cell::Cell<Option<[f32; 4]>>,
+    /// Home's raised tiles, kept while a folder is open over them.
+    home_tiles_cache: std::cell::RefCell<(Vec<tang_core::a11y::Node>, Vec<tang_core::a11y::Node>)>,
     /// The dock's box painted last frame (the v2 glass dock).
     dock_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The open folder's name chip painted last frame (glass under the paper look).
@@ -1242,6 +1251,8 @@ impl LauncherView {
             folder_motion: None,
             folder_faces: Default::default(),
             folder_faces_painted: Default::default(),
+            home_tiles_cache: Default::default(),
+            cmd_rect: Default::default(),
             dock_painted: Default::default(),
             folder_label_painted: Default::default(),
             folder_rename: None,
@@ -3778,7 +3789,7 @@ impl LauncherView {
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let chevron_h = if self.layout.home.swipe_drawer { 12.0 } else { 0.0 };
-        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
+        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + dock_pad_bottom() + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
         // The lowdown and wordmark are Tang widgets now (tang_widgets.rs).
@@ -3846,7 +3857,7 @@ impl LauncherView {
             cols,
             rows,
             pill_top: avail + top,
-            dock_bottom: avail + top - DOCK_PAD_BOTTOM,
+            dock_bottom: avail + top - dock_pad_bottom(),
             dock_top: avail - dock_h + top,
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
@@ -3998,7 +4009,7 @@ impl LauncherView {
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let dock_seen = self.dock_painted.clone();
-        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px(px(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 12.0 } else { 12.0 })).gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
+        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px(px(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 12.0 } else { 12.0 })).gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(dock_pad_bottom()));
         // The dock is a small grid: every item keeps its slot (Launcher3 hotseat).
         // Its moves FLIP like home's; rows are fed top-down (visual order).
         let (dipr, drows) = (dock.icons_per_row.max(1), dock.rows.max(1));
@@ -11093,7 +11104,13 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
     let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
-    let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)];
+    let paper = tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
+    let layers: Vec<(f32, tang_theme::Rgb)> = if paper {
+        // v2 design: one flat layer in the ink colour; the shadow is drawn below.
+        vec![(0.0, t.text())]
+    } else {
+        vec![(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)]
+    };
     let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
     let layer = |off: f32, dx: f32, dy: f32, col: tang_theme::Rgb| {
         div()
@@ -11109,9 +11126,17 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     };
     // Legibility on any wallpaper region: one halo (theme `bg`) behind the
     // whole layered stack, so the outline of the wordmark always meets 4.5:1.
-    for (off, _) in layers {
-        for (dx, dy) in tang_ui::HALO_OFFSETS {
-            stack = stack.child(layer(off, dx, dy, halo).child(text.to_string()));
+    if paper {
+        // Soft drop shadow: a few faint copies down-right (no blur in GPUI).
+        for (k, (dx, dy)) in [(1.0, 2.0), (2.0, 3.0), (2.0, 4.0), (3.0, 5.0)].into_iter().enumerate() {
+            let a = [0x22u8, 0x1a, 0x12, 0x0c][k];
+            stack = stack.child(layer(0.0, dx, dy, t.text()).text_color(ca(t.text(), a)).child(text.to_string()));
+        }
+    } else {
+        for &(off, _) in &layers {
+            for (dx, dy) in tang_ui::HALO_OFFSETS {
+                stack = stack.child(layer(off, dx, dy, halo).child(text.to_string()));
+            }
         }
     }
     let mut field = field;
@@ -11501,8 +11526,23 @@ impl Render for LauncherView {
             // or folder over it hides the tiles, so the sheet's shapes go too.
             let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
                 || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
-                || self.folder_open.is_some() || self.drawer_open();
-            let (mut u, o) = if covered { (Vec::new(), Vec::new()) } else { self.a11y_tiles() };
+                || self.drawer_open();
+            // An open folder sits on top: home keeps its raised tiles (the ones
+            // from just before it opened; a11y then lists the folder's apps).
+            let (mut u, mut o) = if covered {
+                (Vec::new(), Vec::new())
+            } else if self.folder_open.is_some() {
+                self.home_tiles_cache.borrow().clone()
+            } else {
+                let t = self.a11y_tiles();
+                *self.home_tiles_cache.borrow_mut() = t.clone();
+                t
+            };
+            if let Some([x, y, w, h]) = self.cmd_rect.get().filter(|_| !covered && !self.drawer_open()) {
+                use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
+                o.retain(|n| !n.text.starts_with("Command bar"));
+                o.push(tang_core::a11y::Node { key: "cmd".into(), rect: [x - RL, y - RA, w + RL + RR, h + RA + RB], role: tang_core::a11y::Role::EditText, text: "Command bar".into(), flags: 0 });
+            }
             // Folders: their a11y node is the whole cell, so hand the shader
             // each painted folder's face box instead.
             let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
@@ -11536,7 +11576,7 @@ impl Render for LauncherView {
                 }
                 Some(arcs)
             })().unwrap_or_default();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:lowdown")).map(|(_, r)| [r[0], r[1] + 4.0, r[2], r[3] - 8.0])).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
@@ -11895,6 +11935,7 @@ impl Render for LauncherView {
         let rest_y = vh - bottom - SEARCH_MB - SEARCH_H;
         let slot_y = vh * (1.0 - self.drawer.pos) + top + SEARCH_MT;
         let pill_body_y = if self.drawer_open() { rest_y.min(slot_y) } else { rest_y };
+        self.cmd_rect.set(Some([left + 16.0, pill_body_y, vw_now - left - right - 32.0, SEARCH_H]));
         // One pill: it filters the drawer while the drawer is open.
         let filtering = self.drawer_open();
         let pill_state = self.pill_state();
@@ -11902,7 +11943,9 @@ impl Render for LauncherView {
         let search_on = self.focused == Some(FocusedField::Search) && self.pill.focused && pill_state.accepts_input();
         self.search.set_focused(search_on);
         let label = {
-            let style = tang_ui::text_field::TextFieldStyle::on(&t, t.bg(), t.bg()).noodle(t.bg());
+            // v2 paper look: the bar is pressed into the paper, so its text is ink.
+            let ink = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { t.text() } else { t.bg() };
+            let style = tang_ui::text_field::TextFieldStyle::on(&t, ink, ink).noodle(ink);
             div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, tang_core::a11y::pill_hint(filtering), cx)).into_any_element()
         };
         // Long-press popup: animate, and drop it once the close finishes.
@@ -12313,7 +12356,10 @@ impl Render for LauncherView {
                             .items_center()
                             .justify_end()
                             .text_color(c(t.bg()))
-                            .child(mode_key)
+                            // v2 paper look: the mode key is an accent disc (the design's T9 button).
+                            .child(if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+                                div().size(px(40.0)).mr(px(-8.0)).rounded(px(20.0)).bg(c(t.accent())).flex().items_center().justify_center().child(mode_key).into_any_element()
+                            } else { div().child(mode_key).into_any_element() })
                             .relative()
                             .children(self.a11y.mark("kb-toggle", tang_core::a11y::Role::Button, tang_core::a11y::kb_toggle(matches!(self.kb_mode, KeyboardMode::T9)), tang_core::a11y::flag::CLICKABLE | if pill_state.accepts_input() { 0 } else { tang_core::a11y::flag::DISABLED }))
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
