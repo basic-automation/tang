@@ -167,7 +167,9 @@ Tang's `ort` int8 embeddings can plug in via:
 
 1. Implement `Transport<Local<Embedding>>` — a thin type wrapping the ort model,
    converting its outputs to `Vec<f64>` embeddings.
-2. Use `DynModel<EmbeddingOp>::from_model(transport)` to get an embedder.
+2. Build a model with `Model::new(wire, transport)` and erase it to a
+   `DynModel<Embedding>` (rig-core's `embeddings/builder.rs` uses the alias
+   `EmbeddingOp` for `Embedding`) to get an embedder.
 3. Feed it to `EmbeddingsBuilder` for batch embedding.
 4. Store results in `InMemoryVectorStore` (or Turso, if Turso implements `VectorStoreIndex`).
 
