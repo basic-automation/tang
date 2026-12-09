@@ -637,6 +637,45 @@ docs/rig-on-device.md (PR #37, merged d97141684) fully answers the spike's quest
 
 Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges second should rebase and keep both entries (trivial adjacency conflict).
 
+## 2026-12-09 — read-aloud host-test coverage audit and gaps (roadmap/read-aloud-host-tests)
+
+1. **Coverage audit summary.** ROADMAP.md line 223 (Phase 10 Tests) was audited against
+   docs/design/read-aloud.md §9. Results:
+   - **Chunking/sentence boundaries:** ✓ covered by speak.rs `#[cfg(test)] mod tests`
+     (abbreviations, decimals, quotes, URLs, 300-char cap, CJK punctuation, mark runs).
+   - **Block → script mapping:** ✓ covered (code skipped with cue, links as text, images
+     skipped, hash stability, title/byline, resume store roundtrip from speak.rs).
+   - **Text prep on real article HTML fixtures:** ✗ gap — existing tests use inline tiny HTML
+     only. Added `crates/feed/tests/read_aloud.rs` with `real_article_small_speaks_flow` and
+     `real_article_with_table_speaks_rows` using fixture files `article-small.html` and
+     `article-with-table.html`.
+   - **Phoneme-duration → word-range mapping:** N/A not host-testable. This mapping is
+     entirely device/Java-side: system voice uses `UtteranceProgressListener.onRangeStart`
+     (API 26+), Tang voice gets per-phoneme durations from the Kokoro model at ONNX
+     inference time and maps back to word ranges in Java. The Rust phoneme pipeline
+     (text → phonemes → token ids in `crates/feed/src/voice.rs`) stops at ONNX inference;
+     no Rust-side pure function performs word-range mapping.
+   - **Resume model:** ✓ covered (speak.rs `hash_stable_and_resume`,
+     `resume_store_roundtrip_and_cap`, `player_transitions`).
+   - **Download state machine (fake transport):** ✗ gap — `voice_install_state` tests file
+     metadata only. Added `voice_download_with_fake_transport` in `read_aloud.rs` using the
+     same `fetch_files`→fake HTTP server pattern as `tests/smart.rs` `download_rejects_bad_checksum`.
+   - **All block types produce spoken output:** ✗ gap — existing tests only check a subset.
+     Added `all_block_types_produce_spoken_output` covering heading, para-with-link, quote,
+     bullet, image (skipped), code (cue), table row with column headers.
+
+2. **Line 223 left unticked.** Per the tick rule: phoneme-duration → word-range mapping is
+   materially testable only on device, but the gap is documented in the PR body and
+   DECISIONS.md with full rationale.
+
+3. **No production code changed.** Only test fixtures, integration tests, and this file added.
+
+4. **New test fixture files:** `crates/feed/tests/fixtures/article-small.html` (realistic news
+   article with title, byline by meta[name=author], heading, code block, image, link),
+   `article-with-table.html` (benchmark results with an HTML table).
+
+5. **Test gate:** `cargo test -p tang-feed -j 4` green.
+
 ## 2026-12-09 — Phase 16 settings item closed with the missing licence note (radar-rainviewer-note)
 - The ROADMAP item bundled three things: ⋮ menu, key fields + submit, and a RainViewer
   non-commercial licence note. Inspection showed the first two already shipped on main
