@@ -72,10 +72,23 @@ fn key_d(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z > 1.5) { continue; }            // glass (command bar) isn't raised
+        if (b.z > 1.5) { continue; }            // glass (command bar, dock) isn't raised
         d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
     }
     return d;
+}
+
+// The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
+fn dock_d(p: vec2<f32>) -> vec4<f32> {
+    var r = vec4(1e9, 0.0, 0.0, 0.0);
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        if (b.z < 2.5) { continue; }
+        let d = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
+        if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
+    }
+    return r;
 }
 
 // Direction to the room's (overhead) light, screen axes with y down. Shadows
@@ -205,6 +218,47 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
         col = col * (1.0 - f.a) + f.rgb;
     }
+    // The liquid-glass dock (the design's Dock (glass)): a soft drop shadow
+    // under it, then a frosted pill that bends what's behind it at its edges,
+    // a white inner glow, and a white rim brightest on the side facing the light.
+    let dd = dock_d(p);
+    if (dd.x < 1e8) {
+        let sc = u.shadow / 8.0;                       // px per dp
+        let gd = dd.x;
+        if (gd > 0.0) {
+            let sdo = dock_d(p - vec2(0.0, 14.0 * sc)).x;
+            let s = 1.0 / (1.0 + exp(sdo * 1.7 / (14.0 * sc)));
+            col = col * (1.0 - 0.19 * s);
+        } else {
+            let i = u32(dd.y);
+            let a = shapes[2u * i];
+            let ctr = (a.xy + a.zw) * 0.5;
+            let hs = (a.zw - a.xy) * 0.5;
+            let rr = shapes[2u * i + 1u].x;
+            let ee = 1.0;
+            let gg = vec2(sd_round_rect(p + vec2(ee, 0.0), ctr, hs, rr) - sd_round_rect(p - vec2(ee, 0.0), ctr, hs, rr),
+                          sd_round_rect(p + vec2(0.0, ee), ctr, hs, rr) - sd_round_rect(p - vec2(0.0, ee), ctr, hs, rr));
+            let outn = gg / max(length(gg), 1e-5);
+            // Refraction: strongest at the rim (depth 34 in the mock), none in the middle.
+            let edge = 1.0 - smoothstep(0.0, 22.0 * sc, -gd);
+            let q = p - outn * edge * edge * 34.0 * sc;
+            // Frost: a small blur of what's behind.
+            let fr = 4.0 * sc;
+            var g0 = vec3(0.0);
+            g0 += wall_at(q + vec2(fr, 0.0)); g0 += wall_at(q - vec2(fr, 0.0));
+            g0 += wall_at(q + vec2(0.0, fr)); g0 += wall_at(q - vec2(0.0, fr));
+            g0 += wall_at(q) * 2.0;
+            var gc = g0 / 6.0;
+            gc = mix(gc, vec3(1.0), 0.2);                       // white 20% tint
+            gc = mix(gc, vec3(1.0), 0.33 * (1.0 - smoothstep(0.0, 18.0 * sc, -gd)));   // inner glow
+            // Rim: 2 dp, white, brightest facing the light, faint opposite, lifted again behind.
+            let face = dot(outn, tw);
+            let ra = mix(0.06, 0.94, clamp(face, 0.0, 1.0)) + 0.32 * clamp(-face, 0.0, 1.0);
+            let rim = 1.0 - smoothstep(1.0 * sc, 2.0 * sc, -gd);
+            gc = mix(gc, vec3(1.0), rim * ra);
+            col = gc;
+        }
+    }
     // Alpha 0 marks paper: the UI fills alpha in, and the light passes use it.
     return vec4(clamp(col, vec3(0.0), vec3(1.0)), 0.0);
 }
@@ -231,6 +285,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let ci = (a.xy + a.zw) * 0.5;
         let hi = (a.zw - a.xy) * 0.5;
         let di = sd_round_rect(p, ci, hi, b.x);
+        if (b.z > 2.5) { continue; }           // the dock body is lit in the paper pass
         if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
     }
     // Only the known shapes for now; text and other UI are left unlit.

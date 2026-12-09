@@ -133,7 +133,7 @@ fn light_up() -> [f32; 3] {
     *tang_android_bridge::events::TILT.lock().unwrap()
 }
 
-pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
@@ -159,6 +159,8 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
     let shapes = under.iter().chain(over).filter_map(|n| {
         let [x, y, w, h] = n.rect;
         let face = n.key.starts_with("folder-face/");
+        // Dock icons sit on the glass, not raised.
+        if let Some([dx, dy, dw, dh]) = dock { let (cx, cy) = (x + w * 0.5, y + h * 0.5); if cx > dx && cx < dx + dw && cy > dy && cy < dy + dh { return None; } }
         if n.key.starts_with("folder/") { return None; }
         if (36.0..=72.0).contains(&w) && (w - h).abs() < 3.0 {
             // The key is padded past the icon, so its ridge stands clear of the
@@ -173,6 +175,14 @@ pub fn update(under: &[Node], over: &[Node], s: f32, bg: tang_theme::Rgb, _vw: f
             // The command bar: glass, not raised.
             Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Glass })
         } else { None }
-    }).collect();
+    }).collect::<Vec<_>>();
+    // The liquid-glass dock: a pill inset like the mock (12 dp sides), radius
+    // half its height up to 39 dp.
+    let mut shapes = shapes;
+    if let Some([x, y, w, h]) = dock {
+        let (x0, x1) = (x + 12.0, x + w - 12.0);
+        let (y0, y1) = (y + 4.0, y + h - 2.0);
+        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(((y1 - y0) * 0.5).min(39.0)), height: 0.0, finish: Finish::Dock });
+    }
     set_shapes(shapes)
 }

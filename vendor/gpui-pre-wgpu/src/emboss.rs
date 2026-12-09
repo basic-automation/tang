@@ -24,6 +24,9 @@ pub enum Finish {
     Gloss,
     /// Glass (dock, command bar): sharper and brighter still.
     Glass,
+    /// The liquid-glass dock body: frosted, refracting pill drawn in the paper
+    /// pass (the dock's icons sit on it).
+    Dock,
 }
 
 /// Look of the sheet; px values are device pixels.
@@ -208,7 +211,7 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 8);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0 }, 0.0]); }
+        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0 }, 0.0]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);

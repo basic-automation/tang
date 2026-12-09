@@ -825,6 +825,8 @@ struct LauncherView {
     folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     /// Folder faces painted last frame (taken each frame for the v2 paper shader).
     folder_faces_painted: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    /// The dock's box painted last frame (the v2 glass dock).
+    dock_painted: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
@@ -1238,6 +1240,7 @@ impl LauncherView {
             folder_motion: None,
             folder_faces: Default::default(),
             folder_faces_painted: Default::default(),
+            dock_painted: Default::default(),
             folder_rename: None,
             folder_rename_sel: false,
             folder_menu: None,
@@ -3156,11 +3159,13 @@ impl LauncherView {
                 });
                 let grow = icon * (puff - 1.0) / 2.0;
                 // Live face bounds: the card grows out of this box.
+                // Grid folders are raised like icons; dock folders sit on the glass.
+                let in_dock = matches!(from, lay::Source::Dock(_));
                 let faces = (self.folder_faces.clone(), fid.to_string(), self.folder_faces_painted.clone());
                 div().relative().size(px(icon)).flex_none()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
                         faces.0.borrow_mut().insert(faces.1.clone(), b);
-                        faces.2.borrow_mut().push(b);
+                        if !in_dock { faces.2.borrow_mut().push(b); }
                     }).absolute().inset_0())
                     .child(
                         // Folder shapes match icon shapes: a 2 px outline in
@@ -3976,7 +3981,8 @@ impl LauncherView {
             }
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
-        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
+        let dock_seen = self.dock_painted.clone();
+        let mut dock_el = div().relative().child(canvas(|_, _, _| {}, move |b, _, _, _| dock_seen.set(Some(b))).absolute().inset_0()).flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
         // The dock is a small grid: every item keeps its slot (Launcher3 hotseat).
         // Its moves FLIP like home's; rows are fed top-down (visual order).
         let (dipr, drows) = (dock.icons_per_row.max(1), dock.rows.max(1));
@@ -11477,10 +11483,11 @@ impl Render for LauncherView {
             // Folders: their a11y node is the whole cell, so hand the shader
             // each painted folder's face box instead.
             let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
+            let dock_b = self.dock_painted.take().filter(|_| !covered);
             for (id, b) in painted.iter().enumerate().filter(|_| !covered) {
                 u.push(tang_core::a11y::Node { key: format!("folder-face/{id}"), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
             }
-            if emboss_proto::update(&u, &o, window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), window.scale_factor(), self.themes.active().bg(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
