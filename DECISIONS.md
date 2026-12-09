@@ -352,6 +352,41 @@ to pure black/white, which always pass. The test verifies every permutation.
 
 **No new dependencies added.**
 
+## 2026-12-08 — F-Droid fit audit (`roadmap/fdroid-fit-audit`)
+
+1. **ROADMAP Phase 17 box left unticked.** A static audit alone cannot verify
+   reproducibility; the container build (`scripts/release.sh --unsigned`) was not
+   runnable on this host (Docker not available). The box records what remains:
+   container build → APK hash match, F-Droid CI pipeline, and the three-month
+   inclusion policy clock (eligible ~2027-02-23).
+
+2. **Phase 9 (The Lowdown, ranked) skipped per ground rules.** The brief says
+   "device-check the real smart-topics-v1 release download on the 10a" is a
+   prerequisite gate before Phase 9 work starts, and device legs are user-owned.
+   No Phase 9 code was touched.
+
+3. **tang-mobile-shim license missing.** The crate `crates/desktop/shim` has no
+   `license` field in its Cargo.toml. It is desktop-only and never ships in the
+   APK, so it is not an F-Droid blocker, but it should be added for correctness.
+   Decision: document it in the audit but do not fix it in this slice (docs-only;
+   another loop owns crates/app code).
+
+4. **ONNX Runtime build path for F-Droid.** `scripts/run.sh` when run as
+   `--unsigned-apk` without `TANG_ORT_SO` calls `scripts/build-onnxruntime.sh`,
+   which downloads the Debian source package by SHA-256 and builds from source.
+   This is correct for F-Droid. The `ort` crate's Android target uses
+   `load-dynamic` (no build-time download); the desktop-only `download-binaries`
+   feature is irrelevant. Decision: confirm the F-Droid recipe in
+   `fdroid/dev.physics515.tang.yml` matches — it does not call
+   `build-onnxruntime.sh` explicitly, but `run.sh --unsigned-apk` handles it
+   when `TANG_ORT_SO` is unset. This is fragile but correct; document the
+   implicit dependency in the audit.
+
+5. **CDLA-Permissive-2.0 for webpki root certs.** `webpki-root-certs` and
+   `webpki-roots` use CDLA-Permissive-2.0, which is not OSI-approved but is
+   accepted by F-Droid as a data license for certificate bundles. Decision:
+   no change needed.
+
 ## 2026-12-08 — user handles all PR merges
 User: "don't merge any prs yourself ill handle the mereges". The buildout loop still reviews (goldfish-reviewer) and pushes resolution commits to PR branches, but no agent merges. PRs are left open for the user. Note: PR #29 (roadmap/radar-tile-motions) had a ROADMAP.md conflict with merged PR #28 at this point; review verdict was OK.
 
