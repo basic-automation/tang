@@ -261,3 +261,30 @@ entry are the starting point.
 ### Needs human
 - Connect the Pixel 10a (`adb devices`) so the Phase 9 device-check gate and the
   on-device regression legs can run.
+
+## 2026-12-08 — Palette export: `KeyboardPalette` with WCAG AA pairs (`roadmap/palette-export`)
+
+Implemented Phase 15's first two ROADMAP items inside `crates/palette/` only.
+
+**Exported type:** `KeyboardPalette` struct (background, key_cap, key_label,
+key_cap_accent, key_label_accent), built from an existing `Palette` via
+`from_palette()` (also `From<Palette>` convenience). `key_pairs()` returns two
+`(name, label, surface)` pairs:
+- `"regular"`: key_cap = lighter_background, key_label = foreground (already AA-checked)
+- `"accent"`: key_cap_accent = accent, key_label chosen via repair fallback
+  chain (foreground → bright_foreground → dark_foreground → black → white)
+
+**Key-cap derivation:** No distinct "key cap" role existed in the palette. The
+regular key-cap surface reuses `lighter_background` (the surface colour used for
+cards and the search box, which generate_report already ensures clears 4.5:1 with
+foreground). The accent key-cap surface reuses `accent` (the accent colour).
+Judgement call: lighter_background is the lightest opaque surface colour — it reads
+as a physical key cap against the overall background. A hypothetical lighter surface
+would not contrast enough with labels.
+
+**Accent-label repair:** In dark mode, `bright_foreground` (L≈0.94) fails WCAG AA
+against `accent` (L≈0.75–0.95, depending on wallpaper). The `from_palette()`
+constructor tries all palette label colours in preference order before falling back
+to pure black/white, which always pass. The test verifies every permutation.
+
+**No new dependencies added.**

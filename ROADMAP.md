@@ -332,7 +332,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI. — 2026-12-08 docs: docs/keyboards.md
 
 **Build**
-- [ ] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it.
+- [x] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it. — 2026-12-08 desktop: `KeyboardPalette` (background, key_cap, key_label, key_cap_accent, key_label_accent) derived from `Palette` via `from_palette()` with accent-label repair fallback chain (foreground→bright_foreground→dark_foreground→black→white); `key_pairs()` returns the two labelled pairs for drivers and WCAG tests. All 25 lib tests + 2 cli + 2 corpus green, clippy zero new warnings.
 - [ ] One driver per supported keyboard, behind a trait:
   - detect it installed and the default IME;
   - push the palette;
@@ -341,7 +341,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Settings › Theme: a "Theme my keyboard" switch with its own row per detected keyboard, showing supported, guided or not supported. Off by default until the user opts in, and asked once, since it writes to another app.
 
 **Tests**
-- [ ] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark.
+- [x] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark. — 2026-12-08 desktop: `keyboard_palette_key_pairs_reach_wcag_aa_for_all_presets` asserts >= 4.5 for both (regular, accent) pairs across 12 hues × 3 chromas × 2 modes = 72 combinations; repair fallback ensures no pair fails.
 - [ ] Device: for each supported keyboard on the 10a:
   - switching workspaces re-themes the keyboard within a second;
   - the default IME is never changed;
