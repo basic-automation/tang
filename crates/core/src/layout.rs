@@ -1919,14 +1919,18 @@ pub fn grid_gap(cols: u32) -> f32 {
     if cols <= 6 { 10.0 } else { 6.0 }
 }
 
-/// Home icon = cell width − gap, clamped 24–48 dp, snapped to the size rule.
+/// Home icon: the design's proportion (v2, user 2026-12-09) — the raised
+/// key (icon + 6 dp pad each side) fills ~71% of the cell (60 dp keys on an
+/// 84 dp pitch), so fewer columns give larger icons (and fewer rows).
+/// Never wider than the cell minus the gap; even dp; 24–96 dp.
 pub fn grid_icon(cell_w: f32) -> f32 {
-    snap_size((cell_w - 6.0).clamp(24.0, 48.0))
+    grid_icon_for(cell_w, 4)
 }
 
 /// Home icon for `cols` columns (column-dependent gap).
 pub fn grid_icon_for(cell_w: f32, cols: u32) -> f32 {
-    snap_size((cell_w - grid_gap(cols)).clamp(24.0, 48.0))
+    let v = (cell_w * 0.714 - 12.0).min(cell_w - grid_gap(cols)).clamp(24.0, 96.0);
+    (v / 2.0).floor() * 2.0
 }
 
 /// Dock icon = clamp(slot − 8, 24, 48) dp, snapped to the size rule.
@@ -2625,10 +2629,12 @@ mod tests {
 
     #[test]
     fn icon_sizes_clamp() {
-        assert_eq!(grid_icon(100.0), 48.0);
+        // Design proportion: key (icon + 12) ≈ 71% of the cell.
+        assert_eq!(grid_icon(84.0), 46.0);
+        assert_eq!(grid_icon(100.0), 58.0);
+        assert_eq!(grid_icon(130.0), 80.0);
         assert_eq!(grid_icon(20.0), 24.0);
-        assert_eq!(grid_icon(40.0), 34.0);
-        assert_eq!(grid_icon(45.0), 36.0);
+        assert_eq!(grid_icon(45.0), 24.0);
         assert_eq!(dock_icon(80.0), 48.0);
         assert_eq!(dock_icon(10.0), 24.0);
         for n in [2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64] {
