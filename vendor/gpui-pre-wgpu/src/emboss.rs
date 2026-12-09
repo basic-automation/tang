@@ -36,6 +36,8 @@ pub enum Finish {
     Card,
     /// A region whose UI (text) takes the room's light (the wordmark).
     Lit,
+    /// Floating glass drawn over the UI (the open folder's name pill).
+    Float,
 }
 
 /// Look of the sheet; px values are device pixels.
@@ -106,6 +108,15 @@ pub fn set_shapes(shapes: Vec<Shape>) -> bool {
 /// Home-page pan of the wallpaper (Android's wallpaper x offset, 0..1):
 /// Tang's own copy scrolls like the system wallpaper under it.
 static PAN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000);
+/// The border colour (h, s, l) of the marker quad an open folder paints: the
+/// renderer draws the floating glass there, over a copy of the frame so far.
+pub const FLOAT_MARK: [f32; 3] = [0.314159, 0.271828, 0.161803];
+
+/// The renderer can draw floating glass (its surface allows the frame copy).
+static FLOAT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn float_ok() -> bool { FLOAT_OK.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn set_float_ok(v: bool) { FLOAT_OK.store(v, std::sync::atomic::Ordering::Relaxed) }
+
 pub fn set_pan(x: f32) { PAN.store(x.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
 pub fn set_look(look: Look) {
@@ -129,6 +140,10 @@ pub(crate) struct Gpu {
     shapes: wgpu::Buffer,
     sampler: wgpu::Sampler,
     tex: Option<(u64, wgpu::Texture, wgpu::BindGroup)>,
+    float: wgpu::RenderPipeline,
+    float_shadow: wgpu::RenderPipeline,
+    snap_layout: wgpu::BindGroupLayout,
+    snap: Option<((u32, u32), wgpu::Texture, wgpu::BindGroup)>,
 }
 
 impl Gpu {
@@ -188,12 +203,45 @@ impl Gpu {
         let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
         let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
         let fix = mk("emboss-fix", "fs_fix", None, wgpu::ColorWrites::ALPHA);
+        let snap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("emboss-snap"),
+            entries: &[entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })],
+        });
+        let pl2 = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss-float"), bind_group_layouts: &[Some(&layout), Some(&snap_layout)], immediate_size: 0 });
+        let mk2 = |label: &str, entry: &str, blend: Option<wgpu::BlendState>, mask: wgpu::ColorWrites| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pl2),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: mask })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        // Glass over the copy: colour by coverage; alpha set to 0 under the
+        // glass so the lustre pass gives it the glass glare (like the dock).
+        let over = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+        });
+        let float = mk2("emboss-float", "fs_float", over, wgpu::ColorWrites::ALL);
+        let shade = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        });
+        let float_shadow = mk2("emboss-float-shadow", "fs_float_shadow", shade, wgpu::ColorWrites::COLOR);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 144, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None }
+        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -227,7 +275,7 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 8);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0 }, 0.0]); }
+        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, 0.0]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
@@ -246,6 +294,36 @@ impl Gpu {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// A texture to copy the frame into for the floating glass (made on size change).
+    pub(crate) fn snap_target(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> &wgpu::Texture {
+        if self.snap.as_ref().map(|s| s.0) != Some(size) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("emboss-snap"), size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("emboss-snap"), layout: &self.snap_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+            });
+            self.snap = Some((size, tex, bg));
+        }
+        &self.snap.as_ref().unwrap().1
+    }
+
+    pub(crate) fn snap_tex(&self) -> Option<&wgpu::Texture> { self.snap.as_ref().map(|s| &s.1) }
+
+    /// The floating glass over the copied frame (after `snap_target` was filled).
+    pub(crate) fn draw_float(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let (Some((_, _, bg)), Some((_, _, sbg))) = (self.tex.as_ref(), self.snap.as_ref()) else { return };
+        pass.set_bind_group(0, bg, &[]);
+        pass.set_bind_group(1, sbg, &[]);
+        pass.set_pipeline(&self.float_shadow);
+        pass.draw(0..3, 0..1);
+        pass.set_pipeline(&self.float);
         pass.draw(0..3, 0..1);
     }
 

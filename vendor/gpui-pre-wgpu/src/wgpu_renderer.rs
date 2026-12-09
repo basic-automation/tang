@@ -420,6 +420,11 @@ impl WgpuRenderer {
 
         #[allow(unused_mut)]
         let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        // Tang: the open folder's floating glass copies the frame mid-draw.
+        if surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        crate::emboss::set_float_ok(usage.contains(wgpu::TextureUsages::COPY_SRC));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if crate::frame_capture::enabled() && surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
             usage |= wgpu::TextureUsages::COPY_SRC;
@@ -1457,7 +1462,7 @@ impl WgpuRenderer {
             );
         }
 
-        if let Err(error) = self.record_frame(scene, &frame_view) {
+        if let Err(error) = self.record_frame(scene, &frame_view, &frame.texture) {
             log::error!("{error:#}");
             self.resources().queue.submit(std::iter::empty());
             return false;
@@ -1509,7 +1514,7 @@ impl WgpuRenderer {
         sink(w, h, out);
     }
 
-    fn record_frame(&mut self, scene: &Scene, frame_view: &wgpu::TextureView) -> Result<()> {
+    fn record_frame(&mut self, scene: &Scene, frame_view: &wgpu::TextureView, frame_tex: &wgpu::Texture) -> Result<()> {
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -1530,6 +1535,15 @@ impl WgpuRenderer {
         let format = self.surface_config.format;
         let viewport = (self.surface_config.width, self.surface_config.height);
         let sheet = self.emboss.get_or_insert_with(|| crate::emboss::Gpu::new(&dev, format)).prepare(&dev, &queue, viewport);
+        // Tang: the open folder's marker quad (see emboss::FLOAT_MARK).
+        let mark = if sheet && crate::emboss::float_ok() {
+            let [h, s, l] = crate::emboss::FLOAT_MARK;
+            scene.quads.iter().position(|q| (q.border_color.h - h).abs() < 1e-4 && (q.border_color.s - s).abs() < 1e-4 && (q.border_color.l - l).abs() < 1e-4)
+        } else { None };
+        if mark.is_some() {
+            let e = self.emboss.as_mut().unwrap();
+            e.snap_target(&dev, format, viewport);
+        }
         let mut encoder =
             self.resources()
                 .device
@@ -1556,6 +1570,31 @@ impl WgpuRenderer {
             if sheet { if let Some(e) = self.emboss.as_ref() { e.draw(&mut pass) } }
             for batch in scene.batches() {
                 match batch {
+                    PrimitiveBatch::Quads(range) if mark.is_some_and(|m| range.contains(&m)) => {
+                        let m = mark.unwrap();
+                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);
+                        // Copy what's drawn so far, then lay the glass over it.
+                        drop(pass);
+                        let size = wgpu::Extent3d { width: viewport.0, height: viewport.1, depth_or_array_layers: 1 };
+                        if let Some(e) = self.emboss.as_ref() {
+                            if let Some(dst) = e.snap_tex() {
+                                encoder.copy_texture_to_texture(frame_tex.as_image_copy(), dst.as_image_copy(), size);
+                            }
+                        }
+                        pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("main_pass_float"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: frame_view,
+                                resolve_target: None,
+                                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            ..Default::default()
+                        });
+                        if let Some(e) = self.emboss.as_ref() { e.draw_float(&mut pass) }
+                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(m + 1..range.end), &mut pass);
+                    }
                     PrimitiveBatch::Quads(range) => self.draw_instances(
                         &instance_bindings.quads,
                         &self.resources().pipelines.quads,

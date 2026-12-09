@@ -255,7 +255,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     }
     let shapes = under.iter().chain(over).filter(|n| !n.key.starts_with("tile/") || best.get(n.key.as_str()).is_some_and(|&b| n.rect[2] <= b + 0.5))
         // Under an open folder's glass the home keys go (the icons fade there too).
-        .filter(|n| n.key == "cmd" || palette_cover(lobes, n.rect[0] + n.rect[2] * 0.5, n.rect[1] + n.rect[3] * 0.5) < 0.5)
+        .filter(|n| gpui_wgpu::emboss::float_ok() || n.key == "cmd" || palette_cover(lobes, n.rect[0] + n.rect[2] * 0.5, n.rect[1] + n.rect[3] * 0.5) < 0.5)
         .filter_map(|n| {
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
@@ -306,7 +306,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // field = mid angle (0 up, clockwise), height = half span (radians).
     // The folder's name chip: a glass pill merged into the palette.
     if let Some([x, y, w, h]) = label {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Dock });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: if gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock } });
     }
     for &[x, y, r, th, mid, half] in lobes {
         shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe });

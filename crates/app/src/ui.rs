@@ -4265,7 +4265,7 @@ impl LauncherView {
     /// How far (0..1) the open folder's glass covers the point (x, y), window
     /// dp: 1 inside an arc band (with an icon's margin), 0 away from it.
     fn under_palette(&self, x: f32, y: f32) -> f32 {
-        if self.folder_open.is_none() { return 0.0 }
+        if self.folder_open.is_none() || (tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) && gpui_wgpu::emboss::float_ok()) { return 0.0 }
         emboss_proto::palette_cover(&self.palette_lobes.borrow(), x, y)
     }
 
@@ -12524,6 +12524,12 @@ impl Render for LauncherView {
             .children(ov_icon_picker)
             .children(ov_widget_picker)
             .children(ov_pin)
+            // Paper look: the folder's glass is drawn here, over everything
+            // before it (the renderer copies the frame at this marker).
+            .when(self.folder_motion.is_some() && tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) && gpui_wgpu::emboss::float_ok(), |d| {
+                let [h, s, l] = gpui_wgpu::emboss::FLOAT_MARK;
+                d.child(div().absolute().left_0().top_0().size(px(1.0)).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+            })
             .children(self.folder_ring_view(vw, vh, top, bottom, cx))
             .children(ov_folder_menu)
             .children(ov_folder_remove)

@@ -100,8 +100,8 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (b.z < 2.5 || b.z > 4.5) { continue; }
-        if (b.z > 3.5) {
+        if ((b.z < 2.5 || b.z > 4.5) && abs(b.z - 8.0) > 0.5) { continue; }
+        if (b.z > 3.5 && b.z < 4.5) {
             // Arc band around centre a.xy: radius a.z, half thickness a.w,
             // mid angle b.x (0 up, clockwise), half span b.y; round ends.
             let q = p - a.xy;
@@ -477,4 +477,91 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 // Opaque sheet: alpha back to 1 after the light passes have read it.
 @fragment fn fs_fix(v: VO) -> @location(0) vec4<f32> {
     return vec4(0.0, 0.0, 0.0, 1.0);
+}
+
+// ---- Floating glass (the open folder): drawn mid-frame over a copy of what
+// was drawn so far, so the home icons and keys under it bend through it. ----
+@group(1) @binding(0) var snap: texture_2d<f32>;
+
+fn snap_at(p: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(snap, smp, clamp(p, vec2(0.5), u.viewport - 0.5) / u.viewport, 0.0).rgb;
+}
+
+// The palette's arcs (smooth-merged) and the name pill (finish 8).
+fn float_d(p: vec2<f32>) -> f32 {
+    var blob = 1e9;
+    var pill = 1e9;
+    let k = u.shadow * 3.0;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        if (abs(b.z - 8.0) < 0.5) {
+            pill = min(pill, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+            continue;
+        }
+        if (abs(b.z - 4.0) > 0.5) { continue; }
+        let q = p - a.xy;
+        let ang = atan2(q.x, -q.y);
+        var dphi = ang - b.x;
+        dphi = dphi - 6.2831853 * floor((dphi + 3.14159265) / 6.2831853);
+        var d = abs(length(q) - a.z) - a.w;
+        if (abs(dphi) > b.y) {
+            let e = b.x + sign(dphi) * b.y;
+            d = length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
+        }
+        if (blob > 1e8) { blob = d; } else {
+            let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
+            blob = mix(blob, d, h) - k * h * (1.0 - h);
+        }
+    }
+    return min(blob, pill);
+}
+
+@fragment fn fs_float(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    let gd = float_d(p);
+    let sc = u.shadow / 8.0;
+    let l = key_light();
+    let lxy = length(l.xy);
+    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
+    if (gd > 0.5) { discard; }
+    let gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
+                  float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
+    let outn = grad_n(gg);
+    // glass_body with the frame copy in place of the wallpaper.
+    let edge = 1.0 - smoothstep(0.0, 24.0 * sc, -gd);
+    let bend = edge * edge * 44.0 * sc;
+    let q = p - outn * bend + outn * gd * 0.06;
+    let dsp = outn * edge * edge * 3.5 * sc;
+    let fr = 1.0 * sc;
+    var gc = vec3(snap_at(q - dsp).r, snap_at(q).g, snap_at(q + dsp).b) * 2.0;
+    gc += snap_at(q + vec2(fr, 0.0)); gc += snap_at(q - vec2(fr, 0.0));
+    gc += snap_at(q + vec2(0.0, fr)); gc += snap_at(q - vec2(0.0, fr));
+    gc = gc / 6.0;
+    gc = mix(gc, u.tint.rgb, max(u.tint.a, 0.0));
+    let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
+    gc = gc * (1.0 - 0.07 * thick);
+    let face = dot(outn, tw);
+    let rim = 1.0 - smoothstep(0.6 * sc, 2.2 * sc, -gd);
+    let lit = pow(clamp(face, 0.0, 1.0), 2.0) * 0.95 + pow(clamp(-face, 0.0, 1.0), 2.0) * 0.6 + 0.12;
+    gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
+    let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
+    gc = mix(gc, vec3(1.0), glint * 0.25);
+    // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
+    let cov = clamp(0.5 - gd, 0.0, 1.0);
+    return vec4(gc, cov);
+}
+
+// The floating glass's shadow pass: darken what's beneath by the shadow.
+@fragment fn fs_float_shadow(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    let sc = u.shadow / 8.0;
+    let l = key_light();
+    let lxy = length(l.xy);
+    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
+    if (float_d(p) < 0.0) { discard; }
+    let so = float_d(p + tw * 6.0 * sc - vec2(0.0, 6.0 * sc));
+    let s = 1.0 / (1.0 + exp(so * 1.7 / (10.0 * sc)));
+    if (s < 0.004) { discard; }
+    return vec4(0.0, 0.0, 0.0, s * 0.22);
 }
