@@ -28,6 +28,8 @@ restore)
   adb shell rm -f $ICS
   adb install -r "${2:?apk to reinstall}" | tail -1
   for f in "$B"/*.toml "$B"/emboss; do n=$(basename "$f"); adb exec-out run-as $PKG cat files/$n | cmp -s - "$f" && echo "$n same" || { adb push "$f" /data/local/tmp/$n >/dev/null; $A cp /data/local/tmp/$n files/$n; adb shell rm /data/local/tmp/$n; adb exec-out run-as $PKG cat files/$n | cmp -s - "$f" && echo "$n restored" || echo "$n STILL DIFFERS"; }; done
+  # Design's rule: emboss is always "paper" after a turn, whatever the backup says.
+  printf paper | adb shell "run-as $PKG sh -c 'cat > files/emboss'"; echo "emboss: $($A cat files/emboss)"
   adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
   adb shell appops get $PKG MANAGE_EXTERNAL_STORAGE ;;
 *) sed -n 2,7p "$0"; exit 2 ;;

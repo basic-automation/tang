@@ -18,5 +18,7 @@ echo "== Day sheet frames"; OUT=$FC REPS=6 scripts/frame-check.sh tap 400 375 | 
 $A rm -f files/lowdown-mutes.txt
 adb install -r "$BACK" | tail -1
 for f in "$B"/*.toml "$B"/emboss; do n=$(basename "$f"); adb exec-out run-as $PKG cat files/$n | cmp -s - "$f" && echo "$n same" || { echo "$n DIFF, restoring"; adb push "$f" /data/local/tmp/$n >/dev/null; $A cp /data/local/tmp/$n files/$n; adb shell rm /data/local/tmp/$n; }; done
+# Design's rule: emboss is always "paper" after a turn, whatever the backup says.
+printf paper | adb shell "run-as $PKG sh -c 'cat > files/emboss'"; echo "emboss: $($A cat files/emboss)"
 adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 adb shell appops get $PKG MANAGE_EXTERNAL_STORAGE
