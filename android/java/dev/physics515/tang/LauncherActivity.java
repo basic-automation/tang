@@ -147,6 +147,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     private final float[] grav = new float[3];
     private final float[] sent = new float[3];
     private long sentAt;
+    private float rollA;
     private void tiltOn(boolean on) {
         android.hardware.SensorManager sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
         if (sm == null) return;
@@ -161,17 +162,26 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 // Smooth (~0.15 s), then send only steps a highlight would show.
                 // Heavier smoothing (~0.4 s) so the glare glides; left/right tilt
                 // turns it half as far.
-                // Smoothed (~0.4 s); the roll's turn is damped on the native side.
+                // Smoothed (~0.4 s). Roll is eased as an angle, all the way
+                // round: the glare's turn trails the phone's (~1 s) by the
+                // shortest way, so it spins slowly and never snaps.
                 for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f - grav[i]) * 0.1f;
-                float d = Math.abs(grav[0] - sent[0]) + Math.abs(grav[1] - sent[1]) + Math.abs(grav[2] - sent[2]);
+                float m = (float) Math.hypot(grav[0], grav[1]);
+                float target = (float) Math.atan2(grav[0], grav[1]);
+                float dA = target - rollA;
+                while (dA > Math.PI) dA -= 2 * Math.PI;
+                while (dA < -Math.PI) dA += 2 * Math.PI;
+                rollA += dA * 0.04f;
+                float rx = m * (float) Math.sin(rollA), ry = m * (float) Math.cos(rollA);
+                float d = Math.abs(rx - sent[0]) + Math.abs(ry - sent[1]) + Math.abs(grav[2] - sent[2]);
                 // Each step re-renders the home UI: only steps a highlight shows
                 // (0.003), at most ~60 a second.
                 if (d < 0.003f) return;
                 long now = android.os.SystemClock.uptimeMillis();
                 if (now - sentAt < 16) return;
                 sentAt = now;
-                System.arraycopy(grav, 0, sent, 0, 3);
-                nativeTilt(grav[0], grav[1], grav[2]);
+                sent[0] = rx; sent[1] = ry; sent[2] = grav[2];
+                nativeTilt(rx, ry, grav[2]);
             }
             @Override public void onAccuracyChanged(android.hardware.Sensor s, int a) {}
         };
