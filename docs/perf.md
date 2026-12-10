@@ -19,6 +19,8 @@ Targets: RTF ≤ 0.33 (≥ 3× faster than speech) and first audio < 700 ms. **K
 
 **Playback (Tang voice, Schneier article, 52 chunks at 1.75×):** MediaSession, audio focus (`USAGE_MEDIA`/`CONTENT_TYPE_SPEECH`, GAIN) and the `ReadAloudService` foreground service are all up 1.6 s after the tap. `cmd media_session dispatch pause / play / play-pause` (the headset, Bluetooth and lock-screen path) → PAUSED / PLAYING / PAUSED. `input keyevent MEDIA_PAUSE` with Tang in the foreground did **not** pause: the activity takes the key before the session does. Screen off (`KEYCODE_SLEEP`, Dozing): playback continued for 3 min to the last chunk, then released focus and ended the session cleanly, with the process still alive. 10 min wasn't reached because the article ended.
 
+**Highlight (09:31, user unlocked the phone; DEV article, 28 chunks, Tang voice 1.75×):** the sentence band highlights the spoken sentence; the mini player shows "Readin' the thang · 3 of 28", 1.75x, the follow crosshair, close, and prev/play-pause/next. There's **no word-level highlight** on the Tang voice (Kokoro durations aren't wired to `word_times` yet). Frames weren't measured: `gfxinfo` doesn't see Tang's renderer (2 frames total), and the app logs no frame stats during reading.
+
 **Not measured:** RAM while speaking, battery per 10 min off USB (needs the phone unplugged), Piper (see DECISIONS 2026-12-10), the System voice end to end (the user's voice pref is the Tang voice; not changed), call interruption, headphones unplugged, word-highlight drift and frames at 1× and 2× (the phone was on the fingerprint lock screen after the screen-off test), TalkBack.
 
 ## Phase 7.5 — smart topics: embedding runtime bench on the 10a (2026-11-28)
