@@ -144,6 +144,12 @@ pub(crate) struct Gpu {
     shapes: wgpu::Buffer,
     sampler: wgpu::Sampler,
     tex: Option<(u64, wgpu::Texture, wgpu::BindGroup)>,
+    /// Distance fields (fa, fb) at the viewport size, and what they were drawn from.
+    field: Option<((u32, u32), wgpu::Texture, wgpu::Texture)>,
+    field_key: Vec<f32>,
+    field_dirty: bool,
+    field_pipe: wgpu::RenderPipeline,
+    field_bg: wgpu::BindGroup,
     float: wgpu::RenderPipeline,
     float_shadow: wgpu::RenderPipeline,
     snap_layout: wgpu::BindGroupLayout,
@@ -164,6 +170,8 @@ impl Gpu {
                 entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
                 entry(2, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -240,12 +248,40 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
         let float_shadow = mk2("emboss-float-shadow", "fs_float_shadow", shade, wgpu::ColorWrites::COLOR);
+        let field_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("emboss-field"),
+            entries: &[
+                entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+                entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
+            ],
+        });
+        let fpl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss-field"), bind_group_layouts: &[Some(&field_layout)], immediate_size: 0 });
+        let ft = Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL });
+        let field_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("emboss-field"),
+            layout: Some(&fpl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_field"), targets: &[ft.clone(), ft], compilation_options: Default::default() }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 160, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None }
+        let field_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("emboss-field"), layout: &field_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: shapes.as_entire_binding() },
+            ],
+        });
+        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_bg }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -256,7 +292,18 @@ impl Gpu {
         static BLANK: std::sync::OnceLock<(u32, u32, Arc<Vec<u8>>, u64)> = std::sync::OnceLock::new();
         let blank = BLANK.get_or_init(|| (1, 1, Arc::new(vec![255; 4]), 0));
         let Some((w, h, px, g0)) = st.wall.as_ref().or((st.look.paper.is_some() || st.look.grain_over).then_some(blank)) else { self.tex = None; return false };
-        if self.tex.as_ref().map(|t| t.0) != Some(*g0) {
+        let mut rebind = false;
+        if self.field.as_ref().map(|f| f.0) != Some(viewport) {
+            let mk = |label| device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label), size: wgpu::Extent3d { width: viewport.0.max(1), height: viewport.1.max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+            });
+            self.field = Some((viewport, mk("emboss-fa"), mk("emboss-fb")));
+            self.field_dirty = true;
+            rebind = true;
+        }
+        if rebind || self.tex.as_ref().map(|t| t.0) != Some(*g0) {
             let size = wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 };
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("emboss-wall"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -266,6 +313,8 @@ impl Gpu {
                 wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 px, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(*h) }, size);
             let view = tex.create_view(&Default::default());
+            let f = self.field.as_ref().unwrap();
+            let (fav, fbv) = (f.1.create_view(&Default::default()), f.2.create_view(&Default::default()));
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("emboss"), layout: &self.layout,
                 entries: &[
@@ -273,6 +322,8 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 1, resource: self.shapes.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&fav) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&fbv) },
                 ],
             });
             self.tex = Some((*g0, tex, bg));
@@ -282,6 +333,10 @@ impl Gpu {
         for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, pack_corners(sh.corners)]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
+        // The fields depend on the shapes, their count and the floating-glass flag.
+        let mut key = data.clone();
+        key.push(if float_ok() { 1.0 } else { 0.0 });
+        if key != self.field_key { self.field_key = key; self.field_dirty = true; }
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
@@ -292,6 +347,20 @@ impl Gpu {
             l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
+    }
+
+    /// Redraw the distance fields if the shapes changed (before the main pass).
+    pub(crate) fn draw_field(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if !self.field_dirty { return }
+        let Some((_, fa, fb)) = self.field.as_ref() else { return };
+        let (av, bv) = (fa.create_view(&Default::default()), fb.create_view(&Default::default()));
+        let att = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, depth_slice: None });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("emboss-field"), color_attachments: &[att(&av), att(&bv)], ..Default::default() });
+        pass.set_pipeline(&self.field_pipe);
+        pass.set_bind_group(0, &self.field_bg, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        self.field_dirty = false;
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {

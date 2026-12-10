@@ -27,6 +27,34 @@ struct U {
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
 @group(0) @binding(2) var wall: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
+// Distance fields, recomputed only when the shapes change (fs_field):
+// fa = (key_d, key_hard, dock_d, panel_d), fb = (command bar, card, card+lit, -).
+@group(0) @binding(4) var fa: texture_2d<f32>;
+@group(0) @binding(5) var fb: texture_2d<f32>;
+
+fn fld_a(p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
+fn fld_b(p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
+fn key_d(p: vec2<f32>) -> f32 { return fld_a(p).x; }
+fn key_hard(p: vec2<f32>) -> f32 { return fld_a(p).y; }
+fn dock_d(p: vec2<f32>) -> vec4<f32> { return vec4(fld_a(p).z, 0.0, 0.0, 0.0); }
+fn panel_d(p: vec2<f32>) -> f32 { return fld_a(p).w; }
+fn finish_d(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
+    let b = fld_b(p);
+    if (lo < 2.0) { return b.x; }
+    if (hi < 7.0) { return b.y; }
+    return b.z;
+}
+const FAR: f32 = 6.0e4;
+
+struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
+// Written into Rgba16Float targets: clamp so "no shape" (1e9) stays finite.
+@fragment fn fs_field(v: VO) -> FieldOut {
+    let p = v.pos.xy;
+    let c = vec4(FAR);
+    let a = min(vec4(key_d_slow(p), key_hard_slow(p), dock_d_slow(p).x, panel_d_slow(p)), c);
+    let b = min(vec4(finish_d_slow(p, 1.5, 2.5), finish_d_slow(p, 5.5, 6.5), finish_d_slow(p, 5.5, 7.5), 0.0), c);
+    return FieldOut(a, b);
+}
 
 struct VO { @builtin(position) pos: vec4<f32> };
 
@@ -68,7 +96,7 @@ fn height(p: vec2<f32>) -> f32 {
     // so the warp bends where they do: a ~6 dp shoulder up to the rim, then
     // the cup dipping 30% within the rim band and flat across the middle.
     let d = key_d(p);
-    if (d > 1e8) { return 0.0; }
+    if (d > 5.0e4) { return 0.0; }
     if (d > 0.0) {
         let m = clamp(1.0 - d / (u.shadow * 1.5), 0.0, 1.0);
         return m * m * (3.0 - 2.0 * m);
@@ -79,7 +107,7 @@ fn height(p: vec2<f32>) -> f32 {
 
 // Signed distance to the nearest key (negative inside one).
 // Hard (plain min) distance to the nearest key: each tile on its own.
-fn key_hard(p: vec2<f32>) -> f32 {
+fn key_hard_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
@@ -90,7 +118,7 @@ fn key_hard(p: vec2<f32>) -> f32 {
     return d;
 }
 
-fn key_d(p: vec2<f32>) -> f32 {
+fn key_d_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
@@ -112,7 +140,7 @@ fn key_d(p: vec2<f32>) -> f32 {
 
 // The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
 // Lobes (finish 4) are circles merged with a smooth minimum into one blob.
-fn dock_d(p: vec2<f32>) -> vec4<f32> {
+fn dock_d_slow(p: vec2<f32>) -> vec4<f32> {
     var r = vec4(1e9, 0.0, 0.0, 0.0);
     var blob = 1e9;
     let k = u.shadow * 3.0;                    // ~24 dp of merging
@@ -150,7 +178,7 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
 }
 
 // Cards (flat-topped raised paper) and the command bar (pressed in).
-fn finish_d(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
+fn finish_d_slow(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
@@ -162,7 +190,7 @@ fn finish_d(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
 }
 
 // Floating glass panels (dock folders): hard union of their pills.
-fn panel_d(p: vec2<f32>) -> f32 {
+fn panel_d_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
@@ -388,7 +416,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // under it, then a frosted pill that bends what's behind it at its edges,
     // a white inner glow, and a white rim brightest on the side facing the light.
     let dd = dock_d(p);
-    if (dd.x < 1e8) {
+    if (dd.x < 5.0e4) {
         let sc = u.shadow / 8.0;                       // px per dp
         let gd = dd.x;
         if (gd > 0.0) {
@@ -406,7 +434,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // Dock folders: glass panels floating above the dock, casting a soft
     // shadow on it.
     let pd = panel_d(p);
-    if (pd < 1e8) {
+    if (pd < 5.0e4) {
         let sc = u.shadow / 8.0;
         if (pd > 0.0) {
             // Cast away from the light and down onto the dock (the panels float

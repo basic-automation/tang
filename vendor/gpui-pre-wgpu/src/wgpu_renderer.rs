@@ -1550,6 +1550,7 @@ impl WgpuRenderer {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("main_encoder"),
                 });
+        if sheet { if let Some(e) = self.emboss.as_mut() { e.draw_field(&mut encoder) } }
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

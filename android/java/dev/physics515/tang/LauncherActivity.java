@@ -146,6 +146,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     private android.hardware.SensorEventListener tilt;
     private final float[] grav = new float[3];
     private final float[] sent = new float[3];
+    private long sentAt;
     private void tiltOn(boolean on) {
         android.hardware.SensorManager sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
         if (sm == null) return;
@@ -160,7 +161,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 // Smooth (~0.15 s), then send only steps a highlight would show.
                 for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f - grav[i]) * 0.25f;
                 float d = Math.abs(grav[0] - sent[0]) + Math.abs(grav[1] - sent[1]) + Math.abs(grav[2] - sent[2]);
-                if (d < 0.004f) return;
+                // Each step re-renders the home UI: only steps a highlight shows
+                // (0.008), at most ~30 a second.
+                if (d < 0.008f) return;
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - sentAt < 33) return;
+                sentAt = now;
                 System.arraycopy(grav, 0, sent, 0, 3);
                 nativeTilt(grav[0], grav[1], grav[2]);
             }
