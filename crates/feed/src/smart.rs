@@ -13,7 +13,7 @@ pub use smart_core::Embedder;
 pub use smart_core::{batch, pool, DocKey, WordPiece};
 pub use smart_core::{dir, download_bytes, installed, model_file, ModelFile, FILES};
 pub use smart_core::{dot, Key, Topic};
-pub use smart_core::{download, download_from, fetch_files};
+pub use smart_core::{download, download_from, fetch_files, fetch_files_with, Https, Transport};
 pub use smart_core::{BATCH, DIM, MAX_TOKENS, PASS_LIMIT, RELEASE};
 
 // ===== Feed-specific items (use crate::store) =====

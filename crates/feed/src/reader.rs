@@ -139,6 +139,28 @@ pub(crate) fn content_slice(h: &str) -> &str {
     l.find("<body").map_or(h, |s| &h[s..])
 }
 
+/// The page's declared language: `<html lang="…">` (or `xml:lang`), trimmed; None if absent.
+pub fn html_lang(html: &str) -> Option<String> {
+    let lo = html.to_ascii_lowercase();
+    let i = lo.find("<html")?;
+    let tag = &html[i..i + lo[i..].find('>')?];
+    let tl = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(j) = tl[from..].find("lang=") {
+        let at = from + j;
+        let before = tl[..at].chars().last();
+        if matches!(before, Some(' ' | '\t' | '\n' | ':')) {
+            let v = &tag[at + 5..];
+            let (q, rest) = match v.chars().next()? { c @ ('"' | '\'') => (Some(c), &v[1..]), _ => (None, v) };
+            let end = rest.find(|c: char| q.map_or(c.is_whitespace() || c == '>', |q| c == q)).unwrap_or(rest.len());
+            let l = rest[..end].trim();
+            return (!l.is_empty()).then(|| l.to_string());
+        }
+        from = at + 5;
+    }
+    None
+}
+
 pub fn extract(base_url: &str, html: &str) -> Article {
     let title = { let l = html.to_ascii_lowercase(); l.find("<title").and_then(|s| { let a = l[s..].find('>')? + s + 1; let e = l[a..].find("</title>")? + a; Some(collapse(&decode(&html[a..e]))) }) };
     let hero = meta(html, "og:image").map(|u| resolve(base_url, &u));
