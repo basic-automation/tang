@@ -22,10 +22,10 @@ fn on_flag() -> bool {
 
 /// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
 /// The home background choices: (label, flag file contents).
-pub const BACKGROUNDS: [(&str, &str); 4] = [
+/// The paper always takes the theme's background in its light or dark mode
+/// (no fixed Tang Light / Tang Dark sheets).
+pub const BACKGROUNDS: [(&str, &str); 2] = [
     ("Photo", "grain"),
-    ("Tang Light", "paper #F5F2E8"),
-    ("Tang Dark", "paper #1F2518"),
     ("Theme colour", "paper"),
 ];
 
@@ -33,7 +33,7 @@ pub const BACKGROUNDS: [(&str, &str); 4] = [
 pub fn background() -> Option<usize> {
     let t = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok()?;
     let t = t.trim();
-    Some(BACKGROUNDS.iter().position(|(_, f)| f.eq_ignore_ascii_case(t)).unwrap_or(if t.starts_with("paper") { 3 } else { 0 }))
+    Some(BACKGROUNDS.iter().position(|(_, f)| f.eq_ignore_ascii_case(t)).unwrap_or(if t.starts_with("paper") { 1 } else { 0 }))
 }
 
 /// Switch the background to [`BACKGROUNDS`]`[i]` and reload the photo.
@@ -49,13 +49,6 @@ pub fn paper() -> bool {
     std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim().starts_with("paper"))
 }
 
-/// `paper #RRGGBB`: the sheet in that exact colour instead of the theme's.
-fn paper_colour() -> Option<[f32; 3]> {
-    let t = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok()?;
-    let h = t.trim().strip_prefix("paper")?.trim().strip_prefix('#')?;
-    let v = u32::from_str_radix(h.get(..6)?, 16).ok()?;
-    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8].map(|c| c as f32 / 255.0))
-}
 
 /// `files/emboss` says `grain`: the paper grain as a film over the wallpaper.
 fn grain() -> bool {
@@ -231,20 +224,15 @@ fn light_up() -> [f32; 3] {
 pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
-    let base = paper_colour().unwrap_or([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0));
+    let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
     let (dk, lt) = (shift_l(base, -GRAIN), shift_l(base, GRAIN));
     // Solid paper: text on home reads against the paper, not the hidden photo.
     if paper() {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
         tang_ui::set_wall_sample(Some(tang_theme::Rgb((q(base[0]) << 16) | (q(base[1]) << 8) | q(base[2]))));
     }
-    // Tang Light's background on a light theme, Tang Dark's on a dark one:
-    // the glass's tint and the photo wash.
-    let tang_bg = {
-        let dark = oklab_l([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0)) < 0.5;
-        let w = tang_theme::builtin(if dark { "tang-dark" } else { "tang-light" }).map_or(bg, |t| t.bg());
-        [w.r(), w.g(), w.b()].map(|c| c as f32 / 255.0)
-    };
+    // The theme's own background (its light or dark mode): the photo wash.
+    let tang_bg = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
     let _ = ink;
     set_look(Look {
         // Paper lifted, not a hard object: little bending (the grain stays the
@@ -264,8 +252,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         tint: [bg.r() as f32 / 255.0, bg.g() as f32 / 255.0, bg.b() as f32 / 255.0, match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
-        // Photo wallpapers wear a wash of the theme's background (Tang Light /
-        // Dark), so every background reads as printed on Tang's paper.
+        // Photo wallpapers wear a wash of the theme's background, so every background reads as printed on Tang's paper.
         wash: [tang_bg[0], tang_bg[1], tang_bg[2], 0.45],
     });
     tang_ui::PAPER_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -1,6 +1,6 @@
 # Tang v2 look — renders
 
-Rendered from the `v2.0-design` build on desktop (`TANG_EMBOSS=1 scripts/desktop.sh --headless`, look = `paper #F5F2E8`).
+Rendered from the `v2.0-design` build on desktop (`TANG_EMBOSS=1 scripts/desktop.sh --headless`, background = Theme colour (`paper`)).
 
 **Current** (match the implementation; re-render when the shader changes):
 - `shader-glass-dock-desktop.png`: home. Paper with grain, raised Lowdown card and icon cups, light glass dock and command bar tinted with the theme background, wordmark shadow cast by the tilt light.
