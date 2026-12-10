@@ -103,7 +103,13 @@ pub fn own_copy() -> (std::path::PathBuf, std::path::PathBuf) {
 pub fn reload() {
     // (Paper too: the wallpaper peeks through the sheet where the light catches it.)
     if !on_flag() { return }
+    // One load at a time (startup and resume can ask together).
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) { return }
     std::thread::spawn(|| {
+        struct Done;
+        impl Drop for Done { fn drop(&mut self) { BUSY.store(false, std::sync::atomic::Ordering::Release) } }
+        let _done = Done;
         let (png, idf) = own_copy();
         let cur = tang_android_bridge::theme::wallpaper_id(1);
         // Only when the wallpaper actually changed (this runs on each id check).
