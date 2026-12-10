@@ -3335,9 +3335,7 @@ impl LauncherView {
         let top = if hrows == 0 { top } else { tang_core::radial::home_safe_top(top, g.grid_y0 + hrows as f32 * g.cell_h, face_top, in_dock) };
         // Dock folders keep above the command bar (it stays on top of the scrim).
         let bar = if self.geo.pill_top > top { self.geo.pill_top - 4.0 } else { floor };
-        let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if self.geo.dock_top <= top { floor.min(bar) } else { self.geo.dock_top.min(floor) } };
-        // One component: dock folders open above the dock like grid folders (only the bump differs).
-        let _ = bar;
+        let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor.min(bar) } else { self.geo.dock_top.min(floor) } };
         // The ring centres on the collapsed folder tile (not the touch point);
         // radial_layout clamps it into the safe rect.
         let press = face_c;
