@@ -231,10 +231,18 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
         tang_ui::set_wall_sample(Some(tang_theme::Rgb((q(base[0]) << 16) | (q(base[1]) << 8) | q(base[2]))));
     }
+    // Tang Light's background on a light theme, Tang Dark's on a dark one:
+    // the glass's tint and the photo wash.
+    let tang_bg = {
+        let dark = oklab_l([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0)) < 0.5;
+        let w = tang_theme::builtin(if dark { "tang-dark" } else { "tang-light" }).map_or(bg, |t| t.bg());
+        [w.r(), w.g(), w.b()].map(|c| c as f32 / 255.0)
+    };
+    let _ = ink;
     set_look(Look {
         // Paper lifted, not a hard object: little bending (the grain stays the
         // paper's), soft shading.
-        band: f(30.0), refract: f(40.0), shade: 0.0, shadow: f(8.0),
+        band: f(30.0), refract: f(80.0), shade: 0.0, shadow: f(8.0),
         paper: (paper() || grain()).then_some(base),
         // The mock's noise layers: fine dark specks at density 0.5, coarser light ones at 0.3.
         dark: [dk[0], dk[1], dk[2], 0.5], light: [lt[0], lt[1], lt[2], 0.3],
@@ -245,19 +253,13 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         grain_over: grain(),
         up: light_up(),
         sheen: 0.22,
-        // Glass is tinted with the command bar's fill (the theme's text colour).
-        tint: [ink.r() as f32 / 255.0, ink.g() as f32 / 255.0, ink.b() as f32 / 255.0, match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
+        // Glass is tinted with Tang Light / Dark's background.
+        tint: [tang_bg[0], tang_bg[1], tang_bg[2], match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
         // Photo wallpapers wear a wash of the theme's background (Tang Light /
         // Dark), so every background reads as printed on Tang's paper.
-        wash: {
-            // Tang Light's paper on a light theme, Tang Dark's on a dark one.
-            let dark = oklab_l([bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0)) < 0.5;
-            let w = tang_theme::builtin(if dark { "tang-dark" } else { "tang-light" }).map_or(bg, |t| t.bg());
-            let b = [w.r(), w.g(), w.b()].map(|c| c as f32 / 255.0);
-            [b[0], b[1], b[2], 0.45]
-        },
+        wash: [tang_bg[0], tang_bg[1], tang_bg[2], 0.45],
     });
     tang_ui::PAPER_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
     // Dock icons' boxes (tiles: the sticker less its shadow room; folders: faces).

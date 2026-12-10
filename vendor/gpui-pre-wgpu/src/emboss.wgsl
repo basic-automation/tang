@@ -70,7 +70,7 @@ fn height(p: vec2<f32>) -> f32 {
     let d = key_d(p);
     if (d > 1e8) { return 0.0; }
     if (d > 0.0) {
-        let m = clamp(1.0 - d / (u.shadow * 0.75), 0.0, 1.0);
+        let m = clamp(1.0 - d / (u.shadow * 1.5), 0.0, 1.0);
         return m * m * (3.0 - 2.0 * m);
     }
     let q = clamp(-d / (u.shadow * 0.9), 0.0, 1.0);
@@ -298,8 +298,10 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         if (u.has_wall < 0.5) { return pp; }
         // The wallpaper peeks through the paper: faintly everywhere, more
         // where the room's light glares on the sheet (it follows the tilt).
-        let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 10.0) * u.sheen.z / 0.15, 0.0, 1.0);
-        return mix(pp, photo_at(p), 0.08 + 0.35 * g);
+        let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
+        // In a key's cup the paper is pressed thicker: half as much shows.
+        let cup = select(1.0, 0.5, key_d(p) < 0.0);
+        return mix(pp, photo_at(p), max((0.05 + 0.25 * g * g) * cup, 0.03));   // never under 3%
     }
     return mix(photo_at(p), u.wash.rgb, u.wash.a);
 }
@@ -330,8 +332,9 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     // Shadows lengthen as the light drops toward the horizon (phone tilted)
     // and shorten as it climbs overhead (phone flat): ~1 at a normal hold.
     let reach = clamp(lxy / 0.7, 0.4, 1.6);
-    let off = u.shadow * 0.5 * reach;
-    let sig = u.shadow * 0.35 * mix(1.0, reach, 0.5);
+    // Twice as tall (2026-12-09): the shadow falls twice as far, a little softer.
+    let off = u.shadow * 1.0 * reach;
+    let sig = u.shadow * 0.45 * mix(1.0, reach, 0.5);
     let kd = key_d(p);
     // Shadows, glow and the cup's rim all follow the merged outline, so close
     // tiles read as one raised shape.
@@ -569,6 +572,7 @@ fn float_d(p: vec2<f32>) -> f32 {
     let lxy = length(l.xy);
     let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
     if (gd > 0.5) { discard; }
+    if (u.tint.a < -0.5) { return vec4(1.0, 0.0, 0.0, 1.0); }   // debug: the floating glass in red
     let gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
                   float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
     let outn = grad_n(gg);
