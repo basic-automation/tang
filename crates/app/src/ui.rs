@@ -11641,7 +11641,8 @@ impl Render for LauncherView {
                     let (sx, sy) = on.iter().fold((0.0f32, 0.0f32), |a, s| (a.0 + s.theta.sin(), a.1 + s.theta.cos()));
                     let mid = sx.atan2(sy);
                     let half = on.iter().map(|s| { let d = (s.theta - mid + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d.abs() }).fold(0.0f32, f32::max);
-                    arcs.push([c.x, c.y, r, icon * 0.62 * k, mid, half * k]);
+                    // Half thickness: an icon's half-diagonal (square corners stay inside) plus 10 dp of glass.
+                    arcs.push([c.x, c.y, r, (icon * 0.71 + 10.0) * k, mid, half * k]);
                 }
                 Some(arcs)
             })().unwrap_or_default();
