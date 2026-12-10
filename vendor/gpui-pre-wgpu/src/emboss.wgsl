@@ -498,6 +498,8 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let s0 = (pow(sb_, 10.0) * 0.6 + pow(sb_, 70.0) * 0.4) * u.sheen.z * 0.1;
         return vec4(vec3(s0), 0.0);
     }
+    // Off the keys nothing is glossed: skip the shape loop and the blend.
+    if (key_hard(p) > 0.0) { discard; }
     var d = 1e9;
     var fin = 0.0;
     var c = vec2(0.0);
@@ -513,7 +515,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
     }
     // Only the known shapes for now; text and other UI are left unlit.
-    if (d > 0.0) { return vec4(0.0); }
+    if (d > 0.0) { discard; }
     var n = vec3(0.0, 0.0, 1.0);
     var glass = false;
     {
@@ -544,7 +546,7 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 // The paper: lustre, tilted by the bumps' slopes.
 @fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
-    if (u.tint.a < 0.0) { return vec4(0.0); }   // debug: no light passes
+    if (u.tint.a < 0.0) { discard; }   // debug: no light passes
     let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
                  height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
     let n = normalize(vec3(-g.x, g.y, 1.0));
@@ -560,11 +562,11 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
         let sb_ = spec_base(p, gn);
         let gs = (pow(sb_, 420.0) * 0.7 + pow(sb_, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
-        return vec4(vec3(gs), 0.0);
+        return vec4(vec3(gs), 1.0);
     }
     let sb_ = spec_base(p, n);
     let s = (pow(sb_, 10.0) * 0.6 + pow(sb_, 70.0) * 0.4) * u.sheen.z * 0.14;   // lustre: a soft sheen, well under the glass's glare
-    return vec4(vec3(s), 0.0);
+    return vec4(vec3(s), 1.0);
 }
 
 // Opaque sheet: alpha back to 1 after the light passes have read it.

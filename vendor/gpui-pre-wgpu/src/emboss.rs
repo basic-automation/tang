@@ -137,6 +137,8 @@ pub(crate) struct Gpu {
     /// `fix` sets alpha back to 1 when the sheet is opaque.
     gloss: wgpu::RenderPipeline,
     lustre: wgpu::RenderPipeline,
+    lustre_opaque: wgpu::RenderPipeline,
+    #[allow(dead_code)]
     fix: wgpu::RenderPipeline,
     opaque: bool,
     layout: wgpu::BindGroupLayout,
@@ -214,6 +216,11 @@ impl Gpu {
         });
         let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
         let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
+        // Opaque sheets: the lustre also sets alpha to 1 (no separate fix pass).
+        let lustre_opaque = mk("emboss-lustre-opaque", "fs_lustre", Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDstAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
+        }), wgpu::ColorWrites::ALL);
         let fix = mk("emboss-fix", "fs_fix", None, wgpu::ColorWrites::ALPHA);
         let snap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("emboss-snap"),
@@ -280,7 +287,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: shapes.as_entire_binding() },
             ],
         });
-        Gpu { pipeline, gloss, lustre, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+        Gpu { pipeline, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
             field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_bg }
     }
 
@@ -406,12 +413,8 @@ impl Gpu {
         pass.set_bind_group(0, bg, &[]);
         pass.set_pipeline(&self.gloss);
         pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.lustre);
+        pass.set_pipeline(if self.opaque { &self.lustre_opaque } else { &self.lustre });
         pass.draw(0..3, 0..1);
-        if self.opaque {
-            pass.set_pipeline(&self.fix);
-            pass.draw(0..3, 0..1);
-        }
     }
 }
 
