@@ -218,7 +218,16 @@ pub fn shadow_offset(len: f32) -> (f32, f32) {
 }
 
 fn light_up() -> [f32; 3] {
-    *tang_android_bridge::events::TILT.lock().unwrap()
+    let [x, y, z] = *tang_android_bridge::events::TILT.lock().unwrap();
+    // Roll spins the glare by the angle of the tilt in the screen plane. Near
+    // flat that angle swings wildly on tiny moves, so: turn a third as far,
+    // at most ~30°, and fade the turn out as the phone lies flat.
+    let m = (x * x + y * y).sqrt();
+    let ang = x.atan2(y.abs().max(1e-4));
+    let t = ((m - 0.1) / 0.3).clamp(0.0, 1.0);
+    let w = t * t * (3.0 - 2.0 * t);
+    let a = (ang * 0.33).clamp(-0.52, 0.52) * w;
+    [m * a.sin(), y.signum() * m * a.cos(), z]
 }
 
 pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {

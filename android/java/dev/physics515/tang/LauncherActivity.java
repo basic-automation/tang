@@ -161,8 +161,8 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 // Smooth (~0.15 s), then send only steps a highlight would show.
                 // Heavier smoothing (~0.4 s) so the glare glides; left/right tilt
                 // turns it half as far.
-                // Roll (x) turns it a quarter as far and glides slowest (~0.8 s).
-                for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f * (i == 0 ? 0.25f : 1f) - grav[i]) * (i == 0 ? 0.05f : 0.1f);
+                // Smoothed (~0.4 s); the roll's turn is damped on the native side.
+                for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f - grav[i]) * 0.1f;
                 float d = Math.abs(grav[0] - sent[0]) + Math.abs(grav[1] - sent[1]) + Math.abs(grav[2] - sent[2]);
                 // Each step re-renders the home UI: only steps a highlight shows
                 // (0.003), at most ~60 a second.
