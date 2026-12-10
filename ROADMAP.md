@@ -115,7 +115,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
-- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`) — 2026-12-09 open: Java query (start of today → end of tomorrow, all-day, ≤ 30, END/ALL_DAY/CALENDAR_ID/EVENT_ID/SELF_ATTENDEE_STATUS/STATUS + `cal` line) and the repeated-`event` parser landed with tests; the APK isn't built or checked on the 10a yet
+- [x] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`) — 2026-12-10 checked on the 10a: snapshot held 7 events from 5 calendars, all-day and tomorrow included; hourly SmartJob logged `smart,lowdown,hourly,7,24`
 - [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `tang_core::calendar::merge`)
 - [x] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule — 2026-12-09: derived in Rust from the hourly codes the job already stores (`Forecast.turn`, no new fetch or schedule) → WeatherTurn candidate "Rain at 5"
 - [x] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query** — 2026-12-09: `files/lowdown-snapshot.json` (calendar id, event id, begin, end, title, location; ≤ 50), only while smart topics is installed and the feed is on
@@ -162,7 +162,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Privacy & battery**
 - [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log — 2026-12-09 open: no new hosts and no event text in logs so far; POST_NOTIFICATIONS part waits on screen-off reminders
 - [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass — 2026-12-09 open: feed-log side done as its own `smart,lowdown` row; LowdownLog.java fields not started
-- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass — 2026-12-09 open: needs the 10a
+- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass — 2026-12-09 open: needs the 10a — 2026-12-10 10a: event embedding 7 events in 24 ms (met); rank/compose and calendar-query timings not instrumented yet
 
 **Exit measurement:** `files/lowdown-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/lowdown-battery.sh`.
 
@@ -170,7 +170,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move — 2026-12-09: `cargo test -p tang-core -p tang-feed -p tang-smart` green, feed smart tests unchanged
 - [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
 - [ ] Budgets above met on the 10a [proposed]
-- [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
+- [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted — 2026-12-10 10a: `lowdown.db` built by the hourly job (no related reads today: no match ≥ 0.5); READ_CALENDAR revoke deleted `lowdown.db`, snapshot and cache, re-grant rebuilt them; smart-off toggle needs the UI
 - [x] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error — 2026-12-09: `rank_checked` on every `lowdown_day.rs` fixture; `broken_script_falls_back_silently` covers errors, wrong types, op overrun and a missing `score`
 - [ ] Summary on: every fixture day's summary passes the slot check or falls back to the template; size, speed and battery recorded in `docs/perf.md`
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
