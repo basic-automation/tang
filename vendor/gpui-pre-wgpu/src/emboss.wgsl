@@ -22,6 +22,8 @@ struct U {
     tint: vec4<f32>,
     // A wash of the theme's background over a photo wallpaper: rgb, a = amount.
     wash: vec4<f32>,
+    // x: top of the app drawer's paper sheet (px); no shapes below it.
+    clip: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -32,8 +34,8 @@ struct U {
 @group(0) @binding(4) var fa: texture_2d<f32>;
 @group(0) @binding(5) var fb: texture_2d<f32>;
 
-fn fld_a(p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
-fn fld_b(p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
+fn fld_a(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
+fn fld_b(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
 fn key_d(p: vec2<f32>) -> f32 { return fld_a(p).x; }
 fn key_hard(p: vec2<f32>) -> f32 { return fld_a(p).y; }
 fn dock_d(p: vec2<f32>) -> vec4<f32> { return vec4(fld_a(p).z, 0.0, 0.0, 0.0); }
@@ -353,7 +355,11 @@ fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
 }
 fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 
-@fragment fn fs(v: VO) -> @location(0) vec4<f32> {
+@fragment fn fs(v: VO) -> @location(0) vec4<f32> { return fs_body(v); }
+// The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
+// its top) at 60 %, so a little of home shows through.
+@fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
+fn fs_body(v: VO) -> vec4<f32> {
     let p = v.pos.xy;
     let e = 1.5;
     let h0 = height(p);

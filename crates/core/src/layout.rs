@@ -918,6 +918,9 @@ pub struct Layout {
     /// Grid columns for home and drawer (`4 … Fit`).
     #[serde(default = "default_columns")]
     pub columns: u32,
+    /// Apps per row in the drawer; 0 = the same as home.
+    #[serde(default, skip_serializing_if = "cols_unset")]
+    pub drawer_columns: u32,
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<WorkspaceLayout>,
     /// Before docks moved into workspaces there was one global `[dock]`.
@@ -975,6 +978,13 @@ pub struct Layout {
     pub orphans_checked: bool,
 }
 
+fn cols_unset(v: &u32) -> bool { *v == 0 }
+
+impl Layout {
+    /// The drawer's apps per row (its own setting, else home's).
+    pub fn drawer_cols(&self) -> u32 { if self.drawer_columns == 0 { self.columns } else { self.drawer_columns } }
+}
+
 fn default_columns() -> u32 {
     DEFAULT_COLUMNS
 }
@@ -1001,6 +1011,7 @@ impl Layout {
         Layout {
             schema: SCHEMA,
             columns,
+            drawer_columns: 0,
             workspaces: vec![WorkspaceLayout {
                 id: "home".into(),
                 name: "Home".into(),

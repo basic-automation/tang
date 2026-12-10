@@ -591,6 +591,11 @@ struct SheetTrack {
 /// Drawer A–Z rail column width (dp): a full 48 dp touch column that the
 /// grid reserves, so no icon or label ever sits under it.
 const RAIL_W: f32 = 48.0;
+/// Drawer: space under the recent apps' glass.
+const RECENT_GAP: f32 = 16.0;
+/// Drawer: a section header's band above its first row, and the gap above its letter.
+const SECTION_H: f32 = 58.0;
+const SECTION_GAP: f32 = 14.0;
 
 /// Rail scrub in progress: pan start (pans report their start position) + travel.
 struct Scrub {
@@ -637,6 +642,7 @@ pub(crate) fn rate_label_tenths(n: u32) -> String { format!("{:.1}x", n as f32 /
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SliderKey {
     Cols,
+    DrawerCols,
     DockIcons,
     /// Read-aloud speed in tenths (1 = 0.1x … 40 = 4x).
     ReadRate,
@@ -7686,7 +7692,7 @@ impl LauncherView {
             TSection::Home => {
                 kids.push((None, self.mini_home(vw)));
                 let cols = lay::clamp_columns(self.layout.columns, vw);
-                kids.push((Some("set-cols"), div().id("set-cols").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-cols"))).child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, lay::fit_columns(vw), cols, "Grid columns", "Home and drawer · labels hide under 40 dp cells", cx)).into_any_element()));
+                kids.push((Some("set-cols"), div().id("set-cols").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-cols"))).child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, lay::fit_columns(vw), cols, "Grid columns", "Home screen · labels hide under 40 dp cells", cx)).into_any_element()));
                 kids.push((Some("set-labels"), self.settings_row(t, "set-labels", desc("set-labels"), SetTrail::Switch(prefs.labels), ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.layout.home.labels = !v.layout.home.labels;
                     v.save_layout(cx);
@@ -7761,6 +7767,8 @@ impl LauncherView {
             }
             TSection::Drawer => {
                 kids.push((None, self.settings_subheader(t, "APP DRAWER")));
+                let dcols = lay::clamp_columns(self.layout.drawer_cols(), vw);
+                kids.push((Some("set-drawer-cols"), div().id("set-drawer-cols").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-drawer-cols"))).child(self.slider(SliderKey::DrawerCols, lay::MIN_COLUMNS, lay::fit_columns(vw), dcols, "Drawer columns", "Apps per row in the drawer · labels hide under 40 dp cells", cx)).into_any_element()));
                 kids.push((Some("set-drawer-labels"), self.settings_row(t, "set-drawer-labels", desc("set-drawer-labels"), SetTrail::Switch(prefs.drawer_labels), ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
                     v.save_layout(cx);
@@ -8060,6 +8068,13 @@ impl LauncherView {
             SliderKey::Cols => {
                 if v != self.layout.columns {
                     self.set_columns(v, cx);
+                }
+            }
+            SliderKey::DrawerCols => {
+                if v != self.layout.drawer_cols() {
+                    self.layout.drawer_columns = v;
+                    self.drawer_icons_requested = false;
+                    self.save_layout(cx);
                 }
             }
             SliderKey::DockIcons => {
@@ -8729,7 +8744,7 @@ impl LauncherView {
         // The sheet's 2 dp border on both sides takes width too: without it the
         // last column ran 4 dp under the rail (font 2.0 audit).
         let gw = vw - left - right - RAIL_W - 4.0;
-        let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
+        let cols = lay::clamp_columns(self.layout.drawer_cols(), gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
         let icon = lay::grid_icon(cell_w);
         let labels = self.layout.home.drawer_labels && cell_w >= 40.0;
@@ -8744,8 +8759,29 @@ impl LauncherView {
                 .collect();
             self.worker.request(keys, true);
         }
-        let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
         let filtering = !self.search.text().is_empty();
+        let dark = t.palette.mode == tang_theme::Mode::Dark;
+        // Flat glass (no bump): the recent apps, the letter rail, the scrub bubble.
+        let glass = move |d: gpui::Div| {
+            let (tint, rim) = if dark { (gpui::hsla(0.08, 0.6, 0.94, 0.12), gpui::hsla(0.08, 0.6, 0.94, 0.28)) } else { (gpui::hsla(0.0, 0.0, 1.0, 0.45), gpui::hsla(0.0, 0.0, 1.0, 0.75)) };
+            d.bg(tint).border(px(1.5)).border_color(rim).shadow(vec![gpui::BoxShadow { color: gpui::hsla(0.0, 0.0, 0.0, if dark { 0.35 } else { 0.12 }), offset: gpui::point(px(0.0), px(4.0)), blur_radius: px(12.0), spread_radius: px(0.0), inset: false }])
+        };
+        // Sections by first letter: each starts a new row (padding slots
+        // after the previous one), under its own header. Filtering drops
+        // the sections (one plain grid of matches).
+        let mut slots: Vec<Option<usize>> = Vec::with_capacity(entries.len() + 32);
+        let mut sec_slots: Vec<(char, usize)> = Vec::with_capacity(sections.len());
+        {
+            let starts: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
+            for (k, &i) in entries.iter().enumerate() {
+                if let (false, Some(&ch)) = (filtering, starts.get(&k)) {
+                    while slots.len() % cols as usize != 0 { slots.push(None) }
+                    sec_slots.push((ch, slots.len()));
+                }
+                slots.push(Some(i));
+            }
+        }
+        let first_of: std::collections::HashMap<usize, char> = sec_slots.iter().map(|(c, k)| (*k, *c)).collect();
         let match_count = entries.len();
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.search.text().is_empty() {
@@ -8758,16 +8794,18 @@ impl LauncherView {
             });
             top.truncate(cols as usize);
             if !top.is_empty() {
-                let mut row = div().flex().flex_none().pb_2();
+                // Recent apps on a full-width glass panel (under the rail's
+                // column too), icons only, centred.
+                let rw = (gw - 12.0 + RAIL_W - 12.0) / cols as f32;
+                let mut row = glass(div().flex().flex_none().items_center().mr(px(12.0 - RAIL_W)).mb(px(RECENT_GAP)).py_3().rounded(px(20.0)));
                 for (j, &i) in top.iter().enumerate() {
                     let item = Item::App(self.apps[i].id.clone());
                     row = row.child(
-                        div().w(px(cell_w)).flex().flex_col().items_center().child(div().h(px(16.0)))
-                            .child(self.tile(("suggest", j), &item, lay::Source::External, icon, cell_w, labels, cx)),
+                        div().w(px(rw)).flex().flex_col().items_center()
+                            .child(self.tile(("suggest", j), &item, lay::Source::External, icon, rw, false, cx)),
                     );
                 }
                 rows.push(row.into_any_element());
-                rows.push(div().mx_3().mb_2().h(px(1.0)).flex_none().bg(ca(t.text(), 0x30)).into_any_element());
             }
         }
         self.suggest_rows = rows.len();
@@ -8782,27 +8820,47 @@ impl LauncherView {
         let sig = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            for &i in &entries {
-                self.apps[i].id.0.hash(&mut h);
+            for o in &slots {
+                match o { Some(i) => self.apps[*i].id.0.hash(&mut h), None => 0u8.hash(&mut h) }
             }
             cols.hash(&mut h);
             h.finish()
         };
-        let drawn: Vec<(usize, tang_ui::flip::RowFx)> = if self.drawer_flip.quiet(sig) {
-            entries.iter().map(|&i| (i, tang_ui::flip::RowFx::REST)).collect()
+        let drawn: Vec<Option<(usize, tang_ui::flip::RowFx)>> = if self.drawer_flip.quiet(sig) {
+            slots.iter().map(|o| o.map(|i| (i, tang_ui::flip::RowFx::REST))).collect()
         } else {
-            let keys: Vec<AppId> = entries.iter().map(|&i| self.apps[i].id.clone()).collect();
+            // Padding slots ride the FLIP as invisible keys, so slot maths match the layout.
+            let keys: Vec<AppId> = slots.iter().enumerate().map(|(n, o)| o.map_or_else(|| AppId(format!("\u{1}pad{n}")), |i| self.apps[i].id.clone())).collect();
             let (flip_rows, flip_moving) = self.drawer_flip.frame(&keys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
             if flip_moving {
                 self.icons_moving.set(true);
             }
-            flip_rows.into_iter().filter_map(|(id, fx)| self.by_id.get(&id).map(|&i| (i, fx))).collect()
+            flip_rows.into_iter().map(|(id, fx)| self.by_id.get(&id).map(|&i| (i, fx))).collect()
         };
+        let accent = c(t.accent());
+        let paper_c = c(if emboss_proto::on() { t.bg() } else { t.surface() });
         for (r, chunk) in drawn.chunks(cols as usize).enumerate() {
-            let mut row = div().flex().flex_none().pb_2();
-            for (j, (i, fx)) in chunk.iter().enumerate() {
-                let (i, fx) = (*i, *fx);
+            let head = if filtering { None } else { first_of.get(&(r * cols as usize)).copied() };
+            let mut row = div().relative().flex().flex_none().pb_2();
+            if let Some(l) = head {
+                // Section header: the letter, a raised paper bump under it.
+                let (hi, lo) = if dark { (gpui::hsla(0.08, 0.3, 0.3, 0.55), gpui::hsla(0.0, 0.0, 0.0, 0.8)) } else { (gpui::hsla(0.0, 0.0, 1.0, 1.0), gpui::hsla(0.06, 0.25, 0.45, 0.45)) };
+                row = row.pt(px(SECTION_H)).child(
+                    div().absolute().top(px(SECTION_GAP)).left(px(4.0)).right(px(4.0)).flex().flex_col().gap(px(6.0))
+                        .child(div().ty(Type::H3).text_color(accent).child(l.to_string()))
+                        .child(div().h(px(4.0)).rounded(px(2.0)).bg(paper_c).shadow(vec![
+                            gpui::BoxShadow { color: hi, offset: gpui::point(px(0.0), px(-1.5)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+                            gpui::BoxShadow { color: lo, offset: gpui::point(px(0.0), px(1.5)), blur_radius: px(2.5), spread_radius: px(0.0), inset: false },
+                        ])),
+                );
+            }
+            for (j, slot) in chunk.iter().enumerate() {
                 let k = r * cols as usize + j;
+                let Some((i, fx)) = *slot else {
+                    // motion: static (an empty slot ending a section's last row)
+                    row = row.child(div().flex_none().w(px(cell_w)));
+                    continue;
+                };
                 // Row pitch: the first cell of rows 0 and 1 report their y (Copy, no allocation).
                 // motion: static (an invisible layout probe)
                 let pitch_probe = (k == 0 || k == cols as usize).then(|| {
@@ -8810,20 +8868,16 @@ impl LauncherView {
                     let row_ix = (k != 0) as usize;
                     canvas(move |b, _, _| { let mut p = cell.get(); p[row_ix] = f32::from(b.origin.y) - fx.dy; cell.set(p); }, |_, _, _, _| {}).absolute().inset_0()
                 });
-                // Section letters hide while a filter is active.
-                let letter = if filtering { None } else { first_of.get(&k).copied() };
                 let item = Item::App(self.apps[i].id.clone());
                 // The section-letter band is padding; only a cell that starts
                 // a section adds a node for its letter (an empty band div per
                 // cell was ~70 layout nodes every drawer frame, 2026-12-03).
-                let band = if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) };
-                let accent = c(t.accent());
+                let band = 0.0f32;
                 // Band, letter, FLIP offset and pitch probe go on the tile's
                 // own box (no cell wrapper div); `dim` is the tile's own
                 // paused / dragged opacity.
                 let cell: CellFx = Box::new(move |d, dim| {
-                    d.justify_start().pt(px(band))
-                        .children(letter.map(|l| div().absolute().top_0().left_0().right_0().flex().justify_center().h(px(band)).ty(Type::Label).text_color(accent).child(l.to_string())))
+                    d.justify_start()
                         .left(px(fx.dx))
                         .top(px(fx.dy))
                         .opacity(dim * fx.alpha)
@@ -8852,19 +8906,21 @@ impl LauncherView {
             rows.push(row.into_any_element());
         }
         if tang_android_bridge::keytrace::ON {
-            let leaving = drawn.iter().filter(|(_, f)| f.leaving).count();
+            let leaving = drawn.iter().flatten().filter(|(_, f)| f.leaving).count();
             tang_android_bridge::keytrace::mark("dv", format_args!("drawn={} leaving={} rows={} entries={}", drawn.len(), leaving, rows.len(), entries.len()));
         }
         let pill_h = SEARCH_H + SEARCH_MT + 8.0;
         let grid_top = top + pill_h;
-        self.rail = (vw - right - RAIL_W, grid_top + 8.0, vh - bottom - 16.0);
+        // The rail starts below the recent apps' glass.
+        let rail_off = if self.suggest_rows > 0 { icon + 24.0 + 3.0 + RECENT_GAP } else { 8.0 };
+        self.rail = (vw - right - RAIL_W, grid_top + rail_off, vh - bottom - 16.0);
         let present: std::collections::HashSet<char> = sections.iter().map(|(c, _)| *c).collect();
         let scrub_letter = self.scrub.as_ref().map(|s| s.letter);
         let fade = |a: u8| ca(t.surface(), a);
         let empty = entries.is_empty();
         let filter_q = self.search.text().to_string();
-        let sections_rail = sections.clone();
-        let sections_tap = sections.clone();
+        let sections_rail = sec_slots.clone();
+        let sections_tap = sec_slots.clone();
         let cols_u = cols as usize;
         let rail_top = self.rail.1;
         let pos = self.drawer.pos.clamp(0.0, 1.05);
@@ -8887,9 +8943,15 @@ impl LauncherView {
             // The spring may overshoot open by a little; never past the top.
             .top(px((vh * (1.0 - pos)).max(-24.0)))
             .h(px(vh + 24.0))
-            .bg(c(t.surface()))
-            .border_2()
-            .border_color(c(t.text()))
+            // Paper look: the renderer lays the paper (grain, glare, the
+            // wallpaper's peek) at 60 % where this sheet's marker is; without
+            // it the theme surface at 60 %. Either way home shows through a little.
+            .when(!emboss_proto::on(), |d| d.bg(ca(t.surface(), 0x99)))
+            .when(emboss_proto::on(), |d| {
+                let [h, s, l] = gpui_wgpu::emboss::SHEET_MARK;
+                d.child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+            })
+            .child(div().absolute().inset_0().rounded_t(px(24.0)).border_2().border_color(c(t.text())))
             .rounded_t(px(24.0))
             .occlude()
             .pt(px(top))
@@ -8990,7 +9052,7 @@ impl LauncherView {
                             .id("drawer-rail")
                             .absolute()
                             .opacity(self.tog(141, 0, self.layout.home.rail).clamp(0.0, 1.0))
-                            .top_2()
+                            .top(px(rail_off))
                             .bottom(px(16.0 + bottom))
                             .right_0()
                             .w(px(RAIL_W))
@@ -9002,6 +9064,8 @@ impl LauncherView {
                             .flex()
                             .flex_col()
                             .ty(Type::Details)
+                            // The glass pill behind the letters.
+                            .child(glass(div().absolute().top_0().bottom_0().left(px((RAIL_W - 28.0) * 0.5)).w(px(28.0)).rounded(px(14.0))))
                             // Equal cells (as `rail_letter` divides the rail), each a
                             // TalkBack button spanning the full 48 dp column: its
                             // synthesized tap lands on the cell centre, i.e. that letter.
@@ -9102,18 +9166,19 @@ impl LauncherView {
                         div()
                             .absolute()
                             .opacity(lv.clamp(0.0, 1.0))
-                            .mr(px(-12.0 * (1.0 - lv)))
-                            .right(px(RAIL_W + 12.0))
-                            .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top).max(0.0)))
-                            .size(tang_ui::rem(48.0))
-                            .rounded(tang_ui::rem(24.0))
-                            .bg(c(t.accent()))
+                            .mr(px(-24.0 * (1.0 - lv)))
+                            // Beside the finger (left of the rail), centred on it.
+                            .right(px(RAIL_W * 0.5 + 24.0))
+                            .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top + rail_off - 32.0).max(0.0)))
+                            .size(px(64.0))
+                            .rounded(px(32.0))
+                            .map(|d| glass(d))
                             .flex()
                             .items_center()
                             .justify_center()
                             .font_family(tang_ui::GLYPH_FAMILY)
-                            .text_size(tang_ui::rem(24.0))
-                            .text_color(c(t.bg()))
+                            .text_size(tang_ui::rem(30.0))
+                            .text_color(c(t.accent()))
                             .child(l.to_string())
                             // L209: TalkBack follows the scrub letter by letter — the
                             // bubble names the letter under the finger, re-announced

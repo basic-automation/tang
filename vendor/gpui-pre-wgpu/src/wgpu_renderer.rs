@@ -1534,6 +1534,18 @@ impl WgpuRenderer {
         let (dev, queue) = (self.resources().device.clone(), self.resources().queue.clone());
         let format = self.surface_config.format;
         let viewport = (self.surface_config.width, self.surface_config.height);
+        // Tang: the app drawer's paper marker (see emboss::SHEET_MARK).
+        let paper_mark = {
+            let [h, s, l] = crate::emboss::SHEET_MARK;
+            scene.quads.iter().position(|q| (q.border_color.h - h).abs() < 1e-4 && (q.border_color.s - s).abs() < 1e-4 && (q.border_color.l - l).abs() < 1e-4)
+        };
+        let paper_rect = paper_mark.map(|m| {
+            let b = scene.quads[m].bounds;
+            let (x0, y0) = (b.origin.x.0.max(0.0), b.origin.y.0.max(0.0));
+            let (x1, y1) = ((b.origin.x.0 + b.size.width.0).min(viewport.0 as f32), (b.origin.y.0 + b.size.height.0).min(viewport.1 as f32));
+            (x0 as u32, y0 as u32, (x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32)
+        });
+        crate::emboss::set_sheet_top(paper_rect.map(|r| r.1 as f32));
         let sheet = self.emboss.get_or_insert_with(|| crate::emboss::Gpu::new(&dev, format)).prepare(&dev, &queue, viewport);
         // Tang: the open folder's marker quad (see emboss::FLOAT_MARK).
         let mark = if sheet && crate::emboss::float_ok() {
@@ -1571,6 +1583,18 @@ impl WgpuRenderer {
             if sheet { if let Some(e) = self.emboss.as_ref() { e.draw(&mut pass) } }
             for batch in scene.batches() {
                 match batch {
+                    PrimitiveBatch::Quads(range) if sheet && !mark.is_some_and(|m| range.contains(&m)) && paper_mark.is_some_and(|m| range.contains(&m)) => {
+                        let m = paper_mark.unwrap();
+                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);
+                        if let (Some(e), Some((x, y, w, h))) = (self.emboss.as_ref(), paper_rect) {
+                            if w > 0 && h > 0 {
+                                pass.set_scissor_rect(x, y, w, h);
+                                e.draw_sheet(&mut pass);
+                                pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
+                            }
+                        }
+                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(m + 1..range.end), &mut pass);
+                    }
                     PrimitiveBatch::Quads(range) if mark.is_some_and(|m| range.contains(&m)) => {
                         let m = mark.unwrap();
                         self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);

@@ -159,7 +159,7 @@ const fn r(id: &'static str, section: Section, title: &'static str, desc: &'stat
 
 /// Every searchable row, in display order within its section.
 pub const ROWS: &[Row] = &[
-    r("set-cols", Section::Home, "Grid columns", "Icons per row on home and in the drawer", &["columns", "grid", "size", "icons per row"]),
+    r("set-cols", Section::Home, "Grid columns", "Icons per row on home", &["columns", "grid", "size", "icons per row"]),
     r("set-labels", Section::Home, "App labels on home", "Show app names under home screen icons", &["labels", "names", "home labels"]),
     r("set-newapps", Section::Home, "Add new apps to home screen", "Put newly installed apps on the home screen", &["new apps", "add to home", "install"]),
     r("set-rotate", Section::Home, "Allow home screen rotation", "Turn the home screen when the phone turns", &["rotation", "rotate", "landscape"]),
@@ -169,6 +169,7 @@ pub const ROWS: &[Row] = &[
     r("set-swipe", Section::Gestures, "Swipe up to open the app drawer", "Swipe up on home to see all apps", &["swipe up", "drawer", "app drawer", "gesture"]),
     r("set-notif", Section::Gestures, "Swipe down for notifications", "Swipe down on home to open the notification shade", &["swipe down", "shade", "notifications", "gesture"]),
     r("set-dots", Section::Gestures, "Notification dots", "Needs notification access", &["badges", "dots", "notification access"]),
+    r("set-drawer-cols", Section::Drawer, "Drawer columns", "Apps per row in the drawer", &["drawer columns", "drawer icon size", "apps per row", "drawer grid"]),
     r("set-drawer-labels", Section::Drawer, "App labels in drawer and folders", "Show app names in the drawer and in folders", &["drawer labels", "folder labels", "names", "labels"]),
     r("set-rail", Section::Drawer, "A–Z rail in drawer", "Letter scrubber along the drawer's edge", &["alphabet", "az", "scrubber", "drawer"]),
     r("set-contacts", Section::Drawer, "Contacts in the command bar", "Command bar results include your contacts", &["contacts", "people", "search", "command bar"]),

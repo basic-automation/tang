@@ -121,6 +121,13 @@ static FLOAT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub fn float_ok() -> bool { FLOAT_OK.load(std::sync::atomic::Ordering::Relaxed) }
 pub(crate) fn set_float_ok(v: bool) { FLOAT_OK.store(v, std::sync::atomic::Ordering::Relaxed) }
 
+/// The border colour (h, s, l) of the marker quad the app drawer paints
+/// under its content: the renderer draws the paper there (inside the
+/// marker's bounds), with no keys or glass below its top edge.
+pub const SHEET_MARK: [f32; 3] = [0.271828, 0.314159, 0.161803];
+static SHEET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7f7f_ffff);
+/// Top edge (device px) of the paper sheet drawn at SHEET_MARK; shapes vanish below it.
+pub fn set_sheet_top(y: Option<f32>) { SHEET.store(y.unwrap_or(f32::MAX).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 pub fn set_pan(x: f32) { PAN.store(x.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
 pub fn set_look(look: Look) {
@@ -131,6 +138,8 @@ const MAX_SHAPES: usize = 128;
 
 pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
+    /// The app drawer's paper: the same sheet at 60 % over what's behind it.
+    sheet: wgpu::RenderPipeline,
     /// Outside light over the UI, in two passes split by the frame's alpha:
     /// the paper pass leaves alpha 0 and the UI fills it in (to each glyph's
     /// edge), so `gloss` lights what the UI drew and `lustre` the paper; then
@@ -222,6 +231,7 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
         }), wgpu::ColorWrites::ALL);
         let fix = mk("emboss-fix", "fs_fix", None, wgpu::ColorWrites::ALPHA);
+        let sheet = mk("emboss-sheet", "fs_sheet", Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } }), wgpu::ColorWrites::COLOR);
         let snap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("emboss-snap"),
             entries: &[entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })],
@@ -275,7 +285,7 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 160, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 176, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
@@ -287,7 +297,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: shapes.as_entire_binding() },
             ],
         });
-        Gpu { pipeline, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
             field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_bg }
     }
 
@@ -347,11 +357,11 @@ impl Gpu {
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
-        let u: [f32; 40] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let u: [f32; 44] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0, 0.0];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
@@ -368,6 +378,14 @@ impl Gpu {
         pass.draw(0..3, 0..1);
         drop(pass);
         self.field_dirty = false;
+    }
+
+    /// The drawer's see-through paper (inside the scissor the caller set).
+    pub(crate) fn draw_sheet(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some((_, _, bg)) = self.tex.as_ref() else { return };
+        pass.set_pipeline(&self.sheet);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
