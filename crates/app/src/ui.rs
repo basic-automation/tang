@@ -4484,10 +4484,13 @@ impl LauncherView {
             let text = r.text;
             let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
             let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
+            // Line-2 chips also slide in from the trailing edge while they roll (Phase 9; the
+            // roll is already end-state under reduce motion, so the slide is too).
+            let slide = if matches!(ty, Type::P) { 16.0 * (1.0 - r.alpha) } else { 0.0 };
             for (dx, dy) in offsets {
-                el = el.child(div().absolute().w_full().top(px(dy + r.dy)).left(px(dx)).opacity(r.alpha).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
+                el = el.child(div().absolute().w_full().top(px(dy + r.dy)).left(px(dx + slide)).opacity(r.alpha).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
             }
-            el.child(div().relative().top(px(r.dy)).opacity(r.alpha).text_color(c(fill)).child(text))
+            el.child(div().relative().top(px(r.dy)).left(px(slide)).opacity(r.alpha).text_color(c(fill)).child(text))
         };
         // C18: the lowdown's first appearance fades and rises in (P8).
         let first = self.tog(81, 0, self.lowdown.is_some()).clamp(0.0, 1.0);
