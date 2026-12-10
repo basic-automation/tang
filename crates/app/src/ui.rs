@@ -748,6 +748,8 @@ struct LauncherView {
     day_sheet: bool,
     /// Facts behind the current lowdown, kept for the Day sheet.
     lowdown_facts: Option<tang_core::lowdown::Facts>,
+    /// The shown headline's mute key, for "Not this thang" (None: the date).
+    lowdown_top: Option<tang_core::lowdown::MuteKey>,
     /// Calendars sheet (docs/design/calendars.md).
     calendars: Option<calendars_view::CalSheet>,
     /// Config import: diff sheet; a SAF pick is out.
@@ -1197,6 +1199,7 @@ impl LauncherView {
             weather_details: false,
             day_sheet: false,
             lowdown_facts: None,
+            lowdown_top: None,
             calendars: None,
             config_import: None,
             config_picking: false,
@@ -4385,7 +4388,9 @@ impl LauncherView {
             let files = actions::files_dir();
             let cache = lowdown_smart_resume(&files, &f, self.layout.home.feed);
             tang_feed::lowdown_smart::drop_dupes(&mut f.day, cache.as_ref());
-            let s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
+            let mut s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
+            s.muted = lowdown_mutes_today(&files, f.now.secs);
+            self.lowdown_top = tang_core::lowdown::rank(&f, &s).first().and_then(tang_core::lowdown::mute_key);
             self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
             self.lowdown_facts = Some(f);
         }
@@ -4605,6 +4610,14 @@ impl LauncherView {
             cx.notify();
         } else {
             tang_android_bridge::lowdown::open(k.0, k.1);
+        }
+    }
+
+    /// "Not this thang": mute the shown headline's event (or kind) for the rest of today.
+    fn mute_lowdown_top(&mut self) {
+        if let (Some(k), Some(f)) = (self.lowdown_top.clone(), self.lowdown_facts.as_ref()) {
+            lowdown_mute_add(&actions::files_dir(), f.now.secs, &k);
+            self.refresh_lowdown();
         }
     }
 
@@ -5172,6 +5185,12 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .child(div().px(px(14.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("The Lowdown"))
+                // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
+                .when(self.lowdown_top.is_some(), |d| d.child(row("gm-mute", popup::Glyph::Close, "Not this thang", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.lowdown_menu = None;
+                    v.mute_lowdown_top();
+                    cx.notify();
+                }))))
                 .child(row("gm-settings", popup::Glyph::Calendar, "Settings", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.lowdown_menu = None;
                     v.open_settings(Some(tang_core::tang_settings::Section::Lowdown));
@@ -6130,6 +6149,14 @@ impl LauncherView {
                 ))
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_lowdown, |d| d
+                    .when(self.lowdown_top.is_some(), |d| d.child(popup::row(t, "gl-mute", popup::Row::new(popup::Glyph::Close, "Not this thang"))
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.mute_lowdown_top();
+                            cx.notify();
+                        }))
+                        .relative()
+                        .children(self.a11y.mark("gl-mute", tang_core::a11y::Role::Button, "Not this thang", tang_core::a11y::flag::CLICKABLE))))
                     .child(popup::row(t, "gl-settings", popup::Row::new(popup::Glyph::Calendar, "Settings"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
@@ -12784,4 +12811,50 @@ fn day_sheet_rows(f: &tang_core::lowdown::Facts) -> Vec<&tang_core::lowdown::Eve
     v.sort_by_key(|e| (!e.all_day, e.start.secs));
     v.truncate(8);
     v
+}
+
+/// "Not this thang" mutes live in `files/lowdown-mutes.txt`, one per line: `day\tE\tid` or
+/// `day\tK\tKind`, day = local day number. Only today's lines count; older ones are dropped on write.
+const LOWDOWN_MUTES: &str = "lowdown-mutes.txt";
+
+fn lowdown_mutes_today(files: &std::path::Path, now_local: i64) -> Vec<tang_core::lowdown::MuteKey> {
+    use tang_core::lowdown::{kind_name, MuteKey};
+    let day = now_local.div_euclid(86_400).to_string();
+    std::fs::read_to_string(files.join(LOWDOWN_MUTES)).unwrap_or_default().lines().filter_map(|l| {
+        let p: Vec<&str> = l.split('\t').collect();
+        if p.len() != 3 || p[0] != day { return None }
+        match p[1] {
+            "E" => p[2].parse().ok().map(MuteKey::Event),
+            "K" => kind_name(p[2]).map(MuteKey::Kind),
+            _ => None,
+        }
+    }).collect()
+}
+
+fn lowdown_mute_add(files: &std::path::Path, now_local: i64, k: &tang_core::lowdown::MuteKey) {
+    use tang_core::lowdown::MuteKey;
+    let day = now_local.div_euclid(86_400).to_string();
+    let mut lines: Vec<String> = std::fs::read_to_string(files.join(LOWDOWN_MUTES)).unwrap_or_default().lines()
+        .filter(|l| l.split('\t').next() == Some(day.as_str())).map(str::to_owned).collect();
+    lines.push(match k { MuteKey::Event(id) => format!("{day}\tE\t{id}"), MuteKey::Kind(n) => format!("{day}\tK\t{n}") });
+    lines.dedup();
+    let _ = std::fs::write(files.join(LOWDOWN_MUTES), lines.join("\n") + "\n");
+}
+
+#[cfg(test)]
+mod lowdown_mute_tests {
+    use tang_core::lowdown::MuteKey;
+    #[test]
+    fn mutes_last_today_only() {
+        let d = std::env::temp_dir().join(format!("tang-mutes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let t = 20_000 * 86_400 + 3600;
+        super::lowdown_mute_add(&d, t, &MuteKey::Event(7));
+        super::lowdown_mute_add(&d, t, &MuteKey::Kind("Battery"));
+        assert_eq!(super::lowdown_mutes_today(&d, t + 60), vec![MuteKey::Event(7), MuteKey::Kind("Battery")]);
+        assert!(super::lowdown_mutes_today(&d, t + 86_400).is_empty(), "gone tomorrow");
+        super::lowdown_mute_add(&d, t + 86_400, &MuteKey::Event(9));
+        assert_eq!(std::fs::read_to_string(d.join(super::LOWDOWN_MUTES)).unwrap().lines().count(), 1, "yesterday dropped");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

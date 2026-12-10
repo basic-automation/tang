@@ -1,0 +1,34 @@
+# Phase 9 "Not this thang" (desktop): long-press the Lowdown, mute the top candidate (Standup);
+# it leaves the headline and stays gone after Back/HOME.
+# Data dir: scripts/desktop/lowdown-day-fixture.sh DIR (and no DIR/files/lowdown-mutes.txt), then
+# ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-mute.toml
+[[step]]
+wait = 4000
+shot = "mute-home"
+
+[[step]]
+wait = 1000
+expect_text = "Standup in 25 min"
+
+[[step]]
+long_press = "Standup in 25 min"
+wait = 1000
+
+# A placed Lowdown long-presses into widget edit; its ⋮ menu carries the row.
+[[step]]
+tap = "More options"
+wait = 800
+expect_text = "Not this thang"
+shot = "mute-menu"
+
+[[step]]
+tap = "Not this thang"
+wait = 1500
+expect_no_text = "Standup in 25 min"
+shot = "mute-after"
+dump = true
+
+[[step]]
+key = "home"
+wait = 1200
+expect_no_text = "Standup in 25 min"

@@ -223,6 +223,30 @@ pub struct Signals {
     pub similarity: Vec<(i64, f64)>,
     /// Time-of-day moment factor overrides (testing/clocks).
     pub moment_override: Option<f64>,
+    /// "Not this thang" mutes for today ([`mute_key`]); muted candidates are dropped.
+    pub muted: Vec<MuteKey>,
+}
+
+/// What a "Not this thang" mute matches: every candidate for one event, or one
+/// non-event kind ("Battery", "Alarm", …). The date fallback is never muted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MuteKey {
+    Event(i64),
+    Kind(&'static str),
+}
+
+/// The mute that silences `c`, or None for the date fallback.
+pub fn mute_key(c: &Candidate) -> Option<MuteKey> {
+    match (&c.tap, c.kind) {
+        (_, CandidateKind::Date) => None,
+        (Tap::Event(id), _) => Some(MuteKey::Event(*id)),
+        (_, k) => Some(MuteKey::Kind(k.name())),
+    }
+}
+
+/// Kind name back to its `&'static str` (for mutes read from disk).
+pub fn kind_name(s: &str) -> Option<&'static str> {
+    CandidateKind::ALL.iter().map(|k| k.name()).find(|n| *n == s)
 }
 
 // ----------------------------------------------------------------
@@ -756,6 +780,9 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     }
 
     // Sort by score descending
+    if !s.muted.is_empty() {
+        out.retain(|c| mute_key(c).is_none_or(|k| !s.muted.contains(&k)));
+    }
     out.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
@@ -1625,6 +1652,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn not_this_thang_mutes_the_event_and_kind() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let top = rank(&f, &Signals::default());
+        let k = mute_key(&top[0]).expect("event candidate is mutable");
+        let s = Signals { muted: vec![k.clone()], ..Signals::default() };
+        let after = rank(&f, &s);
+        assert!(after.iter().all(|c| mute_key(c).as_ref() != Some(&k)), "muted event gone");
+        assert!(after.iter().any(|c| c.kind == CandidateKind::Date) || compose_with(&f, &s).headline.text == f.date, "date stays");
+    }
+
+    #[test]
     fn seen_penalty_reduces_score_after_threshold() {
         let mut f = base();
         f.day = vec![ev(13, 0)]; // NextUp at 13:00, 25 min away
@@ -1804,4 +1843,5 @@ mod preview_tests {
         );
         assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
     }
+
 }
