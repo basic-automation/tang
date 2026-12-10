@@ -474,10 +474,10 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let out = grad_n(gg);
         let t = clamp(1.0 + gd / (10.0 * sc), 0.0, 1.0);
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
-        let gs = (spec(p, gn, 420.0) * 0.7 + spec(p, gn, 60.0) * 0.3) * 0.5 * u.sheen.z / 0.15;
+        let gs = (spec(p, gn, 420.0) * 0.7 + spec(p, gn, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
         return vec4(vec3(gs), 0.0);
     }
-    let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.1;   // lustre: a soft sheen, well under the glass's glare
+    let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.14;   // lustre: a soft sheen, well under the glass's glare
     return vec4(vec3(s), 0.0);
 }
 
