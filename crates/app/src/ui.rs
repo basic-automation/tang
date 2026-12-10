@@ -12363,7 +12363,8 @@ impl Render for LauncherView {
                     // C4 (§5.2): home returns from the search swap (α, ty +8 → 0);
                     // C3: a far page jump slides the page in from ±96 dp with α.
                     .left(px(slide + jump_dx))
-                    .opacity(home_look.alpha * jump_a)
+                    // Under the drawer only the wallpaper shows: home fades as the sheet rises.
+                    .opacity(home_look.alpha * jump_a * (1.0 - self.drawer.pos.clamp(0.0, 1.0)))
                     .top(px(home_look.dy))
                     .flex_1()
                     .min_h_0()
