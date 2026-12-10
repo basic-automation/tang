@@ -22,7 +22,7 @@ struct U {
     tint: vec4<f32>,
     // A wash of the theme's background over a photo wallpaper: rgb, a = amount.
     wash: vec4<f32>,
-    // x: top of the app drawer's paper sheet (px); no shapes below it.
+    // x: no shapes below this y (px); y: top of the app drawer's sheet (less wallpaper below it).
     clip: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
@@ -343,7 +343,9 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
     let cup = select(1.0, 0.25, key_d(p) < 0.0);
-    return vec2(lift, (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
+    // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
+    let sheet = select(1.0, 0.3, p.y > u.clip.y);
+    return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
 }
 fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) {

@@ -1549,6 +1549,7 @@ impl WgpuRenderer {
         // drawer's own glass lives under its sheet: no clip.
         let _ = paper_rect.map(|r| r.1);
         crate::emboss::set_sheet_top(None);
+        crate::emboss::set_sheet_peek(paper_rect.map(|r| r.1 as f32));
         let sheet = self.emboss.get_or_insert_with(|| crate::emboss::Gpu::new(&dev, format)).prepare(&dev, &queue, viewport);
         // Tang: the open folder's marker quad (see emboss::FLOAT_MARK).
         let mark = if sheet && crate::emboss::float_ok() {

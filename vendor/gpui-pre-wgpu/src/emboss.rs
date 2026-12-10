@@ -126,6 +126,9 @@ pub(crate) fn set_float_ok(v: bool) { FLOAT_OK.store(v, std::sync::atomic::Order
 /// marker's bounds), with no keys or glass below its top edge.
 pub const SHEET_MARK: [f32; 3] = [0.271828, 0.314159, 0.161803];
 static SHEET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7f7f_ffff);
+static SHEET_PEEK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7f7f_ffff);
+/// Top edge (device px) of the drawer's sheet: the wallpaper shows less below it.
+pub fn set_sheet_peek(y: Option<f32>) { SHEET_PEEK.store(y.unwrap_or(f32::MAX).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 /// Top edge (device px) of the paper sheet drawn at SHEET_MARK; shapes vanish below it.
 pub fn set_sheet_top(y: Option<f32>) { SHEET.store(y.unwrap_or(f32::MAX).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 pub fn set_pan(x: f32) { PAN.store(x.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed); }
@@ -361,7 +364,7 @@ impl Gpu {
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0, 0.0];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
