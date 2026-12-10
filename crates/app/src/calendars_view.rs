@@ -330,7 +330,10 @@ impl LauncherView {
                     body = body.child(row(("cal-dev", i).into(), Some(x.colour), x.name.clone(), acct, if x.enabled { "On".into() } else { "Off".into() })
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })));
                 }
-                body = body.child(label("LINKED BY URL"));
+                if !links.is_empty() {
+                    // motion: static (a section appears only after a link is added on another page)
+                    body = body.child(label("LINKED BY URL"));
+                }
                 for (i, x) in links.iter().enumerate() {
                     let id = x.id.clone();
                     let id2 = x.id.clone();
@@ -366,6 +369,8 @@ impl LauncherView {
                         if let Some(s) = v.calendars.as_mut() { s.msg = if bcal::import_pick() { String::new() } else { "Couldn't open the file picker.".into() }; }
                         cx.notify();
                     })));
+                // motion: static (shown only once a link exists; links are added on another page)
+                if !links.is_empty() {
                 body = body.child(row("cal-refresh".into(), None, "Refresh calendar links".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
@@ -375,6 +380,7 @@ impl LauncherView {
                         v.cal_save();
                         cx.notify();
                     })));
+                }
                 body = body.child(div().px_5().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child("Your calendars stay on this phone. Links are locked in the Keystore — no cloud thang."));
             }
             CalScreen::Pick => {
