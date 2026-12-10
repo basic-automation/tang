@@ -146,7 +146,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score — 2026-12-09 open: `between_pick()` in the cache (Digest stand-in, DECISIONS.md); not shown on the Between line yet
   - [x] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash — 2026-12-09: `dupes()` + `drop_dupes` on resume, so Clash counts the event once
   - [x] **Topic weighting:** events near a `topics()` centroid get `sim_bonus` — 2026-12-09: topic centroids → `sim` in the cache → `Signals.similarity`, capped at 20 %
-- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review" — 2026-12-09 open: stub tests pass (`crates/feed/tests/lowdown_smart.rs`); `real_model_ranks_finance_above_sports` is written but not run (no TANG_MODEL_DIR copy on this host)
+- [x] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review" — 2026-12-10: stub tests in `crates/feed/tests/lowdown_smart.rs`; `real_model_ranks_finance_above_sports` passes against the smart-topics-v1 release files (avx2 model)
 
 **UI (`crates/app/src/tang_widgets.rs`, lowdown render in `crates/app/src/ui.rs`)**
 - [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes — 2026-12-09 open: not started
