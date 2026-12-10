@@ -106,5 +106,9 @@ pub fn next_event(merged: &[Merged], now_utc: i64, off: i32) -> Option<crate::lo
         location: e.location.clone(),
         id: e.event_id.unwrap_or(-1),
         colour: Some(m.colour),
+        end: Some(crate::lowdown::Instant { secs: loc(e.end_utc) }),
+        all_day: false,
+        calendar_id: e.source.clone(),
+        self_status: crate::lowdown::SelfStatus::Accepted,
     })
 }
