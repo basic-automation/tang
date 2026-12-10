@@ -11697,6 +11697,8 @@ impl Render for LauncherView {
             // or folder over it hides the tiles, so the sheet's shapes go too.
             let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
                 || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
+                // Menus over home: the keys' gloss is drawn over the UI and would shine through them.
+                || self.home_menu.is_some() || self.lowdown_menu.is_some()
                 || self.drawer_open();
             // An open folder sits on top: home keeps its raised tiles (the ones
             // from just before it opened; a11y then lists the folder's apps).
