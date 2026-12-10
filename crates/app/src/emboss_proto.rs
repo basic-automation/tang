@@ -107,7 +107,8 @@ pub fn own_copy() -> (std::path::PathBuf, std::path::PathBuf) {
 /// it's still the one showing; else the system wallpaper (needs "All files
 /// access" on Android 13+, asked for once); else none (grain film only).
 pub fn reload() {
-    if !on_flag() || paper() { return }
+    // (Paper too: the wallpaper peeks through the sheet where the light catches it.)
+    if !on_flag() { return }
     std::thread::spawn(|| {
         let (png, idf) = own_copy();
         let cur = tang_android_bridge::theme::wallpaper_id(1);

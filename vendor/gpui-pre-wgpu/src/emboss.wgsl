@@ -283,16 +283,25 @@ fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 {
     return pow(max(dot(rp, lp), 0.0), k);
 }
 
-fn wall_at(p: vec2<f32>) -> vec3<f32> {
-    if (u.paper.a > 0.5 && u.paper.a < 1.5) { return paper(p, tooth_lift(p)); }
+fn photo_at(p: vec2<f32>) -> vec3<f32> {
     // Cover-fit the wallpaper to the viewport, centred.
     let sc = max(u.viewport.x / u.tex.x, u.viewport.y / u.tex.y);
     // Across: panned with the home pages (cells.z, 0..1), like the system's.
     let ex = u.viewport - u.tex * sc;
     let off = vec2(ex.x * u.cells.z, ex.y * 0.5);
     let uv = (p - off) / (u.tex * sc);
-    let ph = textureSampleLevel(wall, smp, uv, 0.0).rgb;
-    return mix(ph, u.wash.rgb, u.wash.a);
+    return textureSampleLevel(wall, smp, uv, 0.0).rgb;
+}
+fn wall_at(p: vec2<f32>) -> vec3<f32> {
+    if (u.paper.a > 0.5 && u.paper.a < 1.5) {
+        let pp = paper(p, tooth_lift(p));
+        if (u.has_wall < 0.5) { return pp; }
+        // The wallpaper peeks through the paper: faintly everywhere, more
+        // where the room's light glares on the sheet (it follows the tilt).
+        let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 10.0) * u.sheen.z / 0.15, 0.0, 1.0);
+        return mix(pp, photo_at(p), 0.08 + 0.35 * g);
+    }
+    return mix(photo_at(p), u.wash.rgb, u.wash.a);
 }
 
 @fragment fn fs(v: VO) -> @location(0) vec4<f32> {
