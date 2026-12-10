@@ -3,6 +3,37 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-10 — Phase 9 Lowdown UI (`claude/phase-9-lowdown-ui`)
+
+1. **The brief opens the Day sheet.** Tapping the headline no longer opens the calendar directly;
+   the sheet's rows do (event → `open(1, id)`, alarm, hourly weather → weather details, reads chip).
+2. **"Not this thang" is a hard hide for today** (`Signals.muted`, `files/lowdown-mutes.txt`): an
+   event mute drops every candidate for that event, any other mute drops its kind; the date is never
+   muted. It doesn't also feed `seen_penalty` — the candidate is already gone, and the penalty only
+   lasts 2 h. The row is in both the Lowdown menu and a placed Lowdown's ⋮ menu (long-press on a
+   placed widget opens widget edit, so the menu row alone was unreachable there).
+3. **Privacy row reads "Your day stays on this phone"**, not "…— no cloud thang": settings copy stays
+   literal (user rule 2026-12-03, `rows_have_literal_copy`). Same for the new row descriptions.
+4. **Lowdown prefs live in `layout.toml [lowdown]`** (`LowdownPrefs`: day, morning, evening_hour,
+   leave_buffer_min = 10, smart). "Your day" off keeps only the next event (Phase 6); Mornin' brief
+   and Evenin' look-ahead off mute their kinds; the evening hour replaces the fixed 19:00.
+5. **Ranking log lines go through LowdownLog's `event` column** as
+   `rank:<kind>:<score>:<rank>:<compose_us>:<outcome>`, so the 3-column CSV and
+   `lowdown-battery.sh` keep working. "shown" logs once per headline change, not per resume.
+6. **Opt-in text rides on `Signals`, not `Facts`/`Event`** (`notes`, `notif_line`): adding a field to
+   the shared structs would touch ~50 test literals. Java reads DESCRIPTION only while "Event notes"
+   is on (a static flag set before each facts read) and sends `note` lines; the bridge keeps them in
+   memory for the next read only. The notification line uses the dots listener's per-app summaries.
+7. **Screen-off reminders use `SCHEDULE_EXACT_ALARM` when the user allows it**, else
+   `setAndAllowWhileIdle` (Android 14 denies exact alarms by default). Lead: the leave-by buffer for
+   an event with a place, else 10 min. Manifest gains POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM;
+   POST_NOTIFICATIONS is requested only when the setting is turned on.
+8. **The Lowdown script editor is a Feed-page sheet** reusing the feed script editor's code view,
+   focus and status line, so it needs a Feed page (the settings row says so when there is none).
+   Saving the default script deletes the file, so the app keeps the built-in table.
+9. **`cargo check -p tang` checks nothing on the host** (the app crate is Android-only). Compile
+   checks for app code are `cargo check -p tang-desktop` and the APK build.
+
 ## 2026-12-10 — Phase 10 device checks on the 10a (`claude/phase-10-device`)
 
 1. **Kokoro fails the speed targets; engine box stays open.** Best RTF 1.08 (4 threads, spin),

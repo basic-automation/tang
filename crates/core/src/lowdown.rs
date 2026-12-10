@@ -223,6 +223,113 @@ pub struct Signals {
     pub similarity: Vec<(i64, f64)>,
     /// Time-of-day moment factor overrides (testing/clocks).
     pub moment_override: Option<f64>,
+    /// "Not this thang" mutes for today ([`mute_key`]); muted candidates are dropped.
+    pub muted: Vec<MuteKey>,
+    /// Evening look-ahead hour (None: 19).
+    pub evening_hour: Option<i64>,
+    /// Smart picks: event id → related read count (smart cache, events in the next 4 h).
+    pub related: Vec<(i64, usize)>,
+    /// Smart picks: a Digest read is ready for the Between gap.
+    pub between_pick: bool,
+    /// Event notes (opt-in): event id → first line of its description. Never stored or logged.
+    pub notes: Vec<(i64, String)>,
+    /// Notification text (opt-in): "3 from Sam before standup". Never stored or logged.
+    pub notif_line: Option<String>,
+}
+
+const NOTE_MAX: usize = 40;
+
+fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max { return s.to_owned() }
+    format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+}
+
+/// An event description's first non-empty line, clipped for line 2 ("Grab the deck").
+pub fn note_of(desc: &str) -> Option<String> {
+    desc.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| clip(l, NOTE_MAX))
+}
+
+/// The notification line from per-app (count, newest title) summaries: the busiest app's sender,
+/// "3 from Sam", plus "before <event>" when the next event starts within the hour.
+pub fn notif_line(apps: &[(u32, String)], next: Option<&Event>, now: Instant) -> Option<String> {
+    let (n, who) = apps.iter().filter(|(n, t)| *n > 0 && !t.trim().is_empty()).max_by_key(|(n, _)| *n)?;
+    let mut s = format!("{n} from {}", clip(who, 20));
+    if let Some(e) = next.filter(|e| (0..=60).contains(&now.minutes_until(e.start))) {
+        s.push_str(&format!(" before {}", clip(&e.title.to_lowercase(), 20)));
+    }
+    Some(s)
+}
+
+/// Lowdown settings (ROADMAP Phase 9 › Settings sheet), stored in `layout.toml [lowdown]`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LowdownPrefs {
+    /// "Your day in the lowdown": rank today's whole day; off = Phase 6 (next event only).
+    pub day: bool,
+    /// "Mornin' brief": the day brief ("3 thangs today").
+    pub morning: bool,
+    /// "Evenin' look-ahead": tomorrow's first thang from this hour (0 = off).
+    pub evening_hour: u8,
+    /// "Leave-by buffer" in minutes: 0 / 10 / 15 / 30.
+    pub leave_buffer_min: u8,
+    /// "Smart picks": related reads and the Between pick (needs smart topics).
+    pub smart: bool,
+    /// "Event notes": read event DESCRIPTION, in memory only (decision 3). Off by default.
+    pub descriptions: bool,
+    /// "Notification text": "3 from Sam before standup", in memory only. Off by default.
+    pub notifications: bool,
+    /// "Screen-off reminders": one exact alarm + a notification for the next leave-by/start. Off by default.
+    pub screen_off: bool,
+}
+
+impl Default for LowdownPrefs {
+    fn default() -> Self {
+        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true, descriptions: false, notifications: false, screen_off: false }
+    }
+}
+
+pub const LEAVE_BUFFERS: [u8; 4] = [0, 10, 15, 30];
+pub const EVENING_HOURS: [u8; 5] = [0, 18, 19, 20, 21];
+
+impl LowdownPrefs {
+    /// Apply the prefs to ranking signals and facts.
+    pub fn apply(&self, f: &mut Facts, s: &mut Signals) {
+        if !self.day {
+            f.day.retain(|e| f.event.as_ref().is_some_and(|n| n.id == e.id));
+        }
+        if !self.morning {
+            s.muted.push(MuteKey::Kind("DayBrief"));
+        }
+        if self.evening_hour == 0 {
+            s.muted.push(MuteKey::Kind("Tomorrow"));
+        } else {
+            s.evening_hour = Some(self.evening_hour as i64);
+        }
+        s.leave_buffer_min = self.leave_buffer_min as i64;
+    }
+}
+
+/// What a "Not this thang" mute matches: every candidate for one event, or one
+/// non-event kind ("Battery", "Alarm", …). The date fallback is never muted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MuteKey {
+    Event(i64),
+    Kind(&'static str),
+}
+
+/// The mute that silences `c`, or None for the date fallback.
+pub fn mute_key(c: &Candidate) -> Option<MuteKey> {
+    match (&c.tap, c.kind) {
+        (_, CandidateKind::Date) => None,
+        (Tap::Event(id), _) => Some(MuteKey::Event(*id)),
+        (_, k) => Some(MuteKey::Kind(k.name())),
+    }
+}
+
+/// Kind name back to its `&'static str` (for mutes read from disk).
+pub fn kind_name(s: &str) -> Option<&'static str> {
+    CandidateKind::ALL.iter().map(|k| k.name()).find(|n| *n == s)
 }
 
 // ----------------------------------------------------------------
@@ -570,7 +677,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         let all_day_count = f
             .day_events()
             .iter()
-            .filter(|e| e.all_day && !e.self_status.is_rejected())
+            .filter(|e| e.all_day && !e.self_status.is_rejected() && e.start.secs < tomorrow_start.secs && e.end.map_or(true, |x| x.secs > today_start.secs))
             .count();
         let ft = feat(CandidateKind::DayBrief, 1.0, moment_factor, 1.0, None);
         let score = ft.score();
@@ -590,8 +697,9 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             }
         }
         let mut line2 = String::new();
-        if let Some(gap) = biggest_gap(f) {
-            line2 = format!("biggest gap {} min", gap);
+        // The longest free stretch between today's events, in whole hours (≥ 1 h, same day only).
+        if let Some(gap) = biggest_gap(f).filter(|g| (60..1440).contains(g)) {
+            line2 = format!("{} h free between thangs", gap / 60);
         }
         out.push(Candidate {
             kind: CandidateKind::DayBrief,
@@ -679,17 +787,34 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: format!("Free till {} — catch that hang", hhmm(timed[i + 1].start)),
-                    line2: format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range),
-                    tap: Tap::Calendar,
+                    line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range) },
+                    tap: if s.between_pick { Tap::Reads(0) } else { Tap::Calendar },
                 });
                 break;
             }
         }
     }
 
+    // --- Related reads: the soonest event in the next 4 h with reads (smart picks) ---
+    if let Some((e, n)) = timed_events.iter().filter(|e| (0..=240).contains(&f.now.minutes_until(e.start)))
+        .min_by_key(|e| e.start.secs)
+        .and_then(|e| s.related.iter().find(|(id, n)| *id == e.id && *n > 0).map(|(_, n)| (e, *n)))
+    {
+        let ft = feat(CandidateKind::Related, 1.0, moment_factor, 1.0, None);
+        let h = e.start.secs.div_euclid(3600).rem_euclid(24) as u8;
+        let when = format!("{}{}", hour12(h), if h < 12 { "am" } else { "pm" });
+        out.push(Candidate {
+            kind: CandidateKind::Related,
+            score: ft.score(),
+            feat: ft,
+            headline: format!("{n} {} for your {when}", if n == 1 { "read" } else { "reads" }),
+            line2: String::new(),
+            tap: Tap::Reads(e.id),
+        });
+    }
+
     // --- Tomorrow candidate (evening: nothing left today) ---
-    // --- Tomorrow candidate (evening: nothing left today) ---
-    if today_timed.is_empty() && hour >= 19 && timed_events.len() > 0 {
+    if today_timed.is_empty() && hour >= s.evening_hour.unwrap_or(19) && timed_events.len() > 0 {
         if let Some(first_tomorrow) = f
             .day_events()
             .iter()
@@ -756,6 +881,17 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     }
 
     // Sort by score descending
+    if !s.muted.is_empty() {
+        out.retain(|c| mute_key(c).is_none_or(|k| !s.muted.contains(&k)));
+    }
+    // Event notes (opt-in) ride on the event's line 2.
+    for c in out.iter_mut() {
+        if let Tap::Event(id) = c.tap {
+            if let Some((_, n)) = s.notes.iter().find(|(e, _)| *e == id) {
+                c.line2 = if c.line2.is_empty() { n.clone() } else { format!("{} · {n}", c.line2) };
+            }
+        }
+    }
     out.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
@@ -808,6 +944,8 @@ pub enum Tap {
     Battery,
     Alarm,
     Weather,
+    /// Related reads for an event (its id), or the Between pick (0): opens the feed filtered to them.
+    Reads(i64),
     /// Candidate that isn't an event/alarm/battery etc.
     None,
 }
@@ -839,6 +977,9 @@ pub struct Lowdown {
     pub date_long: String,
     pub weather: Option<Span>,
     pub details: Vec<Span>,
+    /// The headline is the date (no candidate won): only then does `fit_measured` swap in the
+    /// long or short date. A Day brief or Between headline also taps the calendar but keeps its text.
+    pub is_date: bool,
 }
 
 /// Compose the lowdown from facts, using the ranking engine.
@@ -854,11 +995,26 @@ pub fn compose_with(f: &Facts, signals: &Signals) -> Lowdown {
 }
 
 fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
-    let candidates = rank(f, signals);
+    compose_ranked(f, &rank(f, signals), signals)
+}
+
+/// Compose from an already-ranked list (a ranking script's output); `signals` adds the
+/// opt-in notification line after the headline's own line 2.
+pub fn compose_ranked(f: &Facts, candidates: &[Candidate], signals: &Signals) -> Lowdown {
+    let mut g = compose_list(f, candidates);
+    if let Some(n) = &signals.notif_line {
+        let at = g.details.len().min(1);
+        g.details.insert(at, Span { glyph: None, text: n.clone(), tap: Tap::None });
+    }
+    g
+}
+
+fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
 
     let top = candidates.first();
     let line2 = candidates.get(1);
 
+    let is_date = !matches!(top, Some(c) if !c.headline.is_empty() && c.kind != CandidateKind::Date);
     let headline = match top {
         Some(c) if !c.headline.is_empty() => Span {
             glyph: glyph_for(&c.kind),
@@ -960,6 +1116,7 @@ fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
         details,
         date_short: f.date_short.clone(),
         date_long: f.date_long.clone(),
+        is_date,
     }
 }
 
@@ -1032,12 +1189,11 @@ fn fit_room(
     mut w: impl FnMut(&str) -> f32,
 ) -> Lowdown {
     let mut out = fit(g, cols, rows);
-    if out.headline.tap != Tap::Calendar {
-        return out;
-    }
+    // Only the date headline adapts; a Day brief or Between line also taps the calendar but keeps its text.
     // The date adapts to the room: the long form when it fits beside the
-    // weather (or alone when there is none), else the usual one.
-    if !g.date_long.is_empty() && cols > 2 {
+    // weather (or alone when there is none), else the usual one. Any other
+    // headline keeps its text; the weather gives way to it first.
+    if out.is_date && !g.date_long.is_empty() && cols > 2 {
         let wx = out
             .weather
             .as_ref()
@@ -1053,7 +1209,7 @@ fn fit_room(
             out.weather = None;
         }
     }
-    if out.weather.is_none() && head > avail && !g.date_short.is_empty() {
+    if out.is_date && out.weather.is_none() && head > avail && !g.date_short.is_empty() {
         out.headline.text = g.date_short.clone();
     }
     out
@@ -1625,6 +1781,80 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn not_this_thang_mutes_the_event_and_kind() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let top = rank(&f, &Signals::default());
+        let k = mute_key(&top[0]).expect("event candidate is mutable");
+        let s = Signals { muted: vec![k.clone()], ..Signals::default() };
+        let after = rank(&f, &s);
+        assert!(after.iter().all(|c| mute_key(c).as_ref() != Some(&k)), "muted event gone");
+        assert!(after.iter().any(|c| c.kind == CandidateKind::Date) || compose_with(&f, &s).headline.text == f.date, "date stays");
+    }
+
+    #[test]
+    fn related_reads_line_for_the_next_event() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let id = f.day[0].id;
+        let s = Signals { related: vec![(id, 2)], ..Signals::default() };
+        let c = rank(&f, &s);
+        let r = c.iter().find(|c| c.kind == CandidateKind::Related).expect("related candidate");
+        assert_eq!(r.headline, "2 reads for your 1pm");
+        assert_eq!(r.tap, Tap::Reads(id));
+        assert!(rank(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::Related), "smart off → none");
+    }
+
+    #[test]
+    fn notes_and_notification_line() {
+        assert_eq!(note_of("\n  Grab the deck\nand the cables").as_deref(), Some("Grab the deck"));
+        assert_eq!(note_of("   \n"), None);
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let id = f.day[0].id;
+        let s = Signals { notes: vec![(id, "Grab the deck".into())], ..Signals::default() };
+        let c = rank(&f, &s);
+        assert!(c.iter().filter(|c| c.tap == Tap::Event(id)).all(|c| c.line2.ends_with("Grab the deck")));
+        let apps = vec![(1, "Mom".to_owned()), (3, "Sam".to_owned())];
+        let line = notif_line(&apps, f.day.first(), f.now).unwrap();
+        assert!(line.starts_with("3 from Sam before "), "{line}");
+        let s = Signals { notif_line: Some(line.clone()), ..Signals::default() };
+        assert!(compose_with(&f, &s).details.iter().any(|d| d.text == line));
+        assert_eq!(notif_line(&[], None, f.now), None);
+    }
+
+    #[test]
+    fn day_brief_keeps_its_headline_when_the_date_fits() {
+        let mut f = base();
+        f.date_long = "Thursday, December 10th".into();
+        f.day = vec![ev(17, 30), ev(19, 0)];
+        let g = compose(&f);
+        assert!(!g.is_date && g.headline.text.contains("thangs today"), "{:?}", g.headline);
+        let shown = fit_measured(&g, 4, 2, 400.0, |s| s.len() as f32 * 10.0);
+        assert_eq!(shown.headline.text, g.headline.text, "brief not replaced by the long date");
+        let tight = Lowdown { weather: Some(Span { glyph: None, text: "58°".into(), tap: Tap::Weather }), ..g.clone() };
+        let w = |s: &str| s.len() as f32 * 10.0;
+        let room = w(&g.headline.text) + 20.0;
+        assert!(fit_measured(&tight, 4, 2, room, w).weather.is_none(), "weather gives way to a long brief");
+        assert!(g.details.iter().all(|d| !d.text.contains("min")), "{:?}", g.details);
+    }
+
+    #[test]
+    fn day_brief_counts_only_todays_all_day() {
+        let mut f = base();
+        let mut a = ev(0, 0);
+        a.all_day = true;
+        a.end = Some(Instant { secs: a.start.secs + 86_400 });
+        let mut tomorrow = a.clone();
+        tomorrow.id = 77;
+        tomorrow.start.secs += 86_400;
+        tomorrow.end = Some(Instant { secs: tomorrow.start.secs + 86_400 });
+        f.day = vec![a, tomorrow, ev(17, 30)];
+        let g = compose(&f);
+        assert!(g.headline.text.starts_with("2 thangs today"), "{}", g.headline.text);
+    }
+
+    #[test]
     fn seen_penalty_reduces_score_after_threshold() {
         let mut f = base();
         f.day = vec![ev(13, 0)]; // NextUp at 13:00, 25 min away
@@ -1773,6 +2003,7 @@ mod preview_tests {
             },
             date_short: date.into(),
             date_long: String::new(),
+            is_date: true,
             weather: w.map(|t| Span {
                 glyph: None,
                 text: t.into(),
@@ -1804,4 +2035,5 @@ mod preview_tests {
         );
         assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
     }
+
 }

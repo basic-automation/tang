@@ -1,0 +1,9 @@
+# Phase 9 4×2 Lowdown (desktop): rows = 2 on the tang:lowdown widget draws today's timeline strip.
+# Data dir: lowdown-day-fixture.sh DIR, set `rows = 2` on the tang:lowdown [[widget]] in DIR/files/layout.toml.
+[[step]]
+wait = 4000
+
+[[step]]
+wait = 500
+expect_text = "Today's timeline, 2 events"
+shot = "lowdown-4x2"

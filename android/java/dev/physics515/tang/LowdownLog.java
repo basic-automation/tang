@@ -8,7 +8,8 @@ import java.io.FileWriter;
 
 /**
  * Phase 6 exit-test log: one CSV line per lowdown / weather event,
- * "unix_ms,screen_on,event". Lets a normal day of use show whether Tang ever
+ * "unix_ms,screen_on,event". Phase 9 adds ranking lines whose event is
+ * "rank:kind:score:rank:compose_us:outcome" (outcome shown / tapped / muted). Lets a normal day of use show whether Tang ever
  * does lowdown or weather work with the screen off (scripts/lowdown-battery.sh
  * pulls it with dumpsys batterystats). Capped at 256 KB (oldest half dropped).
  */
