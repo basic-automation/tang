@@ -292,7 +292,10 @@ fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
 // light's mirror image lies past the top edge, so flat paper gets only a faint
 // wash; tipping the top back brings it down the screen as a brighter, tighter
 // bar; rolling turns the bar and widens it on the low side.
-fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 {
+fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 { return pow(spec_base(p, n), k); }
+// The reflection's alignment with the strip light (0..1); raise to a power
+// for a highlight of that sharpness (one base serves several).
+fn spec_base(p: vec2<f32>, n: vec3<f32>) -> f32 {
     let vp = u.viewport;
     // The light hangs above and in front of the viewer: "up" turned 45° toward
     // the viewer, so the bar crosses the middle with the phone at 45° (most
@@ -310,7 +313,7 @@ fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 {
     // Along the strip every direction is lit: compare only across it.
     let rp = normalize(r - a * dot(r, a));
     let lp = normalize(up - a * dot(up, a));
-    return pow(max(dot(rp, lp), 0.0), k);
+    return max(dot(rp, lp), 0.0);
 }
 
 fn photo_at(p: vec2<f32>) -> vec3<f32> {
@@ -326,12 +329,13 @@ fn photo_at(p: vec2<f32>) -> vec3<f32> {
 // smooth across a few px, so the glass computes it once for all its taps.
 fn wall_k(p: vec2<f32>) -> vec2<f32> {
     if (!(u.paper.a > 0.5 && u.paper.a < 1.5)) { return vec2(1.0, 0.0); }
-    let lift = tooth_lift(p);
+    let b = spec_base(p, vec3(0.0, 0.0, 1.0));
+    let lift = 1.0 + 3.0 * (pow(b, 10.0) * 0.6 + pow(b, 70.0) * 0.4);   // tooth_lift
     if (u.has_wall < 0.5) { return vec2(lift, 0.0); }
     // The wallpaper peeks through the paper: faintly everywhere, more
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: half as much shows.
-    let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
+    let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
     let cup = select(1.0, 0.5, key_d(p) < 0.0);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) half of that
 }
@@ -490,7 +494,8 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     // soft lustre as the paper they sit on.
     if (finish_d(p, 5.5, 7.5) < 0.0) {
         let n0 = vec3(0.0, 0.0, 1.0);
-        let s0 = (spec(p, n0, 10.0) * 0.6 + spec(p, n0, 70.0) * 0.4) * u.sheen.z * 0.1;
+        let sb_ = spec_base(p, n0);
+        let s0 = (pow(sb_, 10.0) * 0.6 + pow(sb_, 70.0) * 0.4) * u.sheen.z * 0.1;
         return vec4(vec3(s0), 0.0);
     }
     var d = 1e9;
@@ -553,10 +558,12 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
         let out = grad_n(gg);
         let t = clamp(1.0 + gd / (10.0 * sc), 0.0, 1.0);
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
-        let gs = (spec(p, gn, 420.0) * 0.7 + spec(p, gn, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
+        let sb_ = spec_base(p, gn);
+        let gs = (pow(sb_, 420.0) * 0.7 + pow(sb_, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
         return vec4(vec3(gs), 0.0);
     }
-    let s = (spec(p, n, 10.0) * 0.6 + spec(p, n, 70.0) * 0.4) * u.sheen.z * 0.14;   // lustre: a soft sheen, well under the glass's glare
+    let sb_ = spec_base(p, n);
+    let s = (pow(sb_, 10.0) * 0.6 + pow(sb_, 70.0) * 0.4) * u.sheen.z * 0.14;   // lustre: a soft sheen, well under the glass's glare
     return vec4(vec3(s), 0.0);
 }
 
