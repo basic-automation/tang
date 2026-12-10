@@ -826,6 +826,11 @@ pub fn compose(f: &Facts) -> Lowdown {
     compose_rank(f, &Signals::default())
 }
 
+/// [`compose`] with ranking signals (smart cache, seen penalty, leave-by buffer).
+pub fn compose_with(f: &Facts, signals: &Signals) -> Lowdown {
+    compose_rank(f, signals)
+}
+
 fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
     let candidates = rank(f, signals);
 

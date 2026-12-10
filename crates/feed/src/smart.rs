@@ -61,6 +61,8 @@ pub fn key(e: &Entry) -> Key {
 /// Deletes the model and every stored vector (turning smart topics off).
 pub fn remove(feed_dir: &Path, store: &Store) -> Result<(), String> {
     smart_core::remove(feed_dir)?;
+    // The Lowdown's event vectors and cache go with the model (`files/lowdown.db`).
+    if let Some(files) = feed_dir.parent() { crate::lowdown_smart::forget(files) }
     store.clear_vectors().map_err(|e| e.to_string())
 }
 
