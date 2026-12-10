@@ -101,8 +101,6 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if ((b.z < 2.5 || b.z > 4.5) && abs(b.z - 8.0) > 0.5) { continue; }
-        // Floating glass (palette, name pill) is drawn later, over the UI.
-        if (u.cells.w > 0.5 && (b.z > 3.5 && b.z < 4.5 || b.z > 7.5)) { continue; }
         if (b.z > 3.5 && b.z < 4.5) {
             // Arc band around centre a.xy: radius a.z, half thickness a.w,
             // mid angle b.x (0 up, clockwise), half span b.y; round ends.
