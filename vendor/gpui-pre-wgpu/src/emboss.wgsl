@@ -161,9 +161,12 @@ fn panel_d(p: vec2<f32>) -> f32 {
 // to finish what was read (tint, thickness, lit rim, glint).
 struct Warp { q: vec2<f32>, dsp: vec2<f32>, fr: f32 };
 fn glass_warp(p: vec2<f32>, gd: f32, outn: vec2<f32>, sc: f32) -> Warp {
-    let edge = 1.0 - smoothstep(0.0, 24.0 * sc, -gd);
+    // A lens that reaches well into the body (not just the rim), plus a
+    // gentle swell across it, and a real frost (~5 dp) so what's behind blurs.
+    let edge = 1.0 - smoothstep(0.0, 40.0 * sc, -gd);
     let bend = edge * edge * 44.0 * sc;
-    return Warp(p - outn * bend + outn * gd * 0.06, outn * edge * edge * 3.5 * sc, 1.0 * sc);
+    let swell = sin(clamp(-gd / (30.0 * sc), 0.0, 1.0) * 1.5708) * 6.0 * sc;
+    return Warp(p - outn * (bend + swell) + outn * gd * 0.06, outn * edge * edge * 3.5 * sc, 5.0 * sc);
 }
 fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
     var gc = mix(raw, u.tint.rgb, max(u.tint.a, 0.0));
@@ -179,9 +182,14 @@ fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32
 fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
     let w = glass_warp(p, gd, outn, sc);
     var gc = vec3(wall_at(w.q - w.dsp).r, wall_at(w.q).g, wall_at(w.q + w.dsp).b) * 2.0;
-    gc += wall_at(w.q + vec2(w.fr, 0.0)); gc += wall_at(w.q - vec2(w.fr, 0.0));
-    gc += wall_at(w.q + vec2(0.0, w.fr)); gc += wall_at(w.q - vec2(0.0, w.fr));
-    return glass_finish(gc / 6.0, gd, outn, tw, sc);
+    // Frost: two rings of taps (12) around the lensed point.
+    for (var k = 0; k < 6; k = k + 1) {
+        let a = f32(k) * 1.0472;
+        let o = vec2(cos(a), sin(a));
+        gc += wall_at(w.q + o * w.fr) * 0.5;
+        gc += wall_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
+    }
+    return glass_finish(gc / 8.0, gd, outn, tw, sc);
 }
 
 // Outward normal of a distance field at p.
@@ -538,9 +546,14 @@ fn float_d(p: vec2<f32>) -> f32 {
     // The dock's glass (glass_warp / glass_finish), reading the frame copy.
     let w = glass_warp(p, gd, outn, sc);
     var gc = vec3(snap_at(w.q - w.dsp).r, snap_at(w.q).g, snap_at(w.q + w.dsp).b) * 2.0;
-    gc += snap_at(w.q + vec2(w.fr, 0.0)); gc += snap_at(w.q - vec2(w.fr, 0.0));
-    gc += snap_at(w.q + vec2(0.0, w.fr)); gc += snap_at(w.q - vec2(0.0, w.fr));
-    gc = glass_finish(gc / 6.0, gd, outn, tw, sc);
+    // Frost: two rings of taps (12) around the lensed point.
+    for (var k = 0; k < 6; k = k + 1) {
+        let a = f32(k) * 1.0472;
+        let o = vec2(cos(a), sin(a));
+        gc += snap_at(w.q + o * w.fr) * 0.5;
+        gc += snap_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
+    }
+    gc = glass_finish(gc / 8.0, gd, outn, tw, sc);
     // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
     let cov = clamp(0.5 - gd, 0.0, 1.0);
     return vec4(gc, cov);
