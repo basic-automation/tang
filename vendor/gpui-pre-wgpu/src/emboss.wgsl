@@ -20,6 +20,8 @@ struct U {
     // Up to the room's strip light in screen axes: xyw = (x, y, z); z: strength.
     sheen: vec4<f32>,
     tint: vec4<f32>,
+    // A wash of the theme's background over a photo wallpaper: rgb, a = amount.
+    wash: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -289,7 +291,8 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
     let ex = u.viewport - u.tex * sc;
     let off = vec2(ex.x * u.cells.z, ex.y * 0.5);
     let uv = (p - off) / (u.tex * sc);
-    return textureSampleLevel(wall, smp, uv, 0.0).rgb;
+    let ph = textureSampleLevel(wall, smp, uv, 0.0).rgb;
+    return mix(ph, u.wash.rgb, u.wash.a);
 }
 
 @fragment fn fs(v: VO) -> @location(0) vec4<f32> {

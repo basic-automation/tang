@@ -75,10 +75,12 @@ pub struct Look {
     pub sheen: f32,
     /// Glass tint: rgb, and how much of it (0..1).
     pub tint: [f32; 4],
+    /// Wash over a photo wallpaper: theme background rgb, amount.
+    pub wash: [f32; 4],
 }
 
 impl Default for Look {
-    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0, grain_over: false, alphas: [0.0; 2], up: [0.0, 0.7, 0.7], sheen: 0.0, tint: [1.0, 1.0, 1.0, 0.12] } }
+    fn default() -> Self { Look { band: 30.0, refract: 18.0, shade: 0.9, shadow: 10.0, paper: None, dark: [0.0; 4], light: [0.0; 4], fine: 1.0, coarse: 3.0, grain_over: false, alphas: [0.0; 2], up: [0.0, 0.7, 0.7], sheen: 0.0, tint: [1.0, 1.0, 1.0, 0.12], wash: [0.0; 4] } }
 }
 
 #[derive(Default)]
@@ -238,7 +240,7 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
         let float_shadow = mk2("emboss-float-shadow", "fs_float_shadow", shade, wgpu::ColorWrites::COLOR);
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 144, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 160, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
@@ -283,11 +285,11 @@ impl Gpu {
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
-        let u: [f32; 36] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let u: [f32; 40] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
