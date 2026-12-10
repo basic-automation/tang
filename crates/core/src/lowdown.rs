@@ -677,7 +677,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         let all_day_count = f
             .day_events()
             .iter()
-            .filter(|e| e.all_day && !e.self_status.is_rejected())
+            .filter(|e| e.all_day && !e.self_status.is_rejected() && e.start.secs < tomorrow_start.secs && e.end.map_or(true, |x| x.secs > today_start.secs))
             .count();
         let ft = feat(CandidateKind::DayBrief, 1.0, moment_factor, 1.0, None);
         let score = ft.score();
@@ -697,8 +697,9 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             }
         }
         let mut line2 = String::new();
-        if let Some(gap) = biggest_gap(f) {
-            line2 = format!("biggest gap {} min", gap);
+        // The longest free stretch between today's events, in whole hours (≥ 1 h, same day only).
+        if let Some(gap) = biggest_gap(f).filter(|g| (60..1440).contains(g)) {
+            line2 = format!("{} h free between thangs", gap / 60);
         }
         out.push(Candidate {
             kind: CandidateKind::DayBrief,
@@ -976,6 +977,9 @@ pub struct Lowdown {
     pub date_long: String,
     pub weather: Option<Span>,
     pub details: Vec<Span>,
+    /// The headline is the date (no candidate won): only then does `fit_measured` swap in the
+    /// long or short date. A Day brief or Between headline also taps the calendar but keeps its text.
+    pub is_date: bool,
 }
 
 /// Compose the lowdown from facts, using the ranking engine.
@@ -1010,6 +1014,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
     let top = candidates.first();
     let line2 = candidates.get(1);
 
+    let is_date = !matches!(top, Some(c) if !c.headline.is_empty() && c.kind != CandidateKind::Date);
     let headline = match top {
         Some(c) if !c.headline.is_empty() => Span {
             glyph: glyph_for(&c.kind),
@@ -1111,6 +1116,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
         details,
         date_short: f.date_short.clone(),
         date_long: f.date_long.clone(),
+        is_date,
     }
 }
 
@@ -1183,12 +1189,11 @@ fn fit_room(
     mut w: impl FnMut(&str) -> f32,
 ) -> Lowdown {
     let mut out = fit(g, cols, rows);
-    if out.headline.tap != Tap::Calendar {
-        return out;
-    }
+    // Only the date headline adapts; a Day brief or Between line also taps the calendar but keeps its text.
     // The date adapts to the room: the long form when it fits beside the
-    // weather (or alone when there is none), else the usual one.
-    if !g.date_long.is_empty() && cols > 2 {
+    // weather (or alone when there is none), else the usual one. Any other
+    // headline keeps its text; the weather gives way to it first.
+    if out.is_date && !g.date_long.is_empty() && cols > 2 {
         let wx = out
             .weather
             .as_ref()
@@ -1204,7 +1209,7 @@ fn fit_room(
             out.weather = None;
         }
     }
-    if out.weather.is_none() && head > avail && !g.date_short.is_empty() {
+    if out.is_date && out.weather.is_none() && head > avail && !g.date_short.is_empty() {
         out.headline.text = g.date_short.clone();
     }
     out
@@ -1819,6 +1824,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn day_brief_keeps_its_headline_when_the_date_fits() {
+        let mut f = base();
+        f.date_long = "Thursday, December 10th".into();
+        f.day = vec![ev(17, 30), ev(19, 0)];
+        let g = compose(&f);
+        assert!(!g.is_date && g.headline.text.contains("thangs today"), "{:?}", g.headline);
+        let shown = fit_measured(&g, 4, 2, 400.0, |s| s.len() as f32 * 10.0);
+        assert_eq!(shown.headline.text, g.headline.text, "brief not replaced by the long date");
+        let tight = Lowdown { weather: Some(Span { glyph: None, text: "58°".into(), tap: Tap::Weather }), ..g.clone() };
+        let w = |s: &str| s.len() as f32 * 10.0;
+        let room = w(&g.headline.text) + 20.0;
+        assert!(fit_measured(&tight, 4, 2, room, w).weather.is_none(), "weather gives way to a long brief");
+        assert!(g.details.iter().all(|d| !d.text.contains("min")), "{:?}", g.details);
+    }
+
+    #[test]
+    fn day_brief_counts_only_todays_all_day() {
+        let mut f = base();
+        let mut a = ev(0, 0);
+        a.all_day = true;
+        a.end = Some(Instant { secs: a.start.secs + 86_400 });
+        let mut tomorrow = a.clone();
+        tomorrow.id = 77;
+        tomorrow.start.secs += 86_400;
+        tomorrow.end = Some(Instant { secs: tomorrow.start.secs + 86_400 });
+        f.day = vec![a, tomorrow, ev(17, 30)];
+        let g = compose(&f);
+        assert!(g.headline.text.starts_with("2 thangs today"), "{}", g.headline.text);
+    }
+
+    #[test]
     fn seen_penalty_reduces_score_after_threshold() {
         let mut f = base();
         f.day = vec![ev(13, 0)]; // NextUp at 13:00, 25 min away
@@ -1967,6 +2003,7 @@ mod preview_tests {
             },
             date_short: date.into(),
             date_long: String::new(),
+            is_date: true,
             weather: w.map(|t| Span {
                 glyph: None,
                 text: t.into(),
