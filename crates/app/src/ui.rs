@@ -5823,36 +5823,41 @@ impl LauncherView {
         )
     }
 
+    /// Whether any sheet, scrim or menu that covers home is open, so native
+    /// widget views (which sit above the GPUI surface) must be hidden.
+    fn overlays_cover_home(&self) -> bool {
+        // Every sheet / scrim GPUI draws over home: native widget views sit
+        // above the GPUI surface, so anything that covers home must hide
+        // them (they fade, WidgetHost.setVisible) or they float on top.
+        self.drawer_open()
+            || self.menu.is_some()
+            || self.home_menu.is_some()
+            || self.widget_menu.is_some()
+            || self.widget_picker.is_some()
+            || self.settings_open
+            || self.shape_picker
+            || self.pin_request.is_some()
+            || self.widget_edit.is_some()
+            || self.folder_open.is_some()
+            || self.folder_menu.is_some()
+            || self.folder_confirm_remove.is_some()
+            || self.preview.is_some()
+            || self.edit.screen.is_some()
+            || self.edit.add_page
+            || self.edit.picker.is_some()
+            || self.edit.confirm.is_some()
+            || self.weather_sheet.is_some()
+            || self.weather_details
+            || self.calendars.is_some()
+            || self.icon_picker.is_some()
+            || self.lowdown_menu.is_some()
+            || self.drag.as_ref().is_some_and(|d| d.lifted)
+            || self.wdrag.as_ref().is_some_and(|d| d.lifted)
+    }
+
     /// Push widget placement / visibility to WidgetHost when it changed.
     fn sync_widgets(&mut self, scale: f32, home_visible: bool, vw: f32) {
-        let shown = home_visible
-            && !self.drawer_open()
-            && self.menu.is_none()
-            && self.home_menu.is_none()
-            && self.widget_menu.is_none()
-            && self.widget_picker.is_none()
-            && !self.settings_open
-            && !self.shape_picker
-            && self.pin_request.is_none()
-            && self.widget_edit.is_none()
-            && self.folder_open.is_none()
-            && self.folder_menu.is_none()
-            && self.folder_confirm_remove.is_none()
-            && self.preview.is_none()
-            // Every sheet / scrim GPUI draws over home: native widget views sit
-            // above the GPUI surface, so anything that covers home must hide
-            // them (they fade, WidgetHost.setVisible) or they float on top.
-            && self.edit.screen.is_none()
-            && !self.edit.add_page
-            && self.edit.picker.is_none()
-            && self.edit.confirm.is_none()
-            && self.weather_sheet.is_none()
-            && !self.weather_details
-            && self.calendars.is_none()
-            && self.icon_picker.is_none()
-            && self.lowdown_menu.is_none()
-            && !self.drag.as_ref().is_some_and(|d| d.lifted)
-            && !self.wdrag.as_ref().is_some_and(|d| d.lifted);
+        let shown = home_visible && !self.overlays_cover_home();
         // A dropped widget still binding / configuring has no view yet.
         let pending = self.pending_widget.as_ref().map(|p| p.id);
         // Once per run, with the layout loaded and no widget mid-add / drag:
@@ -12435,6 +12440,149 @@ mod motion_k_tests {
         assert_eq!(super::motion_k(1.0, true), 0.5);
         assert_eq!(super::motion_k(0.0, false), 0.25);
         assert_eq!(super::motion_k(1.0, false), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod overlay_rule_tests {
+    /// Minimal flag struct mirroring the overlay flags that
+    /// `overlays_cover_home` consults. Full `LauncherView` is not
+    /// host-constructible (Android-only, depends on gpui-mobile and JNI), so
+    /// we test the predicate logic on this standalone representation.
+    struct OverlayFlags {
+        drawer: bool,
+        menu: bool,
+        home_menu: bool,
+        widget_menu: bool,
+        widget_picker: bool,
+        settings_open: bool,
+        shape_picker: bool,
+        pin_request: bool,
+        widget_edit: bool,
+        folder_open: bool,
+        folder_menu: bool,
+        folder_confirm_remove: bool,
+        preview: bool,
+        edit_screen: bool,
+        edit_add_page: bool,
+        edit_picker: bool,
+        edit_confirm: bool,
+        weather_sheet: bool,
+        weather_details: bool,
+        calendars: bool,
+        icon_picker: bool,
+        lowdown_menu: bool,
+        drag_lifted: bool,
+        wdrag_lifted: bool,
+    }
+
+    /// Standalone version of `overlays_cover_home` operating on the minimal
+    /// flag struct. Must stay in sync with the real method.
+    fn overlays_cover_home(f: &OverlayFlags) -> bool {
+        f.drawer
+            || f.menu
+            || f.home_menu
+            || f.widget_menu
+            || f.widget_picker
+            || f.settings_open
+            || f.shape_picker
+            || f.pin_request
+            || f.widget_edit
+            || f.folder_open
+            || f.folder_menu
+            || f.folder_confirm_remove
+            || f.preview
+            || f.edit_screen
+            || f.edit_add_page
+            || f.edit_picker
+            || f.edit_confirm
+            || f.weather_sheet
+            || f.weather_details
+            || f.calendars
+            || f.icon_picker
+            || f.lowdown_menu
+            || f.drag_lifted
+            || f.wdrag_lifted
+    }
+
+    #[test]
+    fn no_flags_shows_widgets() {
+        let f = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
+        assert!(!overlays_cover_home(&f), "all flags clear → widgets shown");
+    }
+
+    /// Walk every overlay flag: with all others clear, setting ANY single one
+    /// must hide widgets (overlays_cover_home returns true).
+    #[test]
+    fn every_flag_hides_widgets() {
+        let base = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
+
+        let cases: Vec<(&str, fn(&mut OverlayFlags))> = vec![
+            ("drawer",            |f| f.drawer = true),
+            ("menu",              |f| f.menu = true),
+            ("home_menu",         |f| f.home_menu = true),
+            ("widget_menu",       |f| f.widget_menu = true),
+            ("widget_picker",     |f| f.widget_picker = true),
+            ("settings_open",     |f| f.settings_open = true),
+            ("shape_picker",      |f| f.shape_picker = true),
+            ("pin_request",       |f| f.pin_request = true),
+            ("widget_edit",       |f| f.widget_edit = true),
+            ("folder_open",       |f| f.folder_open = true),
+            ("folder_menu",       |f| f.folder_menu = true),
+            ("folder_confirm_remove", |f| f.folder_confirm_remove = true),
+            ("preview",           |f| f.preview = true),
+            ("edit_screen",       |f| f.edit_screen = true),
+            ("edit_add_page",     |f| f.edit_add_page = true),
+            ("edit_picker",       |f| f.edit_picker = true),
+            ("edit_confirm",      |f| f.edit_confirm = true),
+            ("weather_sheet",     |f| f.weather_sheet = true),
+            ("weather_details",   |f| f.weather_details = true),
+            ("calendars",         |f| f.calendars = true),
+            ("icon_picker",       |f| f.icon_picker = true),
+            ("lowdown_menu",      |f| f.lowdown_menu = true),
+            ("drag_lifted",       |f| f.drag_lifted = true),
+            ("wdrag_lifted",      |f| f.wdrag_lifted = true),
+        ];
+
+        for (name, setter) in cases {
+            let mut f = OverlayFlags { ..base };
+            setter(&mut f);
+            assert!(overlays_cover_home(&f), "{name} alone should hide widgets");
+        }
+    }
+
+    /// Leaked-id reconciliation regression: given a bound set and a layout
+    /// missing ids (not during undo/pending/drag windows), leaked_widget_ids
+    /// returns exactly the leaked ones; suppressed when pending is set.
+    /// Uses tang_core::Layout which IS host-constructible.
+    #[test]
+    fn leaked_widget_ids_regression() {
+        use tang_core::layout::{HostedWidget, Layout};
+        use tang_core::Config;
+
+        let mut l = Layout::migrate(&Config::default());
+        let w = |id| HostedWidget {
+            id,
+            provider: "p/P".into(),
+            rows: 1,
+            min_rows: 1,
+            at: None,
+            cols: 4,
+            page: "home".into(),
+            ws: None,
+            min_cols: 0,
+            max_cols: 0,
+            max_rows: 0,
+        };
+        l.widgets = vec![w(5), w(-1)];
+
+        // id 7 is bound but not in layout → leaked.
+        assert_eq!(l.leaked_widget_ids(&[5, 7, 9], Some(9)), vec![7], "layout id and mid-bind id stay");
+        // No bound id outside layout.
+        assert!(l.leaked_widget_ids(&[5], None).is_empty());
+        // read_only skips everything.
+        l.read_only = true;
+        assert!(l.leaked_widget_ids(&[7], None).is_empty(), "never trust a newer Tang's layout");
     }
 }
 

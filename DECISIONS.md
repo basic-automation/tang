@@ -3,6 +3,32 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-09 — widget-overlay-rule slice (`roadmap/widget-overlay-rule`)
+
+1. **Predicate extraction shape** — Extracted the 24-clause hiding rule into
+   `fn overlays_cover_home(&self) -> bool` returning true when ANY overlay is
+   active, negated in `sync_widgets` as `home_visible && !overlays_cover_home()`.
+   This is logically equivalent to the original conjunction `home_visible && !a
+   && !b && !c …` (De Morgan). Chose a named predicate over a struct summarising
+   overlay state because the predicate is called from only one place and a
+   struct would add indirection without benefit.
+
+2. **Test placement** — `crates/app` (`tang` crate) is `#![cfg(target_os =
+   "android")]`, so integration tests in `crates/app/tests/` also compile
+   nowhere. Added `#[cfg(test)] mod overlay_rule_tests` inside `ui.rs` with a
+   minimal `OverlayFlags` struct that mirrors the boolean state the predicate
+   consults. Full `LauncherView` is not host-constructible (depends on
+   gpui-mobile and JNI). The leaked-widget-ids regression test uses
+   `tang_core::Layout` directly (IS host-constructible) and is placed in the
+   same module.
+
+3. **Layout round-trip with widgets on every page type (not host-testable)** —
+   The persist layer (`crates/app/src/persist.rs`) reads/writes layout.toml
+   via `tang_android_bridge::actions::files_dir()` which is a JNI call. There
+   is no in-memory round-trip API on `Layout` that serialises/deserialises
+   without the filesystem bridge. Documented here as not host-testable; no test
+   added.
+
 ## 2026-12-07 — HOME contract regression slice (`roadmap/home-contract`)
 
 1. **Feed→HOME freeze recorded, not fixed in this slice.** On desktop headless,
@@ -637,6 +663,45 @@ docs/rig-on-device.md (PR #37, merged d97141684) fully answers the spike's quest
 
 Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges second should rebase and keep both entries (trivial adjacency conflict).
 
+## 2026-12-09 — read-aloud host-test coverage audit and gaps (roadmap/read-aloud-host-tests)
+
+1. **Coverage audit summary.** ROADMAP.md line 223 (Phase 10 Tests) was audited against
+   docs/design/read-aloud.md §9. Results:
+   - **Chunking/sentence boundaries:** ✓ covered by speak.rs `#[cfg(test)] mod tests`
+     (abbreviations, decimals, quotes, URLs, 300-char cap, CJK punctuation, mark runs).
+   - **Block → script mapping:** ✓ covered (code skipped with cue, links as text, images
+     skipped, hash stability, title/byline, resume store roundtrip from speak.rs).
+   - **Text prep on real article HTML fixtures:** ✗ gap — existing tests use inline tiny HTML
+     only. Added `crates/feed/tests/read_aloud.rs` with `real_article_small_speaks_flow` and
+     `real_article_with_table_speaks_rows` using fixture files `article-small.html` and
+     `article-with-table.html`.
+   - **Phoneme-duration → word-range mapping:** N/A not host-testable. This mapping is
+     entirely device/Java-side: system voice uses `UtteranceProgressListener.onRangeStart`
+     (API 26+), Tang voice gets per-phoneme durations from the Kokoro model at ONNX
+     inference time and maps back to word ranges in Java. The Rust phoneme pipeline
+     (text → phonemes → token ids in `crates/feed/src/voice.rs`) stops at ONNX inference;
+     no Rust-side pure function performs word-range mapping.
+   - **Resume model:** ✓ covered (speak.rs `hash_stable_and_resume`,
+     `resume_store_roundtrip_and_cap`, `player_transitions`).
+   - **Download state machine (fake transport):** ✗ gap — `voice_install_state` tests file
+     metadata only. Added `voice_download_with_fake_transport` in `read_aloud.rs` using the
+     same `fetch_files`→fake HTTP server pattern as `tests/smart.rs` `download_rejects_bad_checksum`.
+   - **All block types produce spoken output:** ✗ gap — existing tests only check a subset.
+     Added `all_block_types_produce_spoken_output` covering heading, para-with-link, quote,
+     bullet, image (skipped), code (cue), table row with column headers.
+
+2. **Line 223 left unticked.** Per the tick rule: phoneme-duration → word-range mapping is
+   materially testable only on device, but the gap is documented in the PR body and
+   DECISIONS.md with full rationale.
+
+3. **No production code changed.** Only test fixtures, integration tests, and this file added.
+
+4. **New test fixture files:** `crates/feed/tests/fixtures/article-small.html` (realistic news
+   article with title, byline by meta[name=author], heading, code block, image, link),
+   `article-with-table.html` (benchmark results with an HTML table).
+
+5. **Test gate:** `cargo test -p tang-feed -j 4` green.
+
 ## 2026-12-09 — Phase 16 settings item closed with the missing licence note (radar-rainviewer-note)
 - The ROADMAP item bundled three things: ⋮ menu, key fields + submit, and a RainViewer
   non-commercial licence note. Inspection showed the first two already shipped on main
@@ -707,3 +772,32 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 2. **`BridgeEvent::send()` error path** — `events.rs:85` uses `{ev:?}` which would format the variant. `NotificationsChanged` is tag-only, so this is safe. A hypothetical future variant carrying notification text would need care — but today no such variant exists.
 
 3. **Runtime / on-device** — This audit covers the host-side code only. Confirmation that no Android system service (StatusBarManager, notification storage) logs or persists text on-device remains with the Phase 12 device item (ROADMAP line 277).
+
+## 2026-12-09 — Phase 9 core ranking engine (roadmap/lowdown-day-core)
+
+1. **`ScoreTable` constants** chosen with rationale:
+   - `urgency_window_min: 90` — urgency ramp starts 90 min before event, matching typical prep timing. Combined with `EVENT_WINDOW_MIN: 60` (NextUp/Now generation window) so only events ≤60 min away generate per-event candidates.
+   - `urgency_decay_after_start: 10` — stays at 1.0 for 10 min after start, then drops to 0.
+   - `base_score` values: Now (110) > NextUp (100) > LeaveBy (90) > Clash (70) > DayBrief (50) > Alarm (45) > Between (40) > Related (35) > Tomorrow (30) > Battery (25) > AllDay (20) > WeatherTurn (15) > Date (10). This ordering means a time-sensitive event always beats a reminder or summary.
+
+2. **`calendar_id` type: `String`.** The existing calendar code in `crates/core/src/calendar/` uses `"dev-{id}"` and `"ics-{n}"` format strings → String is the right type.
+
+3. **`self_status` representation:** `SelfStatus` enum with `None`, `Accepted`, `Declined`, `Tentative`, `Cancelled` variants (matching Android's CalendarContract ATTENDEE_STATUS). A helper `is_rejected()` on the type filters Declined/Cancelled.
+
+4. **DayBrief uses `today_timed` only.** To avoid creating a DayBrief for tomorrow's events in the evening (which would block the Tomorrow candidate), the DayBrief count and first-at time consider only events whose start falls within the current local wall-clock day (today_start ≤ start < tomorrow_start).
+
+5. **`compose_rank` pushes the top candidate's `line2` first.** The old compose_rank only used the second candidate; the new version pushes the top candidate's `line2` (e.g. time_range + location) as the first detail span, then appends the second candidate's `line2` (e.g. battery). This preserves Phase 6's `event_within_an_hour_is_the_headline` assertion that details[0] shows time range.
+
+6. **Battery candidate includes `full_by` text** in its line2, matching the Phase 6 compose behavior (previously only the compose_rank fallback had it).
+
+## 2026-12-09 — Lowdown day fixes (PR #48 goldfish P0s)
+
+1. **Between filter semantics (lowdown.rs:395).** The original filter used `f.now.minutes_until(end) <= 0`, which selects only events whose end is in the past (already finished). This means the Between candidate only looked at gaps between already-finished events. Fix: change to `>= 0`, so it considers gaps between events that are still ongoing or future (a live gap). The loop then pairs `timed[i].end → timed[i+1].start`, which is correct for a live gap: if event A ends at 10:00 and event B starts at 11:00, the gap is 60 min.
+
+2. **Seen penalty and sim bonus applied in `rank()`.** The `Signals`/`ScoreTable` structs declared `seen_ids`, `seen_count`, `sim_bonus_pct`, `similarity`, `seen_penalty_fraction`, and `sim_max_fraction` but `rank()` never read them — score was `base(kind) × urgency × moment` only. Added `score_adjustment()` helper that computes a multiplicative factor from seen penalty (event shown ≥3 opens unchanged without tap → −50% for 2h) and sim bonus (≤20% cap, 0 when smart is off). Applied to every event-based candidate in `rank()`.
+
+## 2026-12-09 — Goldfish re-review P0/P1 fixes (day bridge + penalty expiry)
+
+3. **`Facts::day_events()` bridge for the production single-event feed.** Re-review found a new P0: in production `f.day` is never populated (the Java side emits one `event` line; the parser and `ui.rs` only set `f.event`), so every event-based candidate in `rank()` saw an empty day and only Date/Alarm/Battery survived. Fixed with option (b) from the review: `Facts::day_events()` returns `&f.day` when non-empty, else a one-element slice of `f.event`; `rank()`, `biggest_gap()` and `Facts::next()` all read through it. Chosen over option (a) (parser pushes to `f.day` + Java emits multiple event lines) because (a) needs a Java-side protocol change; the bridge is core-only and reversible. Multi-event production feeds remain a follow-up when the Java side grows batched event output.
+4. **Seen penalty now expires.** P1: `SCORE_TABLE.seen_penalty_min` (2 h) was declared but never read — the −50% applied forever. Added `Signals::seen_age_min: Option<i64>` (minutes since last shown; `None` = unknown → penalty applies as before, conservative). `score_adjustment()` skips the penalty when age ≥ 120 min. Production has no show-history store yet, so nothing passes `Some(_)` today; the field is ready for Phase 9 smart wiring. New tests: `seen_penalty_expires_after_two_hours`, `lone_event_without_day_ranks_next_up`.
+5. **Repo-wide `cargo fmt --check` is not clean on main** (hundreds of pre-existing diffs in untouched files); only edited files are kept fmt-clean by hand. Not enforcing repo-wide formatting here to keep the diff surgical.
