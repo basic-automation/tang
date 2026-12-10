@@ -49,7 +49,8 @@ const FAR: f32 = 6.0e4;
 struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
 // Written into Rgba16Float targets: clamp so "no shape" (1e9) stays finite.
 @fragment fn fs_field(v: VO) -> FieldOut {
-    let p = v.pos.xy;
+    // Half resolution: this texel's centre in screen px.
+    let p = v.pos.xy * 2.0;
     let c = vec4(FAR);
     let a = min(vec4(key_d_slow(p), key_hard_slow(p), dock_d_slow(p).x, panel_d_slow(p)), c);
     let b = min(vec4(finish_d_slow(p, 1.5, 2.5), finish_d_slow(p, 5.5, 6.5), finish_d_slow(p, 5.5, 7.5), 0.0), c);

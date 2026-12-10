@@ -159,13 +159,15 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         tilt = new android.hardware.SensorEventListener() {
             @Override public void onSensorChanged(android.hardware.SensorEvent e) {
                 // Smooth (~0.15 s), then send only steps a highlight would show.
-                for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f - grav[i]) * 0.25f;
+                // Heavier smoothing (~0.4 s) so the glare glides; left/right tilt
+                // turns it half as far.
+                for (int i = 0; i < 3; i++) grav[i] += (e.values[i] / 9.81f * (i == 0 ? 0.5f : 1f) - grav[i]) * 0.1f;
                 float d = Math.abs(grav[0] - sent[0]) + Math.abs(grav[1] - sent[1]) + Math.abs(grav[2] - sent[2]);
                 // Each step re-renders the home UI: only steps a highlight shows
-                // (0.008), at most ~30 a second.
-                if (d < 0.008f) return;
+                // (0.003), at most ~60 a second.
+                if (d < 0.003f) return;
                 long now = android.os.SystemClock.uptimeMillis();
-                if (now - sentAt < 33) return;
+                if (now - sentAt < 16) return;
                 sentAt = now;
                 System.arraycopy(grav, 0, sent, 0, 3);
                 nativeTilt(grav[0], grav[1], grav[2]);

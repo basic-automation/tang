@@ -295,7 +295,7 @@ impl Gpu {
         let mut rebind = false;
         if self.field.as_ref().map(|f| f.0) != Some(viewport) {
             let mk = |label| device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label), size: wgpu::Extent3d { width: viewport.0.max(1), height: viewport.1.max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                label: Some(label), size: wgpu::Extent3d { width: (viewport.0 / 2).max(1), height: (viewport.1 / 2).max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
                 dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba16Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
             });
