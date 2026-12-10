@@ -431,10 +431,13 @@ fn fs_body(v: VO) -> vec4<f32> {
     let bd = finish_d(p, 1.5, 2.5);
     if (bd < 0.0) {
         let sc = u.shadow / 8.0;
-        let bi = 1.0 / (1.0 + exp(-finish_d(p + tw * 3.0 * sc, 1.5, 2.5) * 1.7 / (3.0 * sc)));
-        let bl = 1.0 / (1.0 + exp(-finish_d(p - tw * 2.0 * sc, 1.5, 2.5) * 1.7 / (2.0 * sc)));
+        // The walls follow the room light like the keys: the shadow falls from
+        // the wall facing the light, longer as the light drops (tilt), and the
+        // far wall catches a highlight, brighter in the glare.
+        let bi = 1.0 / (1.0 + exp(-finish_d(p + tw * 3.0 * sc * reach, 1.5, 2.5) * 1.7 / (3.0 * sc * mix(1.0, reach, 0.5))));
+        let bl = 1.0 / (1.0 + exp(-finish_d(p - tw * 2.0 * sc * reach, 1.5, 2.5) * 1.7 / (2.0 * sc)));
         col = mix(col, col * 0.8, bi);
-        col = mix(col, vec3(1.0), bl * 0.5);
+        col = mix(col, vec3(1.0), bl * clamp(0.35 + 0.3 * reach, 0.35, 0.8));
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
