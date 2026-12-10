@@ -1600,7 +1600,21 @@ impl WgpuRenderer {
                     }
                     PrimitiveBatch::Quads(range) if mark.is_some_and(|m| range.contains(&m)) => {
                         let m = mark.unwrap();
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);
+                        // The drawer's paper can sit in the same batch, before the float mark.
+                        match paper_mark.filter(|p| sheet && range.contains(p) && *p < m) {
+                            Some(p) => {
+                                self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..p), &mut pass);
+                                if let (Some(e), Some((x, y, w, h))) = (self.emboss.as_ref(), paper_rect) {
+                                    if w > 0 && h > 0 {
+                                        pass.set_scissor_rect(x, y, w, h);
+                                        e.draw_sheet(&mut pass);
+                                        pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
+                                    }
+                                }
+                                self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(p + 1..m), &mut pass);
+                            }
+                            None => self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass),
+                        }
                         // Copy what's drawn so far, then lay the glass over it.
                         drop(pass);
                         let size = wgpu::Extent3d { width: viewport.0, height: viewport.1, depth_or_array_layers: 1 };

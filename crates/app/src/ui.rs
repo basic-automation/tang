@@ -9171,6 +9171,13 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     ))
+                    // Paper look: the bubble's floating glass is drawn here, over
+                    // the icons and bumps before it (the renderer copies the frame
+                    // at this marker), so it bends them as it moves.
+                    .when(emboss_proto::on() && gpui_wgpu::emboss::float_ok() && (self.scrub.is_some() || self.tog(143, 0, scrub_letter.is_some()) > 0.0), |d| {
+                        let [h, s, l] = gpui_wgpu::emboss::FLOAT_MARK;
+                        d.child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+                    })
                     // C7 (P3 from the rail): the scrub bubble grows out of the rail and back.
                     .children({
                         let lv = self.tog(143, 0, scrub_letter.is_some());
@@ -9186,7 +9193,7 @@ impl LauncherView {
                             .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top + rail_off - 32.0).max(0.0)))
                             .size(px(64.0))
                             .rounded(px(32.0))
-                            .map(|d| glass(d, 32.0))
+                            .map(|d| glass(d, -32.0))
                             .flex()
                             .items_center()
                             .justify_center()

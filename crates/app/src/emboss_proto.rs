@@ -358,8 +358,11 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
     }
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
+    // A negative radius: floating glass over the UI (the scrub bubble), which
+    // bends the icons and bumps under it.
     for &[x, y, w, h, r] in glass {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5)), height: 0.0, finish: Finish::Dock, corners: [1.0; 4] });
+        let fin = if r < 0.0 && gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock };
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: 0.0, finish: fin, corners: [1.0; 4] });
     }
     if let Some([x, y, w, h]) = lit {
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4] });
