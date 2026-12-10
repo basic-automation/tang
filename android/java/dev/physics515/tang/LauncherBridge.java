@@ -255,6 +255,7 @@ public final class LauncherBridge {
     public static void speakSampleStop() { ReadAloud.sampleStop(); }
 
     public static boolean themeImportPick() { return ThemeImport.pick(); }
+    public static boolean calImportPick() { return CalendarImport.pick(); }
     static void themeImportReady() { nativeThemeChanged(); }
 
     /** Bytes of an APK asset (theme bundle wallpapers), or null. */

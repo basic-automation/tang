@@ -3,6 +3,25 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-10 — Calendar file import (`claude/ics-file-import`)
+
+1. **Snapshot, not a subscription.** An imported `.ics` is copied once and never refreshed:
+   a file has no URL to fetch again. The sheet says so ("a one-time copy, it won't refresh"),
+   and re-importing is the update path. Feeds that change belong on the link path.
+2. **One inbox, adopted by Rust.** The picker and "Open with Tang" both write
+   `calendars/inbox.ics` and reuse the theme-import nudge (`themeImportReady`). Rust adopts the
+   file on the next theme/resume pass, so there is no new JNI callback and no id handshake.
+   A second import before adoption replaces the first; that's acceptable for a manual action.
+3. **Separate no-UI activity for Open with / Share.** LauncherActivity is the singleTask HOME
+   activity, so VIEW/SEND filters there would fight the launcher's task rules. A Theme.NoDisplay
+   `CalendarImportActivity` copies the file and sends the user home, where the sheet opens.
+4. **Picker accepts any type; the content decides.** Many file managers label `.ics` as
+   application/octet-stream, so the picker allows it and text/plain, and anything without
+   `BEGIN:VCALENDAR` is refused with a literal message. The cap is 2 MB, the same as links.
+5. **Not tested on the 10a.** The phone was not mine to use. Verified on desktop
+   (`regress-calendar-import.toml`: adopt → sheet → detail → remove) plus a core unit test.
+   The picker, Open with and Share flows still need a device check.
+
 ## 2026-12-10 — Phase 10 device checks on the 10a (`claude/phase-10-device`)
 
 1. **Kokoro fails the speed targets; engine box stays open.** Best RTF 1.08 (4 threads, spin),

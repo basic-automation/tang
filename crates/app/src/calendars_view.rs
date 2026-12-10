@@ -59,6 +59,21 @@ impl LauncherView {
     }
 
     /// Device list, permission, link status and counts, off the UI thread.
+    /// Adopt a calendar file copied in by the picker or "Open with Tang":
+    /// add it, then open the sheet on it (or say why not).
+    pub(super) fn finish_calendar_imports(&mut self, cx: &mut Context<Self>) {
+        let Some((prefs, r)) = bcal::adopt_import(&files()) else { return };
+        let msg = match &r {
+            Ok((_, n)) => { log::info!("calendar import: {n} events"); format!("Imported. {} in the gang now.", match n { 1 => "1 event".to_string(), n => format!("{n} events") }) }
+            Err(e) => { log::warn!("calendar import: {e}"); e.to_string() }
+        };
+        if self.calendars.is_none() { self.open_calendars(cx); }
+        self.cal_go(CalScreen::List);
+        if let Some(s) = self.calendars.as_mut() { s.prefs = prefs; s.msg = msg; }
+        bcal::refresh_async(files());
+        cx.notify();
+    }
+
     fn cal_reload(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
             let f = files();
@@ -146,7 +161,7 @@ impl LauncherView {
         s.msg = "Fetchin' that thang…".into();
         s.focus = None;
         let id = s.prefs.new_link_id();
-        let colour = LINK_COLOURS[s.prefs.links().count() % LINK_COLOURS.len()];
+        let colour = LINK_COLOURS[s.prefs.cached().count() % LINK_COLOURS.len()];
         let typed = s.name.text().trim().to_string();
         self.blur_field();
         let task = cx.background_executor().spawn(async move {
@@ -286,7 +301,8 @@ impl LauncherView {
                 body = body.child(head("Calendars — the whole gang".into(), "Every calendar, one lowdown.", true));
                 let dev: Vec<&Source> = s.prefs.sources.iter().filter(|x| bcal::is_device(x)).collect();
                 let links: Vec<&Source> = s.prefs.links().collect();
-                if dev.is_empty() && links.is_empty() {
+                let imported: Vec<&Source> = s.prefs.files().collect();
+                if dev.is_empty() && links.is_empty() && imported.is_empty() {
                     let still = rm || tang_ui::pill::reduce_motion();
                     let bob = div().size(px(56.0)).flex().items_center().justify_center().child(glyph_px(48.0, popup::Glyph::Calendar, c(t.accent())));
                     let bob: AnyElement = if still { bob.into_any_element() } else {
@@ -327,8 +343,27 @@ impl LauncherView {
                         .child(div().id(("cal-more", i)).relative().children(self.a11y.mark(format!("cal-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
+                if !imported.is_empty() {
+                    // motion: static (a section appears only after an import, which reopens the sheet)
+                    body = body.child(label("FROM FILES"));
+                }
+                for (i, x) in imported.iter().enumerate() {
+                    let id = x.id.clone();
+                    let id2 = x.id.clone();
+                    let n = s.counts.get(&x.id).map(|c| cal::count_line(c.0)).unwrap_or_default();
+                    body = body.child(div().flex().items_center()
+                        .child(row(("cal-file", i).into(), Some(x.colour), x.name.clone(), format!("Imported file · {n}"), if x.enabled { "On".into() } else { "Off".into() }).flex_1().min_w_0()
+                            .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
+                        .child(div().id(("cal-file-more", i)).relative().children(self.a11y.mark(format!("cal-file-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
+                            .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
+                }
                 body = body.child(row("cal-add".into(), None, "Add a calendar".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
                     .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); v.cal_reload(cx); cx.notify(); })));
+                body = body.child(row("cal-import".into(), None, "Import a file".into(), "A .ics file from this phone — a one-time copy, it won't refresh".into(), "+".into())
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        if let Some(s) = v.calendars.as_mut() { s.msg = if bcal::import_pick() { String::new() } else { "Couldn't open the file picker.".into() }; }
+                        cx.notify();
+                    })));
                 body = body.child(row("cal-refresh".into(), None, "Refresh calendar links".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
@@ -401,8 +436,10 @@ impl LauncherView {
             CalScreen::Link(id) => {
                 let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
                 let st = s.status.get(id).cloned().unwrap_or_default();
+                let file = matches!(x.kind, SourceKind::File);
+                let state = if file { "Imported file · it won't refresh".to_string() } else { format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() }) };
                 body = body.child(head(x.name.clone(), "Tweak this thang", true))
-                    .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() })));
+                    .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(state));
                 let n = s.counts.get(id).map(|c| c.0).unwrap_or(0);
                 // Show in the Lowdown: the source's `enabled` (merge skips disabled links).
                 let tid = id.clone();
@@ -459,18 +496,21 @@ impl LauncherView {
                 body = body.child(swatches);
                 body = body.child(label("ACTIONS"));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(drow("cal-now", "Refresh now", "One fetch, any network", String::new(), None)
-                        .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                if !file {
+                    // motion: static (fixed per page: files have nothing to fetch)
+                    body = body.child(drow("cal-now", "Refresh now", "One fetch, any network", String::new(), None)
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })));
+                }
+                body = body.child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
                         .child(div().ty(Type::H4).text_color(c(t.danger())).child("Remove"))
-                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Link, key and cached events all go bang"))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(if file { "The copied file and its events go bang" } else { "Link, key and cached events all go bang" }))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Remove(b.clone())); cx.notify(); })));
             }
             CalScreen::Remove(id) => {
                 let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
                 let (a, b) = (id.clone(), id.clone());
                 body = body.child(head(format!("Remove {}?", x.name), "Gone for good, no boomerang", true))
-                    .child(div().px_5().pb_3().child(tang_ui::danger_callout(t, "Its link, key and cached events all go bang.")))
+                    .child(div().px_5().pb_3().child(tang_ui::danger_callout(t, if matches!(x.kind, SourceKind::File) { "Tang's copy of the file and its events go bang. The original file stays put." } else { "Its link, key and cached events all go bang." })))
                     .child(tang_ui::button_pair().px_5()
                         .child(tang_ui::button("cal-rm-cancel", "Cancel").outlined().split().render(t).children(self.a11y.mark("cal-rm-cancel", tang_core::a11y::Role::Button, "Cancel", tang_core::a11y::flag::CLICKABLE))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(a.clone())); cx.notify(); })))

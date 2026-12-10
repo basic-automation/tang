@@ -1733,6 +1733,7 @@ impl LauncherView {
                     cx.notify();
                 }
                 self.finish_theme_imports();
+                self.finish_calendar_imports(cx);
                 self.check_external_wallpaper(cx);
                 self.refresh_wallpaper();
                 self.theme_gen += 1;
@@ -1755,6 +1756,7 @@ impl LauncherView {
             BridgeEvent::LowdownChanged => self.refresh_lowdown(),
             BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
+                self.finish_calendar_imports(cx);
                 self.wall_sample_dirty = true;
                 // Soak: was Tang still the default home when the user came back?
                 let is_default = actions::is_default_home();

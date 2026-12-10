@@ -59,7 +59,7 @@ static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 /// `local` is the phone's zone table. Also returns per-link (count, feed name).
 pub fn ics_day(files: &Path, prefs: &CalendarPrefs, now_utc: i64, local: HostTable, zone: impl Fn(&str, i64, i64) -> String) -> (Vec<Merged>, HashMap<String, (usize, Option<String>)>) {
     let d = dir(files);
-    let key: Vec<(String, bool, u64)> = prefs.links().map(|s| {
+    let key: Vec<(String, bool, u64)> = prefs.cached().map(|s| {
         let m = std::fs::metadata(d.join(format!("{}.ics", s.id))).and_then(|m| m.modified()).ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |x| x.as_millis() as u64);
         (s.id.clone(), s.enabled, m)
@@ -71,7 +71,7 @@ pub fn ics_day(files: &Path, prefs: &CalendarPrefs, now_utc: i64, local: HostTab
     let mut zones = Zones { local, ..Default::default() };
     let mut per = vec![];
     let mut counts = HashMap::new();
-    for s in prefs.links() {
+    for s in prefs.cached() {
         let Ok(text) = std::fs::read_to_string(d.join(format!("{}.ics", s.id))) else { continue };
         let parsed = cal::ics::parse(&text);
         for id in zones.missing(parsed.tzids.iter().filter(|t| !parsed.zones.contains_key(*t))) {
@@ -117,6 +117,18 @@ pub fn sync_device(prefs: &mut CalendarPrefs, list: &[DeviceCal]) {
     prefs.sync_device(&v);
 }
 
+/// Adopt a waiting import (picker or "Open with Tang") into the prefs file.
+/// None when nothing waits; else the new id and event count, or a reason.
+pub fn adopt_import(files: &Path) -> Option<(CalendarPrefs, Result<(String, usize), &'static str>)> {
+    let d = dir(files);
+    if !d.join(cal::INBOX).is_file() { return None }
+    let name = std::fs::read_to_string(d.join(cal::INBOX_NAME)).unwrap_or_default();
+    let mut prefs = CalendarPrefs::load(&prefs_path(files));
+    let r = prefs.adopt_inbox(&d, &name)?;
+    if r.is_ok() { let _ = prefs.save(&prefs_path(files)); }
+    Some((prefs, r))
+}
+
 pub fn is_device(s: &cal::Source) -> bool { matches!(s.kind, SourceKind::Device { .. }) }
 
 #[cfg(target_os = "android")]
@@ -153,6 +165,13 @@ mod jni_calls {
         let _ = call_bridge("calRequestPermission", |env, cls| {
             env.call_static_method(cls, jni::jni_str!("calRequestPermission"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
         }).map_err(|e| log::error!("calRequestPermission: {e}"));
+    }
+
+    /// "Import a file": the system picker; the copy lands in the import inbox.
+    pub fn import_pick() -> bool {
+        call_bridge("calImportPick", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("calImportPick"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+        }).map_err(|e| log::error!("calImportPick: {e}")).unwrap_or(false)
     }
 
     /// Seal a link in the Keystore box. Blocking.
@@ -297,6 +316,8 @@ mod desktop {
     pub fn status() -> std::collections::HashMap<String, (String, i64)> { Default::default() }
     pub fn set_hidden(_csv: &str) {}
     pub fn request_permission() { crate::host::record("calendar permission"); }
+    /// Desktop: no picker; drop a file at `calendars/inbox.ics` (scripts do).
+    pub fn import_pick() -> bool { crate::host::record("calendar import pick"); false }
     pub fn put(_id: &str, _url: &str) -> bool { true }
     pub fn remove(_id: &str) {}
     pub fn fetch_now(_id: &str) -> i32 { 0 }
