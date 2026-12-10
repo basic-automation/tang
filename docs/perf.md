@@ -1,5 +1,26 @@
 # Performance measurements
 
+## Phase 10 — read-aloud on the 10a (2026-12-10, main @ 8b9cf0a)
+
+**Tang voice speed (Kokoro-82M int8, ORT from the APK, `kokoro_bench` run as the app user, af_heart, 4 sentences = 34.0 s of audio at 1×):**
+
+| threads | XNNPACK | spin | load | first sentence | RTF (synth s / audio s) |
+|---|---|---|---|---|---|
+| 2 | no | no | 1.25 s | 11.90 s | 1.28 |
+| 4 | no | no | 1.20 s | 10.74 s | 1.17 |
+| 4 | yes | no | 1.30 s | 10.64 s | 1.19 |
+| 4 | no | yes | 1.21 s | 9.66 s | **1.08** (best) |
+| 6 | no | yes | 1.22 s | 10.29 s | 1.15 |
+| 8 | no | yes | 1.23 s | 10.58 s | 1.19 |
+
+Targets: RTF ≤ 0.33 (≥ 3× faster than speech) and first audio < 700 ms. **Kokoro misses both by 3× and more than 10×.** The first sentence of the bench text is long (~8 s of audio); the in-app tap → first `AudioTrack` start measured **~7.0 s** (09:24:53.6 tap, 09:25:00.6 playback, am_eric at 1.75×). During screen-off playback the sentence index stalled once (33 → 34 over 20 s): synthesis can't stay ahead. The benchmark process aborts in ORT's `__cxa_finalize` at exit, after printing; that's teardown only.
+
+**GrapheneOS:** the dynamic `libonnxruntime.so` load and audio output both work with default exploit protection (the app played the Tang voice; the bench ran as the app uid).
+
+**Playback (Tang voice, Schneier article, 52 chunks at 1.75×):** MediaSession, audio focus (`USAGE_MEDIA`/`CONTENT_TYPE_SPEECH`, GAIN) and the `ReadAloudService` foreground service are all up 1.6 s after the tap. `cmd media_session dispatch pause / play / play-pause` (the headset, Bluetooth and lock-screen path) → PAUSED / PLAYING / PAUSED. `input keyevent MEDIA_PAUSE` with Tang in the foreground did **not** pause: the activity takes the key before the session does. Screen off (`KEYCODE_SLEEP`, Dozing): playback continued for 3 min to the last chunk, then released focus and ended the session cleanly, with the process still alive. 10 min wasn't reached because the article ended.
+
+**Not measured:** RAM while speaking, battery per 10 min off USB (needs the phone unplugged), Piper (see DECISIONS 2026-12-10), the System voice end to end (the user's voice pref is the Tang voice; not changed), call interruption, headphones unplugged, word-highlight drift and frames at 1× and 2× (the phone was on the fingerprint lock screen after the screen-off test), TalkBack.
+
 ## Phase 7.5 — smart topics: embedding runtime bench on the 10a (2026-11-28)
 
 Same model, same 500-article corpus (`scripts/embed-bench/corpus.txt`, dumped from the fixture feeds), run as a standalone binary from `/data/local/tmp` over adb (no Tang install), Pixel 10a, 8 cores, on USB power (so battery drain can't be read directly; CPU time is given instead). Each row is a separate run with only that runtime.

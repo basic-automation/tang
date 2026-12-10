@@ -196,10 +196,10 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 **Engine**
 - [x] Two tiers behind one `speak()` boundary (same pattern as smart topics' `embed()`): **System voice** (Android `TextToSpeech`, works with no download, instant fallback) and **Tang voice** (neural, opt-in download)
-- [ ] *(open: no 10a measurements yet; code uses Kokoro, licences in the release's NOTICE.txt)* Tang voice runs on the ONNX Runtime that smart topics already downloads (`libonnxruntime.so`, `load-dynamic`), so the APK gains no native TTS lib; candidates Piper (VITS, ~20–60 MB per voice, MIT code / per-voice licences) and Kokoro (82 M params, Apache-2.0, ~80 MB int8), driven directly or via sherpa-onnx; pick by the measurement below, record licences per voice
+- [ ] *(open: Kokoro measured on the 10a 2026-12-10, best RTF 1.08 and first sentence 9.7 s, misses both targets; Piper not measured and needs espeak-ng (GPL); see DECISIONS 2026-12-10 and docs/perf.md)* Tang voice runs on the ONNX Runtime that smart topics already downloads (`libonnxruntime.so`, `load-dynamic`), so the APK gains no native TTS lib; candidates Piper (VITS, ~20–60 MB per voice, MIT code / per-voice licences) and Kokoro (82 M params, Apache-2.0, ~80 MB int8), driven directly or via sherpa-onnx; pick by the measurement below, record licences per voice
 - [x] Download like smart topics: unmetered only, from the project's release page, pinned SHA-256, `.part` + rename, progress + cancel, "Delete voice" frees the space; turning Tang voice off falls back to System voice — `smart::fetch_files_with` over a `Transport` (fake in tests: resume after failure, bad checksum never lands, cancel removes `.part`), `speak::effective_voice` fallback; release checked live 2026-12-09 (NOTICE.txt hash matches, kokoro.onnx = pinned size)
-- [ ] *(open: needs the 10a)* Measure before committing (numbers to `docs/perf.md`): real-time factor on the 10a for each candidate (target ≥ 3× faster than speech so playback never starves), first-audio latency (target < 700 ms from tap), RAM while speaking, battery per 10 min of audio off USB, download size
-- [ ] *(open: needs the 10a for the GrapheneOS `.so` check)* Synthesis on a worker thread, a sentence or two ahead of playback, never on the UI thread; GrapheneOS: check the dynamic `.so` load and audio output with default exploit protection
+- [ ] *(open: RTF + first-audio done (fails); RAM, battery off USB and Piper not measured)* Measure before committing (numbers to `docs/perf.md`): real-time factor on the 10a for each candidate (target ≥ 3× faster than speech so playback never starves), first-audio latency (target < 700 ms from tap), RAM while speaking, battery per 10 min of audio off USB, download size
+- [ ] *(open: GrapheneOS dynamic `.so` load + audio output passed 2026-12-10; synthesis doesn't stay a sentence ahead at RTF > 1)* Synthesis on a worker thread, a sentence or two ahead of playback, never on the UI thread; GrapheneOS: check the dynamic `.so` load and audio output with default exploit protection
 
 **Text**
 - [x] Speak what the reader shows: title, byline (when known, see author attribution), then body from the extracted article; skip code blocks, image captions, nav/link lists and footnote markers; read numbers, units and abbreviations sensibly
@@ -207,8 +207,8 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] *(open: logic + tests done — `reader::html_lang`, `speak::pick_voice`; not yet wired into the reader, which doesn't keep the page `lang`)* Language: use the article's `lang` when the voice supports it; otherwise System voice for that language, or say why it can't (in -ang voice)
 
 **Playback**
-- [ ] *(open: written, not device-checked)* MediaSession + media notification (play/pause, skip sentence, stop), lock-screen controls, Bluetooth/headset buttons; audio focus (duck for navigation, pause for calls); pause on headphones unplugged (`ACTION_AUDIO_BECOMING_NOISY`)
-- [ ] *(open: written, not device-checked)* Keeps playing with the screen off and when leaving the reader; a mini player stays on the feed page while playing
+- [ ] *(open: session, focus, FGS and session-dispatched pause/play passed on the 10a; foreground `input keyevent` media keys don't reach the session; call / unplug / BT not tested)* MediaSession + media notification (play/pause, skip sentence, stop), lock-screen controls, Bluetooth/headset buttons; audio focus (duck for navigation, pause for calls); pause on headphones unplugged (`ACTION_AUDIO_BECOMING_NOISY`)
+- [ ] *(open: 3 min screen-off to the end of the article passed; 10 min and the mini player not checked)* Keeps playing with the screen off and when leaving the reader; a mini player stays on the feed page while playing
 - [x] Resume position per article (stored with the item; cleared when the item is cleared); "Clear the gang" / "Start over" also clear positions — `Store::clear_articles` now drops `speak_resume` (tested)
 
 **UI**
@@ -221,7 +221,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 **Tests**
 - [x] Host: chunking/sentence boundaries, phoneme-duration → word-range mapping, text prep on real article HTML fixtures, resume model, download state machine (fake transport) — `tests/read_aloud.rs`; the article fixture caught a lead paragraph dropped for ending in a footnote marker (fixed)
-- [ ] *(open: not run this session)* Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; word highlight stays within ~80 ms of the audio at 1× and 2× with no dropped frames
+- [ ] *(open: Tang voice + screen-off partly run 2026-12-10, see docs/perf.md; the rest blocked by the lock screen / unplugging / calls)* Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; word highlight stays within ~80 ms of the audio at 1× and 2× with no dropped frames
 
 **Exit:** tap "Read this thang" on a 10-minute article on the 10a: audio starts in < 700 ms, plays through with the screen off, the highlight follows each spoken word, and battery cost per 10 min is recorded.
 
