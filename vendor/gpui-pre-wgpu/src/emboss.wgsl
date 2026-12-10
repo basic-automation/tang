@@ -307,9 +307,12 @@ fn spec_base(p: vec2<f32>, n: vec3<f32>) -> f32 {
     let eye = vec3(0.0, 0.0, vp.y * 0.8);
     let v = normalize(eye - pt);
     let r = reflect(-v, n);
-    var a = cross(up, vec3(0.0, 0.0, 1.0));
-    if (length(a) < 0.05) { a = vec3(1.0, 0.0, 0.0); }
-    a = normalize(a);
+    // The strip runs across the screen, turned by the phone's real roll
+    // angle (sideways tilt against the rest of gravity): 30° of roll turns
+    // it 30°. (Taking it from `up` spun it wildly: at a 45° grip `up` points
+    // out of the screen, so a 1–2° roll swung the strip a quarter turn.)
+    let roll = atan2(g0.x, max(length(g0.yz), 1e-4));
+    let a = vec3(cos(roll), -sin(roll), 0.0);
     // Along the strip every direction is lit: compare only across it.
     let rp = normalize(r - a * dot(r, a));
     let lp = normalize(up - a * dot(up, a));
