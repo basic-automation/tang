@@ -538,9 +538,7 @@ fn float_d(p: vec2<f32>) -> f32 {
     gc += snap_at(q + vec2(fr, 0.0)); gc += snap_at(q - vec2(fr, 0.0));
     gc += snap_at(q + vec2(0.0, fr)); gc += snap_at(q - vec2(0.0, fr));
     gc = gc / 6.0;
-    // The folder's glass reads the same over anything (as over the dock's
-    // glass): a milky pane, what's under it only a faint bent shape.
-    gc = mix(gc, mix(u.tint.rgb, vec3(1.0), 0.6), 0.72);
+    gc = mix(gc, u.tint.rgb, max(u.tint.a, 0.0));
     let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
     gc = gc * (1.0 - 0.07 * thick);
     let face = dot(outn, tw);
