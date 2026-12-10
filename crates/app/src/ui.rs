@@ -750,6 +750,10 @@ struct LauncherView {
     lowdown_facts: Option<tang_core::lowdown::Facts>,
     /// The shown headline's mute key, for "Not this thang" (None: the date).
     lowdown_top: Option<tang_core::lowdown::MuteKey>,
+    /// The smart cache behind the current lowdown (related reads, Between pick).
+    lowdown_cache: Option<tang_feed::lowdown_smart::Cache>,
+    /// The last headline logged as shown (kind + key), so each change logs once.
+    lowdown_logged: Option<(tang_core::lowdown::CandidateKind, Option<tang_core::lowdown::MuteKey>)>,
     /// Calendars sheet (docs/design/calendars.md).
     calendars: Option<calendars_view::CalSheet>,
     /// Config import: diff sheet; a SAF pick is out.
@@ -1200,6 +1204,8 @@ impl LauncherView {
             day_sheet: false,
             lowdown_facts: None,
             lowdown_top: None,
+            lowdown_cache: None,
+            lowdown_logged: None,
             calendars: None,
             config_import: None,
             config_picking: false,
@@ -4393,8 +4399,19 @@ impl LauncherView {
             let mut s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
             s.muted = lowdown_mutes_today(&files, f.now.secs);
             prefs.apply(&mut f, &mut s);
-            self.lowdown_top = tang_core::lowdown::rank(&f, &s).first().and_then(tang_core::lowdown::mute_key);
+            self.lowdown_cache = cache.clone();
+            let t0 = Instant::now();
+            let ranked = tang_core::lowdown::rank(&f, &s);
             self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
+            let us = t0.elapsed().as_micros();
+            self.lowdown_top = ranked.first().and_then(tang_core::lowdown::mute_key);
+            if let Some(top) = ranked.first() {
+                let k = (top.kind, self.lowdown_top.clone());
+                if self.lowdown_logged.as_ref() != Some(&k) {
+                    tang_android_bridge::lowdown::log_rank(top.kind.name(), top.score, 1, us, "shown");
+                    self.lowdown_logged = Some(k);
+                }
+            }
             self.lowdown_facts = Some(f);
         }
     }
@@ -4448,6 +4465,7 @@ impl LauncherView {
                 Tap::Battery => Some((2, 0)),
                 Tap::Alarm => Some((3, 0)),
                 Tap::Weather => Some((9, 0)),
+                Tap::Reads(id) => Some((10, *id)),
                 Tap::None => None,
             }
         };
@@ -4554,6 +4572,21 @@ impl LauncherView {
         let ring = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
         let on = ring > 0.0;
         let lv_l2 = self.tog(83, 0, !g.details.is_empty()).clamp(0.0, 1.0);
+        // 4×2 and up: a strip of today's timed events (07:00–22:00) in theme roles, a tick at now.
+        let strip = (cols >= 4 && rows >= 2).then(|| self.lowdown_facts.as_ref().map(|f| {
+            let w = (slot_w - 20.0).max(0.0);
+            let (t0, t1) = (7 * 60, 22 * 60);
+            let day0 = f.now.secs.div_euclid(86_400) * 86_400;
+            let x = |secs: i64| (((secs - day0) / 60).clamp(t0, t1) - t0) as f32 / (t1 - t0) as f32 * w;
+            let mut bar = div().id("lowdown-strip").relative().flex_none().w(px(w)).h(px(10.0)).rounded(px(5.0)).bg(ca(t.text(), 0x26))
+                .children(self.a11y.mark("lowdown/strip", tang_core::a11y::Role::View, format!("Today's timeline, {} events", day_sheet_rows(f).iter().filter(|e| !e.all_day).count()), 0));
+            for (i, e) in day_sheet_rows(f).into_iter().filter(|e| !e.all_day).enumerate() {
+                let (a, b) = (x(e.start.secs), x(e.end.map_or(e.start.secs + 1800, |v| v.secs)));
+                if b - a < 1.0 { continue }
+                bar = bar.child(div().id(("lowdown-strip-b", i)).absolute().top_0().h(px(10.0)).left(px(a)).w(px((b - a).max(4.0))).rounded(px(5.0)).bg(c(t.accent())));
+            }
+            bar.child(div().absolute().top(px(-3.0)).h(px(16.0)).w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(c(t.text())))
+        })).flatten();
         div()
             .relative()
             .top(px(8.0 * (1.0 - first)))
@@ -4573,6 +4606,8 @@ impl LauncherView {
             .child(line1)
             // C19: line 2 grows in / closes (P4), its text fades with it.
             .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
+            // Phase 9 4×2: today's timeline under the lines (fades in with the lowdown).
+            .children(strip.map(|st| st.opacity(first)))
             .into_any_element()
     }
 
@@ -4604,7 +4639,16 @@ impl LauncherView {
 
     /// Lowdown taps: platform targets, or the weather sheets (9).
     fn lowdown_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
-        if k.0 == 9 {
+        if let Some((kind, _)) = &self.lowdown_logged { tang_android_bridge::lowdown::log_rank(kind.name(), 0.0, 1, 0, "tapped") }
+        if k.0 == 10 {
+            // Smart picks: related reads for event k.1, or the Between pick (0).
+            let Some(c) = &self.lowdown_cache else { return };
+            let keys = if k.1 == 0 { c.between.iter().cloned().collect() } else { c.related.iter().find(|(id, _)| *id == k.1).map(|(_, v)| v.clone()).unwrap_or_default() };
+            if keys.is_empty() { return }
+            let title = self.lowdown_facts.as_ref().and_then(|f| f.day_events().iter().find(|e| e.id == k.1).map(|e| e.title.clone()));
+            self.feed_show_reads(title.map_or("A read for the gap".into(), |t| format!("Reads for {t}")), keys);
+            cx.notify();
+        } else if k.0 == 9 {
             if self.forecast.is_some() {
                 self.weather_details = true;
             } else {
@@ -4619,6 +4663,7 @@ impl LauncherView {
     /// "Not this thang": mute the shown headline's event (or kind) for the rest of today.
     fn mute_lowdown_top(&mut self) {
         if let (Some(k), Some(f)) = (self.lowdown_top.clone(), self.lowdown_facts.as_ref()) {
+            if let Some((kind, _)) = &self.lowdown_logged { tang_android_bridge::lowdown::log_rank(kind.name(), 0.0, 1, 0, "muted") }
             lowdown_mute_add(&actions::files_dir(), f.now.secs, &k);
             self.refresh_lowdown();
         }
@@ -4824,6 +4869,7 @@ impl LauncherView {
         let t = self.themes.active();
         let dm = |ty: Type, col: tang_theme::Rgb, s: String| div().ty(ty).text_color(c(col)).child(s);
         let rows = day_sheet_rows(f);
+        let reads = |id: i64| self.lowdown_cache.as_ref().filter(|_| self.layout.lowdown.smart).and_then(|c| c.related.iter().find(|(e, _)| *e == id).map(|(_, v)| v.len()));
         let row = |i: usize, e: &tang_core::lowdown::Event| {
             let id = e.id;
             let when = if e.all_day { "All day".to_owned() } else { e.time_range.clone() };
@@ -4835,6 +4881,17 @@ impl LauncherView {
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).whitespace_nowrap().text_ellipsis().child(e.title.clone()))
                     .child(dm(Type::Details, t.text_dim(), sub)))
+                // Smart picks: related reads for this event open the feed's filter card.
+                // motion: static (row content is fixed while the sheet is open; the sheet animates as a whole)
+                .when_some(reads(id).filter(|n| *n > 0), |d, n| d.child(
+                    div().id(("day-reads", i)).flex_none().h(px(36.0)).px_3().rounded(px(18.0)).border_1().border_color(c(t.text_dim())).flex().items_center()
+                        .children(self.a11y.mark(format!("day/reads/{i}"), tang_core::a11y::Role::Button, format!("{n} reads for {}", e.title), tang_core::a11y::flag::CLICKABLE))
+                        .child(dm(Type::Details, t.text(), format!("{n} {}", if n == 1 { "read" } else { "reads" })))
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            cx.stop_propagation();
+                            v.day_sheet = false;
+                            v.lowdown_tap((10, id), cx);
+                        }))))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.day_sheet = false;
                     tang_android_bridge::lowdown::open(1, id);
@@ -7929,8 +7986,8 @@ impl LauncherView {
                     cx.notify();
                 })).into_any_element()));
                 kids.push((Some("set-privacy"), div().id("set-privacy").flex_none().px_4().py_3().flex().flex_col().gap_1()
-                    .children(ex.then(|| self.a11y.mark("set-privacy", tang_core::a11y::Role::View, "Your day stays on this phone — no cloud thang", 0)).flatten())
-                    .child(div().ty(Type::H4).text_color(c(t.text())).child("Your day stays on this phone — no cloud thang"))
+                    .children(ex.then(|| self.a11y.mark("set-privacy", tang_core::a11y::Role::View, "Your day stays on this phone", 0)).flatten())
+                    .child(div().ty(Type::H4).text_color(c(t.text())).child("Your day stays on this phone"))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc("set-privacy")))
                     .into_any_element()));
             }

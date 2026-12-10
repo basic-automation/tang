@@ -116,6 +116,14 @@ impl LauncherView {
     }
 
     /// Topic filter, applied after ranking.
+    /// Lowdown smart picks: go to the Feed page with the topic card filtering to `keys`.
+    pub(crate) fn feed_show_reads(&mut self, label: String, keys: Vec<Key>) {
+        let Some(id) = self.pager_state().0.into_iter().find(|(_, k)| *k == tang_core::pager::PageKind::Feed).map(|(id, _)| id) else { return };
+        self.feed.smart.topic = Some((label, keys.into_iter().collect()));
+        self.go_page_animated(&id);
+        self.feed_rerank();
+    }
+
     pub(super) fn feed_smart_filter(&mut self) {
         if let Some((_, keys)) = &self.feed.smart.topic {
             self.feed.ranked.retain(|r| keys.contains(&smart::key(&r.entry)));

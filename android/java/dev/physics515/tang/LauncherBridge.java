@@ -1739,6 +1739,11 @@ public final class LauncherBridge {
     private static String clean(String s) { return s == null ? "" : s.replace('\t', ' ').replace('\n', ' '); }
 
     /** Tab-separated lines: now, date, bat, alarm, event (see crates/android-bridge/src/lowdown.rs). */
+    /** Phase 9 ranking line from Rust (kind, score, rank, compose µs, outcome; no text). */
+    public static void lowdownLog(String event) {
+        LowdownLog.log(ctx, event);
+    }
+
     public static String lowdownFacts() {
         StringBuilder b = new StringBuilder();
         long now = System.currentTimeMillis();

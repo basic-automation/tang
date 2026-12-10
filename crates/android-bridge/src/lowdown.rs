@@ -17,6 +17,12 @@ pub fn calendar_allowed() -> Option<bool> {
 
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
+/// The `event` column of a Phase 9 ranking line: `rank:<kind>:<score>:<rank>:<compose_us>:<outcome>`
+/// (outcome shown / tapped / muted). Counts and kinds only.
+pub fn rank_event(kind: &str, score: f64, rank: usize, compose_us: u128, outcome: &str) -> String {
+    format!("rank:{kind}:{score:.1}:{rank}:{compose_us}:{outcome}")
+}
+
 pub fn parse(s: &str) -> Facts {
     let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![], alarm: None, battery: None, weather: None };
     let mut off = 0i64;
@@ -109,6 +115,16 @@ mod jni_calls {
         .map(|s| super::parse(&s))
         .map_err(|e| log::error!("lowdownFacts: {e}"))
         .ok()
+    }
+
+    /// One `lowdown-log.csv` line (LowdownLog.java): kind, score, rank, compose µs, outcome.
+    /// Never any event or notification text.
+    pub fn log_rank(kind: &str, score: f64, rank: usize, compose_us: u128, outcome: &str) {
+        let line = super::rank_event(kind, score, rank, compose_us, outcome);
+        let _ = call_bridge("lowdownLog", |env, cls| {
+            let a = env.new_string(&line).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, jni::jni_str!("lowdownLog"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&a)]).map(|_| ()).map_err(|e| e.to_string())
+        });
     }
 
     /// Receivers on while home is visible, off otherwise.
@@ -257,6 +273,9 @@ mod desktop {
         Some(super::parse(&lines))
     }
     pub fn watch(_on: bool) {}
+    pub fn log_rank(kind: &str, score: f64, rank: usize, compose_us: u128, outcome: &str) {
+        crate::host::record(super::rank_event(kind, score, rank, compose_us, outcome));
+    }
     pub fn geocode(_city: &str) -> String { String::new() }
     pub fn configure_weather(_on: bool, _url: &str, _hours: u8) {}
     pub fn weather_fetch_on_view() {}

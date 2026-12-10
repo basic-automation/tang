@@ -227,6 +227,10 @@ pub struct Signals {
     pub muted: Vec<MuteKey>,
     /// Evening look-ahead hour (None: 19).
     pub evening_hour: Option<i64>,
+    /// Smart picks: event id → related read count (smart cache, events in the next 4 h).
+    pub related: Vec<(i64, usize)>,
+    /// Smart picks: a Digest read is ready for the Between gap.
+    pub between_pick: bool,
 }
 
 /// Lowdown settings (ROADMAP Phase 9 › Settings sheet), stored in `layout.toml [lowdown]`.
@@ -748,15 +752,32 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: format!("Free till {} — catch that hang", hhmm(timed[i + 1].start)),
-                    line2: format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range),
-                    tap: Tap::Calendar,
+                    line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range) },
+                    tap: if s.between_pick { Tap::Reads(0) } else { Tap::Calendar },
                 });
                 break;
             }
         }
     }
 
-    // --- Tomorrow candidate (evening: nothing left today) ---
+    // --- Related reads: the soonest event in the next 4 h with reads (smart picks) ---
+    if let Some((e, n)) = timed_events.iter().filter(|e| (0..=240).contains(&f.now.minutes_until(e.start)))
+        .min_by_key(|e| e.start.secs)
+        .and_then(|e| s.related.iter().find(|(id, n)| *id == e.id && *n > 0).map(|(_, n)| (e, *n)))
+    {
+        let ft = feat(CandidateKind::Related, 1.0, moment_factor, 1.0, None);
+        let h = e.start.secs.div_euclid(3600).rem_euclid(24) as u8;
+        let when = format!("{}{}", hour12(h), if h < 12 { "am" } else { "pm" });
+        out.push(Candidate {
+            kind: CandidateKind::Related,
+            score: ft.score(),
+            feat: ft,
+            headline: format!("{n} {} for your {when}", if n == 1 { "read" } else { "reads" }),
+            line2: String::new(),
+            tap: Tap::Reads(e.id),
+        });
+    }
+
     // --- Tomorrow candidate (evening: nothing left today) ---
     if today_timed.is_empty() && hour >= s.evening_hour.unwrap_or(19) && timed_events.len() > 0 {
         if let Some(first_tomorrow) = f
@@ -880,6 +901,8 @@ pub enum Tap {
     Battery,
     Alarm,
     Weather,
+    /// Related reads for an event (its id), or the Between pick (0): opens the feed filtered to them.
+    Reads(i64),
     /// Candidate that isn't an event/alarm/battery etc.
     None,
 }
@@ -1706,6 +1729,19 @@ pub(crate) mod tests {
         let after = rank(&f, &s);
         assert!(after.iter().all(|c| mute_key(c).as_ref() != Some(&k)), "muted event gone");
         assert!(after.iter().any(|c| c.kind == CandidateKind::Date) || compose_with(&f, &s).headline.text == f.date, "date stays");
+    }
+
+    #[test]
+    fn related_reads_line_for_the_next_event() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let id = f.day[0].id;
+        let s = Signals { related: vec![(id, 2)], ..Signals::default() };
+        let c = rank(&f, &s);
+        let r = c.iter().find(|c| c.kind == CandidateKind::Related).expect("related candidate");
+        assert_eq!(r.headline, "2 reads for your 1pm");
+        assert_eq!(r.tap, Tap::Reads(id));
+        assert!(rank(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::Related), "smart off → none");
     }
 
     #[test]
