@@ -233,7 +233,7 @@ fn light_up() -> [f32; 3] {
     [m * a.sin(), m * a.cos(), z]
 }
 
-pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
@@ -356,6 +356,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     // The lowdown: a raised paper card (the design), flat on top.
     if let Some([x, y, w, h]) = card {
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
+    }
+    // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
+    for &[x, y, w, h, r] in glass {
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5)), height: 0.0, finish: Finish::Dock, corners: [1.0; 4] });
     }
     if let Some([x, y, w, h]) = lit {
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4] });

@@ -1545,7 +1545,10 @@ impl WgpuRenderer {
             let (x1, y1) = ((b.origin.x.0 + b.size.width.0).min(viewport.0 as f32), (b.origin.y.0 + b.size.height.0).min(viewport.1 as f32));
             (x0 as u32, y0 as u32, (x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32)
         });
-        crate::emboss::set_sheet_top(paper_rect.map(|r| r.1 as f32));
+        // Home's shapes are already dropped while the drawer is open, and the
+        // drawer's own glass lives under its sheet: no clip.
+        let _ = paper_rect.map(|r| r.1);
+        crate::emboss::set_sheet_top(None);
         let sheet = self.emboss.get_or_insert_with(|| crate::emboss::Gpu::new(&dev, format)).prepare(&dev, &queue, viewport);
         // Tang: the open folder's marker quad (see emboss::FLOAT_MARK).
         let mark = if sheet && crate::emboss::float_ok() {

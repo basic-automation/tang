@@ -998,6 +998,8 @@ struct LauncherView {
     /// C21: Tang widget rects (add / remove / resize).
     tang_rects: std::cell::RefCell<tang_widgets::TangRects>,
     drawer_pitch: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    /// The drawer's glass this frame (x, y, w, h, corner radius), for the paper shader.
+    drawer_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
     /// hash of everything `drawer_entries` reads, so a quiet frame skips the
     /// per-app lowercase + sort (it only re-hashes, allocation-free).
@@ -1334,6 +1336,7 @@ impl LauncherView {
             icon_arrived: HashMap::new(),
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
+            drawer_glass: Default::default(),
             drawer_entries_memo: Default::default(),
             label_memo: Default::default(),
             home_cells: Default::default(),
@@ -8761,8 +8764,19 @@ impl LauncherView {
         }
         let filtering = !self.search.text().is_empty();
         let dark = t.palette.mode == tang_theme::Mode::Dark;
-        // Flat glass (no bump): the recent apps, the letter rail, the scrub bubble.
-        let glass = move |d: gpui::Div| {
+        // Paper look: the recent apps, the rail and the scrub bubble are the
+        // dock's liquid glass, drawn by the paper shader where they paint.
+        let real_glass = emboss_proto::on();
+        let gl_out = self.drawer_glass.clone();
+        let glass = move |d: gpui::Div, r: f32| {
+            if real_glass {
+                let out = gl_out.clone();
+                return d.child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                    let m = b.intersect(&window.content_mask().bounds);
+                    let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+                    if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, r]) }
+                }).absolute().inset_0());
+            }
             let (tint, rim) = if dark { (gpui::hsla(0.08, 0.6, 0.94, 0.12), gpui::hsla(0.08, 0.6, 0.94, 0.28)) } else { (gpui::hsla(0.0, 0.0, 1.0, 0.45), gpui::hsla(0.0, 0.0, 1.0, 0.75)) };
             d.bg(tint).border(px(1.5)).border_color(rim).shadow(vec![gpui::BoxShadow { color: gpui::hsla(0.0, 0.0, 0.0, if dark { 0.35 } else { 0.12 }), offset: gpui::point(px(0.0), px(4.0)), blur_radius: px(12.0), spread_radius: px(0.0), inset: false }])
         };
@@ -8797,7 +8811,7 @@ impl LauncherView {
                 // Recent apps on a full-width glass panel (under the rail's
                 // column too), icons only, centred.
                 let rw = (gw - 12.0 + RAIL_W - 12.0) / cols as f32;
-                let mut row = glass(div().flex().flex_none().items_center().mr(px(12.0 - RAIL_W)).mb(px(RECENT_GAP)).py_3().rounded(px(20.0)));
+                let mut row = glass(div().relative().flex().flex_none().items_center().mr(px(12.0 - RAIL_W)).mb(px(RECENT_GAP)).py_3().rounded(px(20.0)), 20.0);
                 for (j, &i) in top.iter().enumerate() {
                     let item = Item::App(self.apps[i].id.clone());
                     row = row.child(
@@ -9065,7 +9079,7 @@ impl LauncherView {
                             .flex_col()
                             .ty(Type::Details)
                             // The glass pill behind the letters.
-                            .child(glass(div().absolute().top_0().bottom_0().left(px((RAIL_W - 28.0) * 0.5)).w(px(28.0)).rounded(px(14.0))))
+                            .child(glass(div().absolute().top_0().bottom_0().left(px((RAIL_W - 28.0) * 0.5)).w(px(28.0)).rounded(px(14.0)), 14.0))
                             // Equal cells (as `rail_letter` divides the rail), each a
                             // TalkBack button spanning the full 48 dp column: its
                             // synthesized tap lands on the cell centre, i.e. that letter.
@@ -9172,7 +9186,7 @@ impl LauncherView {
                             .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top + rail_off - 32.0).max(0.0)))
                             .size(px(64.0))
                             .rounded(px(32.0))
-                            .map(|d| glass(d))
+                            .map(|d| glass(d, 32.0))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -11728,7 +11742,8 @@ impl Render for LauncherView {
                 Some(arcs)
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
-            if emboss_proto::update(&u, &o, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            let drawer_glass: Vec<[f32; 5]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); if self.drawer_open() { g } else { Vec::new() } };
+            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
