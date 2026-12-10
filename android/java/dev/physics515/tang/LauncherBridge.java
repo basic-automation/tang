@@ -1744,6 +1744,18 @@ public final class LauncherBridge {
         LowdownLog.log(ctx, event);
     }
 
+    /** Event notes opt-in (decision 3): DESCRIPTION is read only while this is on. */
+    private static volatile boolean lowdownDescriptions = false;
+    public static void lowdownDescriptions(boolean on) { lowdownDescriptions = on; }
+
+    /** Screen-off reminders: schedule (at > 0) or cancel the one alarm. */
+    public static void lowdownReminder(long at, String text) {
+        if (ctx != null) LowdownReminder.schedule(ctx, at, text);
+    }
+
+    /** Ask for POST_NOTIFICATIONS (screen-off reminders turned on). */
+    public static void lowdownAskNotify() { LauncherActivity.requestNotify(); }
+
     public static String lowdownFacts() {
         StringBuilder b = new StringBuilder();
         long now = System.currentTimeMillis();
@@ -1784,7 +1796,7 @@ public final class LauncherBridge {
         if (cal) {
             // Phase 9: today + tomorrow, timed and all-day, ≤ 30 rows. Fields (lowdown.rs parse):
             // id, title, begin, range, location, calendar id, all-day, end, self status, colour.
-            // Never DESCRIPTION here (decision 3: opt-in, in memory only, not built yet).
+            // DESCRIPTION only while "Event notes" is on (decision 3): a `note` line, in memory only.
             java.util.Calendar day = java.util.Calendar.getInstance();
             day.set(java.util.Calendar.HOUR_OF_DAY, 0); day.set(java.util.Calendar.MINUTE, 0);
             day.set(java.util.Calendar.SECOND, 0); day.set(java.util.Calendar.MILLISECOND, 0);
@@ -1799,7 +1811,9 @@ public final class LauncherBridge {
                     android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
                     android.provider.CalendarContract.Instances.EVENT_LOCATION, android.provider.CalendarContract.Instances.CALENDAR_COLOR,
                     android.provider.CalendarContract.Instances.ALL_DAY, android.provider.CalendarContract.Instances.CALENDAR_ID,
-                    android.provider.CalendarContract.Instances.SELF_ATTENDEE_STATUS, android.provider.CalendarContract.Instances.STATUS };
+                    android.provider.CalendarContract.Instances.SELF_ATTENDEE_STATUS, android.provider.CalendarContract.Instances.STATUS,
+                    lowdownDescriptions ? android.provider.CalendarContract.Instances.DESCRIPTION : android.provider.CalendarContract.Instances.EVENT_ID };
+            boolean notes = lowdownDescriptions;
             try (android.database.Cursor c = ctx.getContentResolver().query(ub.build(), cols,
                     android.provider.CalendarContract.Instances.END + ">?" + calHiddenClause(),
                     new String[] { Long.toString(now) }, android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
@@ -1820,6 +1834,14 @@ public final class LauncherBridge {
                      .append(range).append('\t').append(clean(c.getString(4))).append('\t')
                      .append("dev-").append(c.getLong(7)).append('\t').append(allDay ? 1 : 0).append('\t').append(en).append('\t')
                      .append(code).append('\t').append(c.getInt(5) & 0xFFFFFF).append('\n');
+                    if (notes) {
+                        String d = c.getString(10);
+                        if (d != null && !d.trim().isEmpty()) {
+                            String first = d.trim().split("\n", 2)[0];
+                            if (first.length() > 200) first = first.substring(0, 200);
+                            b.append("note\t").append(c.getLong(0)).append('\t').append(clean(first)).append('\n');
+                        }
+                    }
                     n++;
                 }
             } catch (Exception e) { Log.w(TAG, "calendar: " + e); }

@@ -752,6 +752,12 @@ struct LauncherView {
     lowdown_top: Option<tang_core::lowdown::MuteKey>,
     /// The smart cache behind the current lowdown (related reads, Between pick).
     lowdown_cache: Option<tang_feed::lowdown_smart::Cache>,
+    /// Signals behind the current lowdown (the ranking-script preview re-ranks with them).
+    lowdown_signals: Option<tang_core::lowdown::Signals>,
+    /// The screen-off reminder last scheduled (at ms, text); None = none scheduled.
+    lowdown_reminder: Option<(i64, String)>,
+    /// Ranking-script errors / overruns since launch (logged as a count only).
+    lowdown_script_fallbacks: u32,
     /// The last headline logged as shown (kind + key), so each change logs once.
     lowdown_logged: Option<(tang_core::lowdown::CandidateKind, Option<tang_core::lowdown::MuteKey>)>,
     /// Calendars sheet (docs/design/calendars.md).
@@ -1205,6 +1211,9 @@ impl LauncherView {
             lowdown_facts: None,
             lowdown_top: None,
             lowdown_cache: None,
+            lowdown_signals: None,
+            lowdown_reminder: None,
+            lowdown_script_fallbacks: 0,
             lowdown_logged: None,
             calendars: None,
             config_import: None,
@@ -4377,6 +4386,7 @@ impl LauncherView {
         } else {
             None
         };
+        tang_android_bridge::lowdown::set_descriptions(self.layout.lowdown.descriptions);
         if let Some(mut f) = tang_android_bridge::lowdown::facts() {
             f.weather = self.forecast.as_ref().map(|w| tang_core::weather::lowdown_weather(w, now() as i64));
             // ICS calendars (docs/design/calendars.md): merged in the background,
@@ -4399,11 +4409,29 @@ impl LauncherView {
             let mut s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
             s.muted = lowdown_mutes_today(&files, f.now.secs);
             prefs.apply(&mut f, &mut s);
+            // Opt-in text (decision 3): in memory only, never stored or logged.
+            if prefs.descriptions {
+                s.notes = tang_android_bridge::lowdown::notes().iter().filter_map(|(id, d)| tang_core::lowdown::note_of(d).map(|n| (*id, n))).collect();
+            }
+            if prefs.notifications {
+                let apps: Vec<(u32, String)> = tang_android_bridge::events::NOTIFICATIONS.lock().map(|v| v.iter().map(|a| (a.count, a.title.clone())).collect()).unwrap_or_default();
+                s.notif_line = tang_core::lowdown::notif_line(&apps, f.event.as_ref(), f.now);
+            }
             self.lowdown_cache = cache.clone();
             let t0 = Instant::now();
-            let ranked = tang_core::lowdown::rank(&f, &s);
-            self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
+            // A user ranking script (files/lowdown-script.rhai) re-scores the candidates; any error or
+            // overrun → the built-in table for this pass, logged as a count only.
+            let src = std::fs::read_to_string(files.join(tang_core::lowdown_script::SCRIPT_FILE)).ok();
+            let run = tang_core::lowdown_script::rank_with(src.as_deref(), &f, &s);
+            if run.fallback.is_some() {
+                self.lowdown_script_fallbacks += 1;
+                tang_android_bridge::lowdown::log_rank("script-fallback", 0.0, self.lowdown_script_fallbacks as usize, 0, "fallback");
+            }
+            let ranked = run.ranked;
+            self.lowdown = Some(tang_core::lowdown::compose_ranked(&f, &ranked, &s));
             let us = t0.elapsed().as_micros();
+            self.lowdown_schedule_reminder(&f, &prefs);
+            self.lowdown_signals = Some(s);
             self.lowdown_top = ranked.first().and_then(tang_core::lowdown::mute_key);
             if let Some(top) = ranked.first() {
                 let k = (top.kind, self.lowdown_top.clone());
@@ -4661,6 +4689,26 @@ impl LauncherView {
         } else {
             tang_android_bridge::lowdown::open(k.0, k.1);
         }
+    }
+
+    /// Screen-off reminders (off by default): one alarm for the next leave-by or start, rescheduled
+    /// only when it changes; cancelled once when the setting goes off.
+    fn lowdown_schedule_reminder(&mut self, f: &tang_core::lowdown::Facts, prefs: &tang_core::lowdown::LowdownPrefs) {
+        let want = if prefs.screen_off { next_reminder(f, prefs.leave_buffer_min as i64) } else { None };
+        if want == self.lowdown_reminder { return }
+        match &want {
+            Some((at, text)) => tang_android_bridge::lowdown::reminder(*at, text),
+            None => tang_android_bridge::lowdown::reminder(0, ""),
+        }
+        self.lowdown_reminder = want;
+    }
+
+    /// The ranking-script editor's "Test on today": the top five kinds and scores (no event text).
+    pub(crate) fn lowdown_rank_preview(&self, src: &str) -> Option<Result<String, String>> {
+        let (f, s) = (self.lowdown_facts.as_ref()?, self.lowdown_signals.as_ref()?);
+        let run = tang_core::lowdown_script::rank_with(Some(src), f, s);
+        if let Some(e) = run.fallback { return Some(Err(e.to_string())) }
+        Some(Ok(run.ranked.iter().take(5).enumerate().map(|(i, c)| format!("{}. {} · {:.1}", i + 1, c.kind.name(), c.score)).collect::<Vec<_>>().join("\n")))
     }
 
     /// "Not this thang": mute the shown headline's event (or kind) for the rest of today.
@@ -7968,6 +8016,37 @@ impl LauncherView {
                         // Smart topics are off: jump to their sheet.
                         v.settings_open = false;
                         v.feed_smart_open(cx);
+                    }
+                    cx.notify();
+                })).into_any_element()));
+                lrow!("set-notes", SetTrail::Switch(lp.descriptions), |p| p.descriptions = !p.descriptions);
+                let access = actions::notification_access();
+                kids.push((Some("set-notiftext"), self.settings_row(t, "set-notiftext", desc("set-notiftext"), SetTrail::Switch(lp.notifications && access), ex).on_click(cx.listener(move |v, _, _w, cx| {
+                    if !access {
+                        // Needs the listener first; the switch turns on with it.
+                        v.layout.lowdown.notifications = true;
+                        actions::open_notification_access();
+                    } else {
+                        v.layout.lowdown.notifications = !v.layout.lowdown.notifications;
+                    }
+                    v.save_layout(cx);
+                    v.refresh_lowdown();
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-reminders"), self.settings_row(t, "set-reminders", desc("set-reminders"), SetTrail::Switch(lp.screen_off), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    let on = !v.layout.lowdown.screen_off;
+                    v.layout.lowdown.screen_off = on;
+                    // POST_NOTIFICATIONS is asked only here, when reminders go on.
+                    if on { tang_android_bridge::lowdown::ask_notify(); }
+                    v.save_layout(cx);
+                    v.refresh_lowdown();
+                    cx.notify();
+                })).into_any_element()));
+                let has_feed = self.pager_state().0.iter().any(|(_, k)| *k == tang_core::pager::PageKind::Feed);
+                let custom = actions::files_dir().join(tang_core::lowdown_script::SCRIPT_FILE).exists();
+                kids.push((Some("set-script"), self.settings_row(t, "set-script", desc("set-script"), if has_feed { SetTrail::Value(if custom { "Yours".into() } else { "Default".into() }) } else { SetTrail::Value("Needs a Feed page".into()) }, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    if v.feed_open_lowdown_script() {
+                        v.settings_open = false;
                     }
                     cx.notify();
                 })).into_any_element()));
@@ -12956,6 +13035,20 @@ fn lowdown_mute_add(files: &std::path::Path, now_local: i64, k: &tang_core::lowd
 mod lowdown_mute_tests {
     use tang_core::lowdown::MuteKey;
     #[test]
+    fn reminder_at_leave_by_or_ten_before() {
+        use tang_core::lowdown::{Event, Facts, Instant, SelfStatus};
+        let ev = |id, start, loc: Option<&str>| Event { title: format!("E{id}"), start: Instant { secs: start }, time_range: String::new(), location: loc.map(str::to_owned), id, colour: None, end: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::None };
+        let now = 20_000 * 86_400 + 9 * 3600;
+        let mut f = Facts { now: Instant { secs: now }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![ev(1, now + 3600, Some("Cafe"))], alarm: None, battery: None, weather: None };
+        let (_, text) = super::next_reminder(&f, 15).unwrap();
+        assert_eq!(text, "Leave for E1 at 09:45");
+        f.day = vec![ev(2, now + 3600, None)];
+        assert_eq!(super::next_reminder(&f, 15).unwrap().1, "E2 at 10:00");
+        f.day = vec![ev(3, now + 300, None)];
+        assert!(super::next_reminder(&f, 15).is_none(), "already inside the lead time");
+    }
+
+    #[test]
     fn mutes_last_today_only() {
         let d = std::env::temp_dir().join(format!("tang-mutes-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -12968,4 +13061,18 @@ mod lowdown_mute_tests {
         assert_eq!(std::fs::read_to_string(d.join(super::LOWDOWN_MUTES)).unwrap().lines().count(), 1, "yesterday dropped");
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// The screen-off reminder for the next timed, not declined event: at its leave-by time when it has
+/// a place (start − buffer), else 10 min before it starts; None when that's already past.
+/// Times are local wall-clock seconds in `Facts`; the alarm wants UTC ms.
+fn next_reminder(f: &tang_core::lowdown::Facts, buffer_min: i64) -> Option<(i64, String)> {
+    let e = f.day_events().iter().filter(|e| !e.all_day && !e.self_status.is_rejected() && e.start.secs > f.now.secs).min_by_key(|e| e.start.secs)?;
+    let has_place = e.location.as_deref().is_some_and(|l| !l.trim().is_empty());
+    let lead = if has_place && buffer_min > 0 { buffer_min } else { 10 };
+    let at_local = e.start.secs - lead * 60;
+    if at_local <= f.now.secs { return None }
+    let utc_ms = (now() as i64 + (at_local - f.now.secs)) * 1000;
+    let text = if has_place { format!("Leave for {} at {}", e.title, tang_core::lowdown::hhmm(tang_core::lowdown::Instant { secs: at_local })) } else { format!("{} at {}", e.title, tang_core::lowdown::hhmm(e.start)) };
+    Some((utc_ms, text))
 }

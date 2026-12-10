@@ -10,6 +10,15 @@ pub const MAX_EVENTS: usize = 30;
 /// READ_CALENDAR as of the last `cal` line: 0 unknown, 1 granted, 2 not granted.
 static CAL: AtomicU8 = AtomicU8::new(0);
 
+/// Event notes from the last facts read (`note` lines, only sent while "Event notes" is on).
+/// In memory only: never written to disk or logged (decision 3).
+static NOTES: std::sync::Mutex<Vec<(i64, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The last facts read's event notes (event id → description's first line).
+pub fn notes() -> Vec<(i64, String)> {
+    NOTES.lock().map(|n| n.clone()).unwrap_or_default()
+}
+
 /// `Some(false)` once a facts read said READ_CALENDAR isn't granted (asked and denied, or revoked).
 pub fn calendar_allowed() -> Option<bool> {
     match CAL.load(Ordering::Relaxed) { 1 => Some(true), 2 => Some(false), _ => None }
@@ -35,8 +44,13 @@ pub fn parse(s: &str) -> Facts {
             f.now = local(p[1].parse().unwrap_or(0), off);
         }
     }
+    let mut notes = Vec::new();
     for l in s.lines() {
         let p: Vec<&str> = l.split('\t').collect();
+        if p[0] == "note" && p.len() >= 3 {
+            if let Ok(id) = p[1].parse::<i64>() { notes.push((id, p[2].to_string())) }
+            continue;
+        }
         let n = |i: usize| p.get(i).and_then(|v| v.parse::<i64>().ok());
         match p[0] {
             "date" if p.len() >= 2 => f.date = p[1].to_string(),
@@ -89,6 +103,7 @@ pub fn parse(s: &str) -> Facts {
             _ => {}
         }
     }
+    if let Ok(mut g) = NOTES.lock() { *g = notes }
     // Repeated `event` lines (today + tomorrow, timed and all-day): sorted, and the first timed,
     // not declined, not ended one is the single next event older callers read.
     f.day.sort_by_key(|e| (e.start.secs, !e.all_day));
@@ -124,6 +139,28 @@ mod jni_calls {
         let _ = call_bridge("lowdownLog", |env, cls| {
             let a = env.new_string(&line).map_err(|e| e.to_string())?;
             env.call_static_method(cls, jni::jni_str!("lowdownLog"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&a)]).map(|_| ()).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Event notes opt-in: Java reads DESCRIPTION only while this is on.
+    pub fn set_descriptions(on: bool) {
+        let _ = call_bridge("lowdownDescriptions", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("lowdownDescriptions"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Screen-off reminders: schedule the one alarm at `at_ms` (≤ 0 cancels) with its notification text.
+    pub fn reminder(at_ms: i64, text: &str) {
+        let _ = call_bridge("lowdownReminder", |env, cls| {
+            let a = env.new_string(text).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, jni::jni_str!("lowdownReminder"), jni::jni_sig!("(JLjava/lang/String;)V"), &[JValue::Long(at_ms), JValue::Object(&a)]).map(|_| ()).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Ask for POST_NOTIFICATIONS (screen-off reminders turned on).
+    pub fn ask_notify() {
+        let _ = call_bridge("lowdownAskNotify", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("lowdownAskNotify"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
         });
     }
 
@@ -255,6 +292,14 @@ mod tests {
     }
 
     #[test]
+    fn note_lines_stay_in_memory() {
+        parse("now\t0\t0\nevent\t5\tStandup\t60000\t00:01 – 00:30\t\nnote\t5\tGrab the deck\n");
+        assert_eq!(notes(), vec![(5, "Grab the deck".to_string())]);
+        parse("now\t0\t0\n");
+        assert!(notes().is_empty(), "a read without notes clears them");
+    }
+
+    #[test]
     fn tolerates_missing_and_bad_lines() {
         let f = parse("now\t0\t0\nbat\tx\nevent\t1\tNo loc\t60000\t00:01 – 00:30\t\n");
         assert!(f.battery.is_none());
@@ -273,6 +318,9 @@ mod desktop {
         Some(super::parse(&lines))
     }
     pub fn watch(_on: bool) {}
+    pub fn set_descriptions(on: bool) { crate::host::record(format!("lowdown descriptions {on}")); }
+    pub fn reminder(at_ms: i64, _text: &str) { crate::host::record(format!("lowdown reminder {}", if at_ms > 0 { "scheduled" } else { "cancelled" })); }
+    pub fn ask_notify() { crate::host::record("request notification permission"); }
     pub fn log_rank(kind: &str, score: f64, rank: usize, compose_us: u128, outcome: &str) {
         crate::host::record(super::rank_event(kind, score, rank, compose_us, outcome));
     }

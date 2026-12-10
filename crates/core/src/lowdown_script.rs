@@ -139,6 +139,14 @@ impl Script {
 }
 
 /// Rank with an optional user script; `None` or a script that won't compile → built-in table.
+/// The editor's status line: "✓ legit · fn score(item, hour)" or the compile error ("line 3: …").
+pub fn status_line(src: &str) -> String {
+    match Script::compile(src) { Ok(_) => "✓ legit · fn score(item, hour)".into(), Err(e) => e.to_string() }
+}
+
+/// Where a user's ranking script lives (`files/`); absent = the built-in table.
+pub const SCRIPT_FILE: &str = "lowdown-script.rhai";
+
 pub fn rank_with(src: Option<&str>, f: &crate::lowdown::Facts, s: &crate::lowdown::Signals) -> ScriptRun {
     let built_in = crate::lowdown::rank(f, s);
     let Some(src) = src else { return ScriptRun { ranked: built_in, fallback: None } };
@@ -185,5 +193,11 @@ mod tests {
         let r = rank_with(Some(r#"fn score(i, h) { if i.kind == "NextUp" { () } else { 1.0 } }"#), &f, &Signals::default());
         assert!(r.fallback.is_none());
         assert!(r.ranked.iter().all(|c| c.kind != CandidateKind::NextUp));
+    }
+
+    #[test]
+    fn editor_status_line() {
+        assert!(super::status_line(super::DEFAULT_SCRIPT).starts_with('✓'));
+        assert!(super::status_line("fn score(item, hour) { 1 +").starts_with("line "), "{}", super::status_line("fn score(item, hour) { 1 +"));
     }
 }

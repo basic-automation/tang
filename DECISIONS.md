@@ -20,6 +20,19 @@ what was chosen, and why.
 5. **Ranking log lines go through LowdownLog's `event` column** as
    `rank:<kind>:<score>:<rank>:<compose_us>:<outcome>`, so the 3-column CSV and
    `lowdown-battery.sh` keep working. "shown" logs once per headline change, not per resume.
+6. **Opt-in text rides on `Signals`, not `Facts`/`Event`** (`notes`, `notif_line`): adding a field to
+   the shared structs would touch ~50 test literals. Java reads DESCRIPTION only while "Event notes"
+   is on (a static flag set before each facts read) and sends `note` lines; the bridge keeps them in
+   memory for the next read only. The notification line uses the dots listener's per-app summaries.
+7. **Screen-off reminders use `SCHEDULE_EXACT_ALARM` when the user allows it**, else
+   `setAndAllowWhileIdle` (Android 14 denies exact alarms by default). Lead: the leave-by buffer for
+   an event with a place, else 10 min. Manifest gains POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM;
+   POST_NOTIFICATIONS is requested only when the setting is turned on.
+8. **The Lowdown script editor is a Feed-page sheet** reusing the feed script editor's code view,
+   focus and status line, so it needs a Feed page (the settings row says so when there is none).
+   Saving the default script deletes the file, so the app keeps the built-in table.
+9. **`cargo check -p tang` checks nothing on the host** (the app crate is Android-only). Compile
+   checks for app code are `cargo check -p tang-desktop` and the APK build.
 
 ## 2026-12-10 — Phase 10 device checks on the 10a (`claude/phase-10-device`)
 

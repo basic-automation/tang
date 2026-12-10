@@ -231,6 +231,34 @@ pub struct Signals {
     pub related: Vec<(i64, usize)>,
     /// Smart picks: a Digest read is ready for the Between gap.
     pub between_pick: bool,
+    /// Event notes (opt-in): event id → first line of its description. Never stored or logged.
+    pub notes: Vec<(i64, String)>,
+    /// Notification text (opt-in): "3 from Sam before standup". Never stored or logged.
+    pub notif_line: Option<String>,
+}
+
+const NOTE_MAX: usize = 40;
+
+fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max { return s.to_owned() }
+    format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+}
+
+/// An event description's first non-empty line, clipped for line 2 ("Grab the deck").
+pub fn note_of(desc: &str) -> Option<String> {
+    desc.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| clip(l, NOTE_MAX))
+}
+
+/// The notification line from per-app (count, newest title) summaries: the busiest app's sender,
+/// "3 from Sam", plus "before <event>" when the next event starts within the hour.
+pub fn notif_line(apps: &[(u32, String)], next: Option<&Event>, now: Instant) -> Option<String> {
+    let (n, who) = apps.iter().filter(|(n, t)| *n > 0 && !t.trim().is_empty()).max_by_key(|(n, _)| *n)?;
+    let mut s = format!("{n} from {}", clip(who, 20));
+    if let Some(e) = next.filter(|e| (0..=60).contains(&now.minutes_until(e.start))) {
+        s.push_str(&format!(" before {}", clip(&e.title.to_lowercase(), 20)));
+    }
+    Some(s)
 }
 
 /// Lowdown settings (ROADMAP Phase 9 › Settings sheet), stored in `layout.toml [lowdown]`.
@@ -247,11 +275,17 @@ pub struct LowdownPrefs {
     pub leave_buffer_min: u8,
     /// "Smart picks": related reads and the Between pick (needs smart topics).
     pub smart: bool,
+    /// "Event notes": read event DESCRIPTION, in memory only (decision 3). Off by default.
+    pub descriptions: bool,
+    /// "Notification text": "3 from Sam before standup", in memory only. Off by default.
+    pub notifications: bool,
+    /// "Screen-off reminders": one exact alarm + a notification for the next leave-by/start. Off by default.
+    pub screen_off: bool,
 }
 
 impl Default for LowdownPrefs {
     fn default() -> Self {
-        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true }
+        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true, descriptions: false, notifications: false, screen_off: false }
     }
 }
 
@@ -849,6 +883,14 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     if !s.muted.is_empty() {
         out.retain(|c| mute_key(c).is_none_or(|k| !s.muted.contains(&k)));
     }
+    // Event notes (opt-in) ride on the event's line 2.
+    for c in out.iter_mut() {
+        if let Tap::Event(id) = c.tap {
+            if let Some((_, n)) = s.notes.iter().find(|(e, _)| *e == id) {
+                c.line2 = if c.line2.is_empty() { n.clone() } else { format!("{} · {n}", c.line2) };
+            }
+        }
+    }
     out.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
@@ -949,7 +991,21 @@ pub fn compose_with(f: &Facts, signals: &Signals) -> Lowdown {
 }
 
 fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
-    let candidates = rank(f, signals);
+    compose_ranked(f, &rank(f, signals), signals)
+}
+
+/// Compose from an already-ranked list (a ranking script's output); `signals` adds the
+/// opt-in notification line after the headline's own line 2.
+pub fn compose_ranked(f: &Facts, candidates: &[Candidate], signals: &Signals) -> Lowdown {
+    let mut g = compose_list(f, candidates);
+    if let Some(n) = &signals.notif_line {
+        let at = g.details.len().min(1);
+        g.details.insert(at, Span { glyph: None, text: n.clone(), tap: Tap::None });
+    }
+    g
+}
+
+fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
 
     let top = candidates.first();
     let line2 = candidates.get(1);
@@ -1742,6 +1798,24 @@ pub(crate) mod tests {
         assert_eq!(r.headline, "2 reads for your 1pm");
         assert_eq!(r.tap, Tap::Reads(id));
         assert!(rank(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::Related), "smart off → none");
+    }
+
+    #[test]
+    fn notes_and_notification_line() {
+        assert_eq!(note_of("\n  Grab the deck\nand the cables").as_deref(), Some("Grab the deck"));
+        assert_eq!(note_of("   \n"), None);
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let id = f.day[0].id;
+        let s = Signals { notes: vec![(id, "Grab the deck".into())], ..Signals::default() };
+        let c = rank(&f, &s);
+        assert!(c.iter().filter(|c| c.tap == Tap::Event(id)).all(|c| c.line2.ends_with("Grab the deck")));
+        let apps = vec![(1, "Mom".to_owned()), (3, "Sam".to_owned())];
+        let line = notif_line(&apps, f.day.first(), f.now).unwrap();
+        assert!(line.starts_with("3 from Sam before "), "{line}");
+        let s = Signals { notif_line: Some(line.clone()), ..Signals::default() };
+        assert!(compose_with(&f, &s).details.iter().any(|d| d.text == line));
+        assert_eq!(notif_line(&[], None, f.now), None);
     }
 
     #[test]
