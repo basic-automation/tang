@@ -102,7 +102,8 @@ fn height(p: vec2<f32>) -> f32 {
         let m = clamp(1.0 - d / (u.shadow * 1.5), 0.0, 1.0);
         return m * m * (3.0 - 2.0 * m);
     }
-    let q = clamp(-d / (u.shadow * 0.9), 0.0, 1.0);
+    // A flat ridge (~3 dp, the design) before the cup starts dipping.
+    let q = clamp((-d - u.shadow * 0.375) / (u.shadow * 0.9), 0.0, 1.0);
     return 1.0 - 0.3 * q * q * (3.0 - 2.0 * q);
 }
 
@@ -392,18 +393,21 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
         let am = 1.0 / (1.0 + exp(max(kd, 0.0) * 1.7 / (sig * 0.5)));
         col = mix(col, col * 0.95, am);
         col = mix(col, col * 0.82, dk);
-        col = mix(col, vec3(1.0), lt * 0.45);   // glow: soft, not a plate
+        col = mix(col, vec3(1.0), lt * 0.6);    // highlight opposite the shadow (neumorphic), soft, not a plate
         if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
     } else {
         // Inset (the cup): dark under the light-side rim, light on the far wall.
         let io = u.shadow * 0.2 * reach;
         let isg = u.shadow * 0.2;
         // Cup: shadow on the lit (top) wall, highlight on the far (bottom) one.
-        let di = 1.0 / (1.0 + exp(-key_d(p + tw * io) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-key_d(p - tw * io) * 1.7 / isg));
+        // The cup is inset from the ridge: a flat ~3 dp band runs round the
+        // key's edge before the cup's wall begins (design, 2026-12-10).
+        let ri = u.shadow * 0.375;
+        let di = 1.0 / (1.0 + exp(-(key_d(p + tw * io) + ri) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-(key_d(p - tw * io) + ri) * 1.7 / isg));
         // Only a rim: deep inside, the raised paper keeps the photo's own
         // colour (a whole-tile wash read as a grey plate on dark photos).
-        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd);
+        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd - ri);
         col = mix(col, col * 0.93, di * rim);
         col = mix(col, vec3(1.0), li * rim * 0.25);
         // The icon sits in the cup and casts a crisp shadow onto its floor,
