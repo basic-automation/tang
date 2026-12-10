@@ -70,6 +70,8 @@ impl LauncherView {
         if self.calendars.is_none() { self.open_calendars(cx); }
         self.cal_go(CalScreen::List);
         if let Some(s) = self.calendars.as_mut() { s.prefs = prefs; s.msg = msg; }
+        // Counts for the new row (the sheet may already have been open).
+        self.cal_reload(cx);
         bcal::refresh_async(files());
         cx.notify();
     }
@@ -352,7 +354,7 @@ impl LauncherView {
                     let id2 = x.id.clone();
                     let n = s.counts.get(&x.id).map(|c| cal::count_line(c.0)).unwrap_or_default();
                     body = body.child(div().flex().items_center()
-                        .child(row(("cal-file", i).into(), Some(x.colour), x.name.clone(), format!("Imported file · {n}"), if x.enabled { "On".into() } else { "Off".into() }).flex_1().min_w_0()
+                        .child(row(("cal-file", i).into(), Some(x.colour), x.name.clone(), if n.is_empty() { "Imported file".to_string() } else { format!("Imported file · {n}") }, if x.enabled { "On".into() } else { "Off".into() }).flex_1().min_w_0()
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
                         .child(div().id(("cal-file-more", i)).relative().children(self.a11y.mark(format!("cal-file-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));

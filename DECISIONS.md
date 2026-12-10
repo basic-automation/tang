@@ -18,9 +18,11 @@ what was chosen, and why.
 4. **Picker accepts any type; the content decides.** Many file managers label `.ics` as
    application/octet-stream, so the picker allows it and text/plain, and anything without
    `BEGIN:VCALENDAR` is refused with a literal message. The cap is 2 MB, the same as links.
-5. **Not tested on the 10a.** The phone was not mine to use. Verified on desktop
-   (`regress-calendar-import.toml`: adopt → sheet → detail → remove) plus a core unit test.
-   The picker, Open with and Share flows still need a device check.
+5. **10a check (same day).** Picker import, "Open with Tang" (VIEW intent) and Remove pass
+   on the 10a. Two bugs found and fixed there: the import activity used Theme.NoDisplay,
+   which must finish() before onResume, so every Open with crashed (now translucent). And
+   a row imported while the sheet was open kept a blank count (adoption now reloads).
+   "Share to Tang" (SEND) uses the same copy path but was not run.
 ## 2026-12-10 — Phase 9 Lowdown UI (`claude/phase-9-lowdown-ui`)
 
 1. **The brief opens the Day sheet.** Tapping the headline no longer opens the calendar directly;

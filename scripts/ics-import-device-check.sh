@@ -18,9 +18,9 @@ setup)
   adb push /tmp/tang-test-season.ics $ICS >/dev/null && echo "seeded $ICS"
   adb shell input keyevent HOME ;;
 view)
-  # FileProvider-less: hand the file over through the media store's content URI.
-  U=$(adb shell content query --uri content://media/external/file --projection _id --where "_data=\'$ICS\'" | grep -o '_id=[0-9]*' | cut -d= -f2 | head -1)
-  [ -n "$U" ] || { adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$ICS >/dev/null; sleep 2; U=$(adb shell content query --uri content://media/external/file --projection _id --where "_data=\'$ICS\'" | grep -o '_id=[0-9]*' | cut -d= -f2 | head -1); }
+  q() { adb shell "content query --uri content://media/external/file --projection _id --where \"_display_name='tang-test-season.ics'\"" | grep -o '_id=[0-9]*' | cut -d= -f2 | head -1; }
+  U=$(q); [ -n "$U" ] || { adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$ICS >/dev/null; sleep 2; U=$(q); }
+  [ -n "$U" ] || { echo "test file not in the media store"; exit 1; }
   echo "content://media/external/file/$U"
   adb shell am start -a android.intent.action.VIEW -t text/calendar -d "content://media/external/file/$U" -n $PKG/.CalendarImportActivity --grant-read-uri-permission ;;
 restore)

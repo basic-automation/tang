@@ -9,7 +9,7 @@ import android.widget.Toast;
 /**
  * "Open with Tang" / "Share to Tang" for .ics files: copy into the import
  * inbox, then go home, where the Calendars sheet opens on the new calendar.
- * No UI of its own (Theme.NoDisplay); the copy is small (2 MB cap).
+ * No UI of its own: a translucent theme, since NoDisplay must finish() before onResume and the copy runs on a thread (2 MB cap).
  */
 public final class CalendarImportActivity extends Activity {
     @SuppressWarnings("deprecation") // the typed overload is API 33; minSdk is 31
