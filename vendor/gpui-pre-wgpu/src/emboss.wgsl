@@ -301,7 +301,7 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> {
         let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
         // In a key's cup the paper is pressed thicker: half as much shows.
         let cup = select(1.0, 0.5, key_d(p) < 0.0);
-        return mix(pp, photo_at(p), (0.06 + 0.25 * g * g) * cup);   // flat ≥ 6%, cups exactly half (≥ 3%)
+        return mix(pp, photo_at(p), (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) half of that
     }
     return mix(photo_at(p), u.wash.rgb, u.wash.a);
 }
