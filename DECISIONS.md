@@ -3,6 +3,25 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-10 — Phase 10 device checks on the 10a (`claude/phase-10-device`)
+
+1. **Kokoro fails the speed targets; engine box stays open.** Best RTF 1.08 (4 threads, spin),
+   first sentence 9.7–11.9 s, in-app first audio ~7 s (docs/perf.md). The design's own rule
+   ("if RTF > 0.7 ship Piper medium instead") points to Piper, but Piper's phonemizer is
+   espeak-ng (GPL-3.0) and Tang is MIT OR Apache-2.0. Per the task, no GPL code was shipped or
+   tried. Open question for the user: a non-GPL Piper front end (misaki-style lexicon + g2p
+   into Piper's phoneme set), a smaller/faster Kokoro export, or the System voice as default.
+2. **No device boxes ticked.** Each one has a part not run: 10-min screen-off, battery off
+   USB, unplug, call, TalkBack, highlight frames. The phone was on the fingerprint lock screen
+   after the screen-off test, and unlocking it is the user's to do.
+3. **User voice pref untouched.** The 10a reads with the Tang voice (am_eric, 1.75×), so the
+   System voice end-to-end wasn't run; switching it would change the user's daily-driver setting.
+4. **Finding:** media keys sent with Tang in the foreground (`input keyevent`) are taken by
+   the activity and don't reach the MediaSession; Bluetooth/headset/lock-screen use the
+   session path, which works. Worth a follow-up.
+5. **Finding:** on Schneier's blog the comment thread is read aloud (52 chunks for a 5-min
+   post): there's no "Comments" heading for `main_blocks` to stop at.
+
 ## 2026-12-09 — Phase 10 read-aloud: host side (`claude/phase-10-read-aloud-e13296`)
 
 1. **Kokoro stays; Piper not measured.** The code already ships Kokoro-82M int8 with the misaki
