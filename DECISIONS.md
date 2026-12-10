@@ -22,7 +22,9 @@ what was chosen, and why.
    on the 10a. Two bugs found and fixed there: the import activity used Theme.NoDisplay,
    which must finish() before onResume, so every Open with crashed (now translucent). And
    a row imported while the sheet was open kept a blank count (adoption now reloads).
-   "Share to Tang" (SEND) uses the same copy path but was not run.
+   "Share to Tang" (SEND) passed on a second 10a turn: Files → Share lists "Add to Tang
+   calendars", and the sheet opens on the new row with its count. (`am start --eu STREAM`
+   can't test this: adb's URI grant doesn't cover extras; real share sheets use ClipData.)
 ## 2026-12-10 — Phase 9 Lowdown UI (`claude/phase-9-lowdown-ui`)
 
 1. **The brief opens the Day sheet.** Tapping the headline no longer opens the calendar directly;
