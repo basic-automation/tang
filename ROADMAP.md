@@ -149,9 +149,9 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review" — 2026-12-10: stub tests in `crates/feed/tests/lowdown_smart.rs`; `real_model_ranks_finance_above_sports` passes against the smart-topics-v1 release files (avx2 model)
 
 **UI (`crates/app/src/tang_widgets.rs`, lowdown render in `crates/app/src/ui.rs`)**
-- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes — 2026-12-09 open: not started
+- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes — 2026-12-09 open: not started · 2026-12-10: Day sheet animates in/out (Sheet pattern); values already roll (C19). Open: chips slide from the trailing edge, reduce-motion pass
 - [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only — 2026-12-09 open: not started
-- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event — 2026-12-09 open: not started
+- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event — 2026-12-09 open: not started · 2026-12-10: Day sheet built (animated sheet, rest of today with all-day first and declined left out, alarm, hourly weather → weather details; event → `open(1, id)`); desktop `regress-lowdown-day.toml` passes. Open: related → filter card (chip not shown yet), 10a check
 - [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty` — 2026-12-09 open: not started
 - [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame — 2026-12-09 open: not started
 

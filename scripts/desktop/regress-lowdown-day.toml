@@ -1,0 +1,22 @@
+# Phase 9 Day sheet (desktop): tapping the Lowdown brief opens the Day sheet with the rest of
+# today (all-day first, declined events left out) and the alarm; Back closes it.
+# Data dir: write DIR/lowdown.txt with times relative to now (scripts/desktop/lowdown-day-fixture.sh DIR),
+# then ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-day.toml
+[[step]]
+wait = 3000
+shot = "day-home"
+dump = true
+
+[[step]]
+tap = "Standup in 25 min"
+wait = 1200
+expect_text = "Lunch with Sam"
+expect_no_text = "Skipped sync"
+shot = "day-sheet"
+dump = true
+
+[[step]]
+key = "back"
+wait = 1000
+expect_no_text = "Lunch with Sam"
+shot = "day-closed"

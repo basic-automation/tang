@@ -744,6 +744,10 @@ struct LauncherView {
     forecast: Option<tang_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
+    /// Phase 9 Day sheet (tap the Lowdown brief): rest of today, alarm, hourly weather.
+    day_sheet: bool,
+    /// Facts behind the current lowdown, kept for the Day sheet.
+    lowdown_facts: Option<tang_core::lowdown::Facts>,
     /// Calendars sheet (docs/design/calendars.md).
     calendars: Option<calendars_view::CalSheet>,
     /// Config import: diff sheet; a SAF pick is out.
@@ -1191,6 +1195,8 @@ impl LauncherView {
             forecast: None,
             weather_sheet: None,
             weather_details: false,
+            day_sheet: false,
+            lowdown_facts: None,
             calendars: None,
             config_import: None,
             config_picking: false,
@@ -1624,6 +1630,7 @@ impl LauncherView {
                 } else if self.weather_sheet.take().is_some() {
                     self.blur_field();
                 } else if std::mem::take(&mut self.weather_details) {
+                } else if std::mem::take(&mut self.day_sheet) {
                 } else if self.lowdown_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
@@ -4352,6 +4359,8 @@ impl LauncherView {
     fn refresh_lowdown(&mut self) {
         if !self.layout.home.lowdown {
             self.lowdown = None;
+            self.lowdown_facts = None;
+            self.day_sheet = false;
             return;
         }
         self.forecast = if self.layout.weather.enabled {
@@ -4378,6 +4387,7 @@ impl LauncherView {
             tang_feed::lowdown_smart::drop_dupes(&mut f.day, cache.as_ref());
             let s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
             self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
+            self.lowdown_facts = Some(f);
         }
     }
 
@@ -4486,10 +4496,15 @@ impl LauncherView {
         // that stops short of line 2's hit (10a audit, 2026-11-30).
         let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
             .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
-            .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
-        if let Some(k) = tap(&h.tap) {
-            head = head.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
-        }
+            .children(self.a11y.mark("lowdown/head", ax_role(true), tang_core::a11y::lowdown(&h.text, false), ax_flags(true)));
+        // Phase 9: the brief opens the Day sheet; its rows carry the platform taps.
+        let _ = tap(&h.tap);
+        head = head.on_click(cx.listener(|v, _, _w, cx| {
+            if v.lowdown_facts.is_some() {
+                v.day_sheet = true;
+                cx.notify();
+            }
+        }));
         line1 = line1.child(head);
         // C19: the weather segment comes and goes in place (P8).
         let wx = self.tog(82, 0, g.weather.is_some()).clamp(0.0, 1.0);
@@ -4569,6 +4584,7 @@ impl LauncherView {
                 // The rest of this pan must not reach home (shade / drawer).
                 v.swallow_pan = Some(Instant::now());
                 v.weather_details = false;
+                v.day_sheet = false;
                 v.icon_picker = None;
                 cx.notify();
             } else {
@@ -4782,6 +4798,104 @@ impl LauncherView {
 
     /// Weather details (design p6_weather_sheet): bottom sheet with current
     /// conditions, a 6-hour strip, app / settings rows and the update age.
+    /// Phase 9 Day sheet: the rest of today (each event opens in the calendar), the next
+    /// alarm and the hourly weather. Same bottom-sheet shape and motion as weather details.
+    fn day_sheet_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.day_sheet {
+            return vec![];
+        }
+        let Some(f) = &self.lowdown_facts else { return vec![] };
+        let t = self.themes.active();
+        let dm = |ty: Type, col: tang_theme::Rgb, s: String| div().ty(ty).text_color(c(col)).child(s);
+        let rows = day_sheet_rows(f);
+        let row = |i: usize, e: &tang_core::lowdown::Event| {
+            let id = e.id;
+            let when = if e.all_day { "All day".to_owned() } else { e.time_range.clone() };
+            let sub = match &e.location { Some(l) if !l.is_empty() => format!("{when} · {l}"), _ => when };
+            let dot = e.colour.map_or(c(t.text_dim()), gpui::rgb);
+            div().id(("day-ev", i)).px_5().min_h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .children(self.a11y.mark(format!("day/ev/{i}"), tang_core::a11y::Role::Button, format!("{}, {sub}", e.title), tang_core::a11y::flag::CLICKABLE))
+                .child(div().size(px(10.0)).flex_none().rounded(px(5.0)).border_1().border_color(c(t.text_dim())).bg(dot))
+                .child(div().flex_1().min_w_0().flex().flex_col()
+                    .child(div().ty(Type::H4).text_color(c(t.text())).whitespace_nowrap().text_ellipsis().child(e.title.clone()))
+                    .child(dm(Type::Details, t.text_dim(), sub)))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.day_sheet = false;
+                    tang_android_bridge::lowdown::open(1, id);
+                    cx.notify();
+                }))
+        };
+        let mut sheet = div()
+            .id("day-sheet")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0))
+            .border_2()
+            .border_color(c(t.text()))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(div().px_5().pt_2().pb_1().ty(Type::H2).text_color(c(t.text())).child(f.date_long.clone()));
+        if rows.is_empty() {
+            sheet = sheet.child(div().px_5().h(px(56.0)).flex().items_center().child(dm(Type::P, t.text_dim(), "Nothing left today. Easy thang.".into())));
+        }
+        for (i, e) in rows.iter().enumerate() {
+            sheet = sheet.child(row(i, e));
+        }
+        if let Some((_, at)) = &f.alarm {
+            sheet = sheet.child(
+                div().id("day-alarm").px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                    .children(self.a11y.mark("day/alarm", tang_core::a11y::Role::Button, format!("Alarm {at}"), tang_core::a11y::flag::CLICKABLE))
+                    .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, popup::Glyph::Alarm, c(t.text()))))
+                    .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(format!("Alarm {at}")))
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.day_sheet = false;
+                        tang_android_bridge::lowdown::open(3, 0);
+                        cx.notify();
+                    })),
+            );
+        }
+        if let Some(w) = &self.forecast {
+            let cell_w = ((vw - 48.0) / 6.0).floor();
+            sheet = sheet.child(
+                div().id("day-weather").px_4().pt_2().flex()
+                    .children(self.a11y.mark("day/weather", tang_core::a11y::Role::Button, "Weather details".to_owned(), tang_core::a11y::flag::CLICKABLE))
+                    .children(w.hours.iter().map(|h| {
+                        div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
+                            .child(dm(Type::Details, t.text_dim(), h.label.clone()))
+                            .child(div().size(px(16.0)).flex().items_center().justify_center().child(glyph_px(16.0, popup::weather_glyph(h.glyph), c(t.text()))))
+                            .child(div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(tang_core::weather::deg(h.temp)))
+                    }))
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.day_sheet = false;
+                        v.weather_details = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        vec![
+            div()
+                .id("day-sheet-scrim")
+                .children(self.a11y.mark(format!("{}day-sheet", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.day_sheet = false;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            self.swipe_to_close(sheet, cx).into_any_element(),
+        ]
+    }
+
     fn weather_details_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use tang_core::weather as wx;
         if !self.weather_details {
@@ -5855,6 +5969,7 @@ impl LauncherView {
             || self.edit.confirm.is_some()
             || self.weather_sheet.is_some()
             || self.weather_details
+            || self.day_sheet
             || self.calendars.is_some()
             || self.icon_picker.is_some()
             || self.lowdown_menu.is_some()
@@ -11996,6 +12111,7 @@ impl Render for LauncherView {
         let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, vh, bottom, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
         let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
         let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
+        let ov_day_sheet = { let e = drawn_flag!(self, day_sheet, day_sheet, self.day_sheet_view(vw, cx)); self.fx.layer(&self.fx.day_sheet, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
         let ov_calendars = { let e = drawn!(self, calendars, calendars, self.calendars_view(vw, vh, cx)); self.fx.layer(&self.fx.calendars, e, Layers::ScrimFirst) };
@@ -12110,7 +12226,7 @@ impl Render for LauncherView {
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         let overlay = v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
-                            || v.weather_details || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();
+                            || v.weather_details || v.day_sheet || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();
                         match e.touch_phase {
                             TouchPhase::Started => v.home_pan_live = !overlay,
                             TouchPhase::Ended | TouchPhase::Cancelled => {
@@ -12138,7 +12254,7 @@ impl Render for LauncherView {
                                 return;
                             }
                         }
-                        if v.weather_details || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some() {
+                        if v.weather_details || v.day_sheet || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some() {
                             return;
                         }
                         // Page swipes come after the swallow / open-sheet checks (Phase 6).
@@ -12335,6 +12451,7 @@ impl Render for LauncherView {
             .children(ov_home_menu)
             .children(ov_widget_menu)
             .children(ov_lowdown_menu)
+            .children(ov_day_sheet)
             .children(ov_weather_details)
             .children(ov_weather_sheet)
             .children(ov_calendars)
@@ -12476,6 +12593,7 @@ mod overlay_rule_tests {
         edit_confirm: bool,
         weather_sheet: bool,
         weather_details: bool,
+        day_sheet: bool,
         calendars: bool,
         icon_picker: bool,
         lowdown_menu: bool,
@@ -12505,6 +12623,7 @@ mod overlay_rule_tests {
             || f.edit_confirm
             || f.weather_sheet
             || f.weather_details
+            || f.day_sheet
             || f.calendars
             || f.icon_picker
             || f.lowdown_menu
@@ -12514,7 +12633,7 @@ mod overlay_rule_tests {
 
     #[test]
     fn no_flags_shows_widgets() {
-        let f = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
+        let f = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, day_sheet: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
         assert!(!overlays_cover_home(&f), "all flags clear → widgets shown");
     }
 
@@ -12522,7 +12641,7 @@ mod overlay_rule_tests {
     /// must hide widgets (overlays_cover_home returns true).
     #[test]
     fn every_flag_hides_widgets() {
-        let base = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
+        let base = OverlayFlags { drawer: false, menu: false, home_menu: false, widget_menu: false, widget_picker: false, settings_open: false, shape_picker: false, pin_request: false, widget_edit: false, folder_open: false, folder_menu: false, folder_confirm_remove: false, preview: false, edit_screen: false, edit_add_page: false, edit_picker: false, edit_confirm: false, weather_sheet: false, weather_details: false, day_sheet: false, calendars: false, icon_picker: false, lowdown_menu: false, drag_lifted: false, wdrag_lifted: false };
 
         let cases: Vec<(&str, fn(&mut OverlayFlags))> = vec![
             ("drawer",            |f| f.drawer = true),
@@ -12544,6 +12663,7 @@ mod overlay_rule_tests {
             ("edit_confirm",      |f| f.edit_confirm = true),
             ("weather_sheet",     |f| f.weather_sheet = true),
             ("weather_details",   |f| f.weather_details = true),
+            ("day_sheet",         |f| f.day_sheet = true),
             ("calendars",         |f| f.calendars = true),
             ("icon_picker",       |f| f.icon_picker = true),
             ("lowdown_menu",      |f| f.lowdown_menu = true),
@@ -12654,4 +12774,14 @@ fn lowdown_smart_resume(files: &std::path::Path, f: &tang_core::lowdown::Facts, 
         .collect();
     if ls::read_snapshot(files) != snap { let _ = ls::write_snapshot(files, &snap); }
     ls::read_cache(files)
+}
+
+/// Day sheet rows: today's events that haven't ended (all-day first, then by start), at most 8.
+fn day_sheet_rows(f: &tang_core::lowdown::Facts) -> Vec<&tang_core::lowdown::Event> {
+    let now = f.now.secs;
+    let end_of_day = (now.div_euclid(86_400) + 1) * 86_400;
+    let mut v: Vec<_> = f.day_events().iter().filter(|e| !e.self_status.is_rejected() && e.start.secs < end_of_day && e.end.map_or(e.start.secs + 3600, |x| x.secs) > now).collect();
+    v.sort_by_key(|e| (!e.all_day, e.start.secs));
+    v.truncate(8);
+    v
 }
