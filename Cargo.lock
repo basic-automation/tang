@@ -6282,6 +6282,7 @@ name = "tang-core"
 version = "0.1.0"
 dependencies = [
  "nucleo-matcher",
+ "rhai",
  "serde",
  "serde_json",
  "tang-motion",

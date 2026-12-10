@@ -12,6 +12,22 @@ use tang_core::lowdown::{
     Signals, Tap, Weather, WeatherGlyph,
 };
 
+
+/// Every fixture day goes through here: the shipped Rhai script must rank it exactly like the
+/// built-in table (ROADMAP Phase 9 exit: "Default Rhai script matches the built-in table").
+fn rank_checked(f: &Facts, s: &Signals) -> Vec<tang_core::lowdown::Candidate> {
+    let built_in = rank(f, s);
+    let run = tang_core::lowdown_script::rank_with(Some(tang_core::lowdown_script::DEFAULT_SCRIPT), f, s);
+    assert!(run.fallback.is_none(), "default script fell back: {:?}", run.fallback);
+    assert_eq!(run.ranked, built_in, "default script diverged from the built-in table");
+    built_in
+}
+
+fn compose_checked(f: &Facts) -> tang_core::lowdown::Lowdown {
+    rank_checked(f, &Signals::default());
+    compose(f)
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -100,7 +116,7 @@ fn weather(temp: &str, glyph: WeatherGlyph) -> Weather {
 #[test]
 fn empty_day_shows_date() {
     let f = base(12, 0);
-    let g = compose(&f);
+    let g = compose_checked(&f);
     assert_eq!(g.headline.text, "Mon, Dec 1");
     assert_eq!(g.headline.tap, Tap::Calendar);
     assert!(g.weather.is_none());
@@ -128,7 +144,7 @@ fn empty_day_shows_date() {
 fn all_day_only_shows_all_day_candidate() {
     let mut f = base(12, 0);
     f.day = vec![aday("Mom's birthday")];
-    let g = compose(&f);
+    let g = compose_checked(&f);
     // AllDay should show as detail, Date as headline
     assert_eq!(g.headline.text, "Mon, Dec 1");
     assert_eq!(g.details[0].text, "All day: Mom's birthday");
@@ -154,14 +170,14 @@ fn back_to_back_events() {
         ev("Design review", 11, 30, 30),
         ev("Lunch", 12, 0, 60),
     ];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     // First event is Now (started), next shows NextUp
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::Now),
         "expected Now: {:?}",
         c
     );
-    let g = compose(&f);
+    let g = compose_checked(&f);
     assert!(
         g.headline.text.contains("Standup"),
         "headline: {}",
@@ -180,7 +196,7 @@ fn overlapping_events_show_clash() {
         ev_id("Standup", 12, 0, 30, 1),
         ev_id("Design review", 12, 15, 30, 2),
     ];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::Clash),
         "expected Clash: {:?}",
@@ -199,7 +215,7 @@ fn declined_events_are_filtered() {
         self_status: SelfStatus::Declined,
         ..ev("Skipped meeting", 13, 0, 30)
     }];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert_eq!(
         c[0].kind,
         CandidateKind::Date,
@@ -232,7 +248,7 @@ fn event_spanning_midnight() {
         self_status: SelfStatus::Accepted,
     };
     f.day = vec![e];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::Now),
         "spans-midnight event should be Now: {:?}",
@@ -266,7 +282,7 @@ fn dst_spring_forward_event_still_shows() {
         self_status: SelfStatus::Accepted,
     };
     f.day = vec![e];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::NextUp),
         "DST event should be NextUp: {:?}",
@@ -284,7 +300,7 @@ fn timezone_change_uses_wall_clock_times() {
     // Event at 14:00 local, currently 12:00 local → NextUp.
     let mut f = base(12, 0);
     f.day = vec![ev("Arrival meeting", 14, 0, 60)];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::DayBrief),
         "far event should be DayBrief: {:?}",
@@ -311,7 +327,7 @@ fn many_events_rank() {
             )
         })
         .collect();
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(!c.is_empty(), "should have candidates with 30 events");
     // All events are far away (starting at 13:00, now is 08:00) → DayBrief
     assert!(
@@ -346,7 +362,7 @@ fn late_night_no_today_events_shows_tomorrow() {
         calendar_id: "dev-1".into(),
         self_status: SelfStatus::Accepted,
     }];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::Tomorrow),
         "expected Tomorrow: {:?}",
@@ -363,7 +379,7 @@ fn alarm_as_detail_when_event_is_headline() {
     let mut f = base(12, 35);
     f.day = vec![ev("Standup", 13, 0, 30)];
     f.alarm = Some((at(7, 0), "07:00".into())); // alarm already passed (7am)
-    let g = compose(&f);
+    let g = compose_checked(&f);
     assert!(
         g.headline.text.contains("Standup"),
         "headline should be event"
@@ -380,7 +396,7 @@ fn future_alarm_as_detail() {
     let mut f = base(12, 35);
     f.day = vec![ev("Standup", 13, 0, 30)];
     f.alarm = Some((at(22, 0), "22:00".into())); // future alarm
-    let g = compose(&f);
+    let g = compose_checked(&f);
     assert!(
         g.headline.text.contains("Standup"),
         "headline should be event"
@@ -404,7 +420,7 @@ fn low_battery_mid_meeting() {
         charging: false,
         full_in_min: None,
     });
-    let g = compose(&f);
+    let g = compose_checked(&f);
     // Headline should be the meeting (Now)
     assert!(
         g.headline.text.contains("Standup"),
@@ -428,7 +444,7 @@ fn golden_all_day_and_event_4x1() {
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
     f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
-    let g = compose(&f);
+    let g = compose_checked(&f);
     let f1 = fit(&g, 4, 1);
     // 4×1: headline should be DayBrief or NextUp, weather none, no details
     assert_eq!(f1.headline.text, "2 thangs today, first at 14:00");
@@ -440,7 +456,7 @@ fn golden_all_day_and_event_4x2() {
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
     f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
-    let g = compose(&f);
+    let g = compose_checked(&f);
     let f2 = fit(&g, 4, 2);
     // 4×2: headline is DayBrief, detail includes all-day
     assert!(
@@ -458,7 +474,7 @@ fn golden_all_day_and_event_2x1() {
     f.date = "Tue, Dec 2".into();
     f.date_short = "Tue 2".into();
     f.day = vec![aday("Holiday party"), ev("Team sync", 14, 0, 60)];
-    let g = compose(&f);
+    let g = compose_checked(&f);
     let f1 = fit(&g, 2, 1);
     // 2×1: short date only
     assert_eq!(f1.headline.text, "Tue 2");
@@ -477,7 +493,7 @@ fn between_shows_gap_for_future_events() {
         ev("Morning meeting", 9, 30, 30), // ends 10:00
         ev("Lunch", 11, 0, 60),           // starts 11:00, gap 60 min
     ];
-    let c = rank(&f, &Signals::default());
+    let c = rank_checked(&f, &Signals::default());
     // First event is NextUp (at 9:30, 30 min away), second has a gap
     assert!(
         c.iter().any(|c| c.kind == CandidateKind::NextUp),
@@ -497,7 +513,7 @@ fn seen_penalty_applied_in_rank() {
     let mut s = Signals::default();
     s.seen_ids = vec!["0".into()];
     s.seen_count = 3;
-    let c = rank(&f, &s);
+    let c = rank_checked(&f, &s);
     let nextup = c
         .iter()
         .find(|c| c.kind == CandidateKind::NextUp)
@@ -524,12 +540,12 @@ fn sim_bonus_applied_in_rank() {
     s.similarity = vec![(0, 0.15)]; // 15% bonus, within cap
                                     // Compute unbonused score for comparison
     let unbonused_s = Signals::default();
-    let c_unbonused = rank(&f, &unbonused_s);
+    let c_unbonused = rank_checked(&f, &unbonused_s);
     let unbonused = c_unbonused
         .iter()
         .find(|c| c.kind == CandidateKind::NextUp)
         .expect("NextUp expected");
-    let c = rank(&f, &s);
+    let c = rank_checked(&f, &s);
     let nextup = c
         .iter()
         .find(|c| c.kind == CandidateKind::NextUp)
