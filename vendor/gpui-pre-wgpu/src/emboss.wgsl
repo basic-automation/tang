@@ -334,10 +334,10 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     if (u.has_wall < 0.5) { return vec2(lift, 0.0); }
     // The wallpaper peeks through the paper: faintly everywhere, more
     // where the room's light glares on the sheet (it follows the tilt);
-    // in a key's cup the paper is pressed thicker: half as much shows.
+    // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    let cup = select(1.0, 0.5, key_d(p) < 0.0);
-    return vec2(lift, (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) half of that
+    let cup = select(1.0, 0.25, key_d(p) < 0.0);
+    return vec2(lift, (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
 }
 fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) {
