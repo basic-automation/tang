@@ -156,19 +156,17 @@ fn panel_d(p: vec2<f32>) -> f32 {
 
 // The liquid-glass body at p, gd px inside an edge whose outward normal is
 // outn; tw: toward the light; sc: px per dp.
-fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
-    // Warp: a strong lens at the edge (the background pulled in from outside
-    // the glass) plus a slight magnification across the whole body.
+// Liquid glass, one recipe for the dock, its panels and the open folder:
+// where to read the background (edge lens + slight magnification), and how
+// to finish what was read (tint, thickness, lit rim, glint).
+struct Warp { q: vec2<f32>, dsp: vec2<f32>, fr: f32 };
+fn glass_warp(p: vec2<f32>, gd: f32, outn: vec2<f32>, sc: f32) -> Warp {
     let edge = 1.0 - smoothstep(0.0, 24.0 * sc, -gd);
     let bend = edge * edge * 44.0 * sc;
-    let q = p - outn * bend + outn * gd * 0.06;
-    let dsp = outn * edge * edge * 3.5 * sc;
-    let fr = 1.0 * sc;                          // barely frosted
-    var gc = vec3(wall_at(q - dsp).r, wall_at(q).g, wall_at(q + dsp).b) * 2.0;
-    gc += wall_at(q + vec2(fr, 0.0)); gc += wall_at(q - vec2(fr, 0.0));
-    gc += wall_at(q + vec2(0.0, fr)); gc += wall_at(q - vec2(0.0, fr));
-    gc = gc / 6.0;
-    gc = mix(gc, u.tint.rgb, u.tint.a);
+    return Warp(p - outn * bend + outn * gd * 0.06, outn * edge * edge * 3.5 * sc, 1.0 * sc);
+}
+fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
+    var gc = mix(raw, u.tint.rgb, max(u.tint.a, 0.0));
     let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
     gc = gc * (1.0 - 0.07 * thick);
     let face = dot(outn, tw);
@@ -177,6 +175,13 @@ fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) ->
     gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
     let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
     return mix(gc, vec3(1.0), glint * 0.25);
+}
+fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
+    let w = glass_warp(p, gd, outn, sc);
+    var gc = vec3(wall_at(w.q - w.dsp).r, wall_at(w.q).g, wall_at(w.q + w.dsp).b) * 2.0;
+    gc += wall_at(w.q + vec2(w.fr, 0.0)); gc += wall_at(w.q - vec2(w.fr, 0.0));
+    gc += wall_at(w.q + vec2(0.0, w.fr)); gc += wall_at(w.q - vec2(0.0, w.fr));
+    return glass_finish(gc / 6.0, gd, outn, tw, sc);
 }
 
 // Outward normal of a distance field at p.
@@ -530,25 +535,12 @@ fn float_d(p: vec2<f32>) -> f32 {
     let gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
                   float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
     let outn = grad_n(gg);
-    // glass_body with the frame copy in place of the wallpaper.
-    let edge = 1.0 - smoothstep(0.0, 24.0 * sc, -gd);
-    let bend = edge * edge * 44.0 * sc;
-    let q = p - outn * bend + outn * gd * 0.06;
-    let dsp = outn * edge * edge * 3.5 * sc;
-    let fr = 1.0 * sc;
-    var gc = vec3(snap_at(q - dsp).r, snap_at(q).g, snap_at(q + dsp).b) * 2.0;
-    gc += snap_at(q + vec2(fr, 0.0)); gc += snap_at(q - vec2(fr, 0.0));
-    gc += snap_at(q + vec2(0.0, fr)); gc += snap_at(q - vec2(0.0, fr));
-    gc = gc / 6.0;
-    gc = mix(gc, u.tint.rgb, max(u.tint.a, 0.0));
-    let thick = smoothstep(0.0, 3.0 * sc, -gd) * (1.0 - smoothstep(3.0 * sc, 12.0 * sc, -gd));
-    gc = gc * (1.0 - 0.07 * thick);
-    let face = dot(outn, tw);
-    let rim = 1.0 - smoothstep(0.6 * sc, 2.2 * sc, -gd);
-    let lit = pow(clamp(face, 0.0, 1.0), 2.0) * 0.95 + pow(clamp(-face, 0.0, 1.0), 2.0) * 0.6 + 0.12;
-    gc = mix(gc, vec3(1.0), clamp(rim * lit, 0.0, 1.0));
-    let glint = (1.0 - smoothstep(2.0 * sc, 9.0 * sc, -gd)) * pow(clamp(face, 0.0, 1.0), 4.0);
-    gc = mix(gc, vec3(1.0), glint * 0.25);
+    // The dock's glass (glass_warp / glass_finish), reading the frame copy.
+    let w = glass_warp(p, gd, outn, sc);
+    var gc = vec3(snap_at(w.q - w.dsp).r, snap_at(w.q).g, snap_at(w.q + w.dsp).b) * 2.0;
+    gc += snap_at(w.q + vec2(w.fr, 0.0)); gc += snap_at(w.q - vec2(w.fr, 0.0));
+    gc += snap_at(w.q + vec2(0.0, w.fr)); gc += snap_at(w.q - vec2(0.0, w.fr));
+    gc = glass_finish(gc / 6.0, gd, outn, tw, sc);
     // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
     let cov = clamp(0.5 - gd, 0.0, 1.0);
     return vec4(gc, cov);
