@@ -229,13 +229,14 @@ fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32
 }
 fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
     let w = glass_warp(p, gd, outn, sc);
-    var gc = vec3(wall_at(w.q - w.dsp).r, wall_at(w.q).g, wall_at(w.q + w.dsp).b) * 2.0;
+    let wk = wall_k(w.q);
+    var gc = vec3(wall_with(w.q - w.dsp, wk).r, wall_with(w.q, wk).g, wall_with(w.q + w.dsp, wk).b) * 2.0;
     // Frost: two rings of taps (12) around the lensed point.
     for (var k = 0; k < 6; k = k + 1) {
         let a = f32(k) * 1.0472;
         let o = vec2(cos(a), sin(a));
-        gc += wall_at(w.q + o * w.fr) * 0.5;
-        gc += wall_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
+        gc += wall_with(w.q + o * w.fr, wk) * 0.5;
+        gc += wall_with(w.q + vec2(o.y, -o.x) * w.fr * 0.5, wk) * 0.5;
     }
     return glass_finish(gc / 8.0, gd, outn, tw, sc);
 }
@@ -321,19 +322,28 @@ fn photo_at(p: vec2<f32>) -> vec3<f32> {
     let uv = (p - off) / (u.tex * sc);
     return textureSampleLevel(wall, smp, uv, 0.0).rgb;
 }
-fn wall_at(p: vec2<f32>) -> vec3<f32> {
+// The paper's light at p (tooth lift, how much wallpaper peeks through):
+// smooth across a few px, so the glass computes it once for all its taps.
+fn wall_k(p: vec2<f32>) -> vec2<f32> {
+    if (!(u.paper.a > 0.5 && u.paper.a < 1.5)) { return vec2(1.0, 0.0); }
+    let lift = tooth_lift(p);
+    if (u.has_wall < 0.5) { return vec2(lift, 0.0); }
+    // The wallpaper peeks through the paper: faintly everywhere, more
+    // where the room's light glares on the sheet (it follows the tilt);
+    // in a key's cup the paper is pressed thicker: half as much shows.
+    let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
+    let cup = select(1.0, 0.5, key_d(p) < 0.0);
+    return vec2(lift, (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) half of that
+}
+fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) {
-        let pp = paper(p, tooth_lift(p));
+        let pp = paper(p, k.x);
         if (u.has_wall < 0.5) { return pp; }
-        // The wallpaper peeks through the paper: faintly everywhere, more
-        // where the room's light glares on the sheet (it follows the tilt).
-        let g = clamp(spec(p, vec3(0.0, 0.0, 1.0), 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-        // In a key's cup the paper is pressed thicker: half as much shows.
-        let cup = select(1.0, 0.5, key_d(p) < 0.0);
-        return mix(pp, photo_at(p), (0.05 + 0.25 * g * g) * cup);   // flat paper (level 0) ≥ 3%; a cup (level 1) half of that
+        return mix(pp, photo_at(p), k.y);
     }
     return mix(photo_at(p), u.wash.rgb, u.wash.a);
 }
+fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 
 @fragment fn fs(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
