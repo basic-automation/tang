@@ -93,6 +93,8 @@ pub(super) enum Screen {
     Rules(String),
     /// Rhai script editor (Phase 7.5).
     Script(String),
+    /// The Lowdown's ranking script (Phase 9), opened from Settings › The Lowdown.
+    LowdownScript,
     Why(usize),
     Tags(usize),
     YourTags,
@@ -462,6 +464,7 @@ impl LauncherView {
             Screen::AddUrl | Screen::Browse | Screen::AddGit => Screen::Add,
             Screen::ListDetail(_) => Screen::Browse,
             Screen::Weights | Screen::Rules(_) | Screen::Script(_) => Screen::Sort,
+            Screen::LowdownScript => { if self.feed.focus.take().is_some() { self.blur_field(); } Screen::List }
             Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
             Screen::FeedMenu(_) if self.feed.source_from_menu => { self.feed.source_from_menu = false; if self.feed.article.is_some() { Screen::Reader } else { Screen::List } }
             Screen::FeedMenu(_) => Screen::Manage,
@@ -813,7 +816,11 @@ impl LauncherView {
     /// The rules / script editor changed: re-check it.
     pub(super) fn feed_rules_changed(&mut self) {
         let src = self.feed.input.text();
-        self.feed.rules_status = if matches!(self.feed.screen, Screen::Script(_)) { script::status_line(src) } else { rules::status_line(src) };
+        self.feed.rules_status = match self.feed.screen {
+            Screen::Script(_) => script::status_line(src),
+            Screen::LowdownScript => tang_core::lowdown_script::status_line(src),
+            _ => rules::status_line(src),
+        };
     }
 
     /// Focus a feed field. Single-line fields get a fresh state holding
@@ -2317,6 +2324,7 @@ impl LauncherView {
             Screen::Weights => self.feed_sheet_weights(t, cx),
             Screen::Rules(n) => self.feed_sheet_rules(t, n, cx),
             Screen::Script(n) => self.feed_sheet_script(t, n, cx),
+            Screen::LowdownScript => self.feed_sheet_lowdown_script(t, cx),
             Screen::Why(i) => self.feed_sheet_why(t, i, cx),
             Screen::Tags(i) => self.feed_sheet_tags(t, i, cx),
             Screen::YourTags => self.feed_sheet_your_tags(t, cx),
@@ -2814,6 +2822,58 @@ impl LauncherView {
         let err = !focused && !self.feed.rules_status.is_empty() && !self.feed.rules_status.starts_with('✓');
         self.boxed_field(t, 0xFEED_F0, focused, err, if focused { self.key_wave(FocusedField::Feed(Field::Rules)) } else { None }).mx_5().p_3().flex().gap_2()
             .child(nums).child(text)
+    }
+
+    /// Settings › The Lowdown › Ranking script: the Feed page's script sheet, editing
+    /// `files/lowdown-script.rhai` (the default script when there is none).
+    pub(crate) fn feed_open_lowdown_script(&mut self) -> bool {
+        let Some(id) = self.pager_state().0.into_iter().find(|(_, k)| *k == tang_core::pager::PageKind::Feed).map(|(id, _)| id) else { return false };
+        let src = std::fs::read_to_string(actions::files_dir().join(tang_core::lowdown_script::SCRIPT_FILE)).unwrap_or_else(|_| tang_core::lowdown_script::DEFAULT_SCRIPT.to_owned());
+        self.feed.input = text_input::multi(&src, text_input::cap::FEED_EDITOR);
+        self.feed.rules_status = tang_core::lowdown_script::status_line(&src);
+        self.feed.rules_test = None;
+        self.feed.screen = Screen::LowdownScript;
+        self.go_page_animated(&id);
+        true
+    }
+
+    fn feed_sheet_lowdown_script(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use tang_core::lowdown_script as ls;
+        let ok = self.feed.rules_status.starts_with('✓');
+        let ax_edit = self.a11y.mark("fsc-edit/lowdown", tang_core::a11y::Role::Button, "Edit the Lowdown's ranking script", tang_core::a11y::flag::CLICKABLE);
+        div().flex().flex_col().gap_2()
+            .child(self.sheet_title(t, "Lowdown ranking script", "Rhai · fn score(item, hour) → number, or () to hide. No network, no files, no clock but hour. 20,000 ops per item."))
+            .child(self.feed_code_view(t, cx).id("lsc-editor").relative().children(ax_edit).on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
+            .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
+            .child(div().flex()
+                .child(self.sheet_button(t, "lsc-test", "Test on today".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+                    v.feed.rules_test = Some(match v.lowdown_rank_preview(v.feed.input.text()) {
+                        None => "No Lowdown to test on yet.".into(),
+                        Some(Err(e)) => format!("Went bang: {e}\nThe Lowdown would use the built-in table."),
+                        Some(Ok(lines)) => lines,
+                    });
+                    cx.notify();
+                })))
+                .child(self.sheet_button(t, "lsc-reset", "Reset".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+                    v.feed.input = text_input::multi(ls::DEFAULT_SCRIPT, text_input::cap::FEED_EDITOR);
+                    v.feed.rules_status = ls::status_line(ls::DEFAULT_SCRIPT);
+                    v.feed.rules_test = None;
+                    cx.notify();
+                }))))
+            .child(self.sheet_button(t, "lsc-use", "Use script".into()).on_click(cx.listener(|v, _, _w, cx| {
+                let src = v.feed.input.text().to_string();
+                if ls::status_line(&src).starts_with('✓') {
+                    let path = actions::files_dir().join(ls::SCRIPT_FILE);
+                    // The default script is the built-in table: no file, so table changes reach it.
+                    if src.trim() == ls::DEFAULT_SCRIPT.trim() { let _ = std::fs::remove_file(&path); } else { let _ = std::fs::write(&path, &src); }
+                    if v.feed.focus.take().is_some() { v.blur_field(); }
+                    v.feed.screen = Screen::List;
+                    v.refresh_lowdown();
+                }
+                cx.notify();
+            })))
+            .into_any_element()
     }
 
     fn feed_sheet_script(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {

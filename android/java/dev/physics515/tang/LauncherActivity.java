@@ -293,6 +293,16 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     }
 
     /** Ask for READ_CALENDAR once (lowdown's first enable); the answer re-arms the lowdown. */
+    /** Screen-off reminders were turned on: ask for POST_NOTIFICATIONS (no-op once granted). */
+    static void requestNotify() {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            a.requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 62);
+        });
+    }
+
     static void requestCalendar() {
         LauncherActivity a = current;
         if (a == null) return;

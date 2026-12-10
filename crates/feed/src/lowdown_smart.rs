@@ -246,6 +246,8 @@ pub fn run(files: &Path, emb: &mut dyn Embedder, feed: &FeedSide, now: i64, budg
 pub fn signals(cache: Option<&Cache>, leave_buffer_min: i64) -> tang_core::lowdown::Signals {
     let mut s = tang_core::lowdown::Signals { leave_buffer_min, ..Default::default() };
     if let Some(c) = cache {
+        s.related = c.related.iter().map(|(id, keys)| (*id, keys.len())).collect();
+        s.between_pick = c.between.is_some();
         if !c.sim.is_empty() {
             s.sim_bonus_pct = TOPIC_MAX_BONUS;
             s.similarity = c.sim.clone();

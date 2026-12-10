@@ -52,6 +52,8 @@ pub(crate) struct Motion {
     pub lowdown_menu: Fx<Pt>,
     // B6 weather details (P3)
     pub weather_details: Flag,
+    // Phase 9 Day sheet
+    pub day_sheet: Flag,
     // B7 weather sheet (P2)
     pub weather_sheet: Fx<WeatherSheet>,
     pub calendars: Fx<super::calendars_view::CalSheet>,
@@ -154,6 +156,7 @@ impl Motion {
             widget_menu: Fx::new(pop),
             lowdown_menu: Fx::new(pop),
             weather_details: Fx::new(pop),
+            day_sheet: Fx::staggered(Pattern::Sheet),
             weather_sheet: Fx::staggered(Pattern::Sheet),
             calendars: Fx::staggered(Pattern::Sheet),
             config_import: Fx::staggered(Pattern::Sheet),
@@ -376,6 +379,7 @@ impl LauncherView {
         busy |= m.widget_menu.sync(a, self.widget_menu.as_ref(), rm);
         busy |= m.lowdown_menu.sync(a, self.lowdown_menu.as_ref(), rm);
         busy |= m.weather_details.sync_flag(a, self.weather_details && self.forecast.is_some(), rm);
+        busy |= m.day_sheet.sync_flag(a, self.day_sheet && self.lowdown_facts.is_some(), rm);
         busy |= m.weather_sheet.sync(a, self.weather_sheet.as_ref(), rm);
         busy |= m.calendars.sync(a, self.calendars.as_ref(), rm);
         busy |= m.config_import.sync(a, self.config_import.as_ref(), rm);
