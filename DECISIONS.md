@@ -3,6 +3,21 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-09 — Phase 10 read-aloud: host side (`claude/phase-10-read-aloud-e13296`)
+
+1. **Kokoro stays; Piper not measured.** The code already ships Kokoro-82M int8 with the misaki
+   lexicon + g2p_en fallback, so no espeak-ng and no GPL code; the licence question that blocked
+   a neural voice is settled for Kokoro. The roadmap asked to pick Piper vs Kokoro from 10a
+   measurements; those weren't taken this session, so the engine box stays open instead of
+   claiming a measured choice.
+2. **"Clear the gang" clears read-aloud places.** Places belong to the articles, so
+   `clear_articles` deletes the `speak_resume` kv row while keeping every other pref.
+3. **Footnote markers don't hide the lead paragraph.** A first paragraph ending "…curious.¹"
+   failed the sentence-end test and was skipped; sentence-end checks now ignore a trailing
+   footnote marker.
+4. **Android boxes left open.** MediaSession, focus, becoming-noisy, screen-off and TalkBack
+   code exists but wasn't run on the 10a in this session; ticking them needs device evidence.
+
 ## 2026-12-07 — HOME contract regression slice (`roadmap/home-contract`)
 
 1. **Feed→HOME freeze recorded, not fixed in this slice.** On desktop headless,

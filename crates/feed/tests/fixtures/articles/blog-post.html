@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en-GB">
+<head><title>Shipping a launcher in Rust | Example Blog</title></head>
+<body>
+<nav><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li><li><a href="/rss">RSS</a></li></ul></nav>
+<article>
+<h1>Shipping a launcher in Rust</h1>
+<p class="byline">By Sam Example</p>
+<p>Dr. Smith measured a 3.5 ms frame time on the test phone, e.g. while flinging the drawer. The full log is at https://example.com/logs/run.txt for anyone curious.<sup><a href="#fn1">1</a></sup></p>
+<p>We kept the render loop simple. Every frame does three things: layout, paint and present. Nothing else runs on that thread, and that is the whole trick.</p>
+<pre><code>fn main() {
+    println!("hello");
+}
+</code></pre>
+<figure><img src="/a.png" alt="A chart"><figcaption>Figure 1: frame times over a minute.</figcaption></figure>
+<h2>What we learned</h2>
+<p>Measure first. Then change one thing at a time, and measure again before you believe anything.</p>
+<footer><ol><li id="fn1">Logs are trimmed to the first ten minutes.</li></ol></footer>
+</article>
+</body></html>

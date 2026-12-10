@@ -70,25 +70,54 @@ pub fn download_from(base: &str, feed_dir: &Path, progress: &dyn Fn(u64, u64), c
 /// only, each file SHA-256 checked before it is renamed into `d`; files already present at
 /// the right size are skipped; `cancel` stops between chunks and the `.part` is removed.
 pub fn fetch_files(base: &str, d: &Path, files: &[ModelFile], progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<(), String> {
+    fetch_files_with(&Https::new(base), base, d, files, progress, cancel)
+}
+
+/// Where downloaded bytes come from: HTTPS in the app, a fake in tests.
+pub trait Transport {
+    /// A reader over the body at `url`, allowed to read at most `limit` bytes.
+    fn open(&self, url: &str, limit: u64) -> Result<Box<dyn Read + '_>, String>;
+}
+
+/// The real transport: rustls with Tang's root certs, HTTPS only when `base` is HTTPS.
+pub struct Https { agent: ureq::Agent }
+impl Https {
+    pub fn new(base: &str) -> Self {
+        use ureq::tls::TlsConfig;
+        let agent = ureq::Agent::config_builder()
+            .https_only(base.starts_with("https://"))
+            .user_agent(crate::fetch::USER_AGENT)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_body(None)
+            .tls_config(TlsConfig::builder().root_certs(crate::fetch::root_certs()).build())
+            .build().new_agent();
+        Https { agent }
+    }
+}
+impl Transport for Https {
+    fn open(&self, url: &str, limit: u64) -> Result<Box<dyn Read + '_>, String> {
+        let resp = self.agent.get(url).call().map_err(|e| e.to_string())?;
+        Ok(Box::new(resp.into_body().into_with_config().limit(limit).reader()))
+    }
+}
+
+/// `fetch_files` over any transport: the download state machine. Per file: skip when present
+/// at the right size; else stream into `name.part` while hashing, check cancel between reads,
+/// compare SHA-256, then rename into place. Any failure (cancel, short read, bad checksum)
+/// removes the `.part` and leaves earlier, verified files in place so a retry resumes there.
+pub fn fetch_files_with(t: &dyn Transport, base: &str, d: &Path, files: &[ModelFile], progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<(), String> {
     use sha2::{Digest, Sha256};
-    use ureq::tls::TlsConfig;
     std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    let agent = ureq::Agent::config_builder()
-        .https_only(base.starts_with("https://"))
-        .user_agent(crate::fetch::USER_AGENT)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_body(None)
-        .tls_config(TlsConfig::builder().root_certs(crate::fetch::root_certs()).build())
-        .build().new_agent();
     let total: u64 = files.iter().map(|f| f.bytes).sum();
     let mut done = 0u64;
     for f in files {
         let dst = d.join(f.name);
         if let Ok(m) = std::fs::metadata(&dst) { if m.len() == f.bytes { done += m.len(); progress(done, total); continue } }
         let part = d.join(format!("{}.part", f.name));
+        let start = done;
         let res = (|| -> Result<(), String> {
-            let mut resp = agent.get(&format!("{base}{}", f.name)).call().map_err(|e| format!("{}: {e}", f.name))?;
-            let mut r = resp.body_mut().with_config().limit(f.bytes.max(1) + 1024 * 1024).reader();
+            if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()) }
+            let mut r = t.open(&format!("{base}{}", f.name), f.bytes.max(1) + 1024 * 1024).map_err(|e| format!("{}: {e}", f.name))?;
             let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
             let mut h = Sha256::new();
             let mut buf = vec![0u8; 64 * 1024];
@@ -106,7 +135,7 @@ pub fn fetch_files(base: &str, d: &Path, files: &[ModelFile], progress: &dyn Fn(
             if got != f.sha256 { return Err(format!("{} failed its checksum", f.name)) }
             std::fs::rename(&part, &dst).map_err(|e| e.to_string())
         })();
-        if res.is_err() { let _ = std::fs::remove_file(&part); }
+        if res.is_err() { let _ = std::fs::remove_file(&part); progress(start, total); }
         res?;
     }
     Ok(())

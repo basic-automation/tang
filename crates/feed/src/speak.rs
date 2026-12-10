@@ -91,10 +91,18 @@ fn is_prose(b: &Block) -> bool {
     match b {
         Block::Para(_) | Block::Quote(_) => plain_text(b).is_some_and(|t| {
             let t = t.trim();
-            words(t) >= 15 && t.ends_with(['.', '!', '?', '"', '”', ')', ':', '…'])
+            words(t) >= 15 && ends_sentence(t, &['.', '!', '?', '"', '”', ')', ':', '…'])
         }),
         _ => false,
     }
+}
+
+/// Ends with one of `p`, ignoring a trailing footnote marker ("curious.1", "curious.[2]", "curious.¹").
+fn ends_sentence(t: &str, p: &[char]) -> bool {
+    let t = t.trim();
+    let core = t.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '[' | ']' | '*' | '†' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹' | '⁰'));
+    let core = if core.len() + 4 >= t.len() { core } else { t };
+    core.ends_with(p) || t.ends_with(p)
 }
 
 /// Headings where the article proper is over.
@@ -137,7 +145,7 @@ pub fn main_blocks(a: &Article, title: Option<&str>) -> std::ops::Range<usize> {
         let keep = match b {
             Block::Heading(..) => !title.is_some_and(|ti| same_text(&t, ti)) && !is_end_heading(&t) && !matches!(a.blocks[start], Block::Heading(..)),
             // A lead-in to a list ("Changes since the last release:") at any length.
-            Block::Para(_) => (words(&t) >= 6 && t.trim().ends_with(['.', '!', '?'])) || (words(&t) >= 1 && t.trim().ends_with(':')),
+            Block::Para(_) => (words(&t) >= 6 && ends_sentence(&t, &['.', '!', '?'])) || (words(&t) >= 1 && t.trim().ends_with(':')),
             // List items with substance (changelogs, notes); short ones are nav / breadcrumbs.
             Block::Bullet(_) => words(&t) >= 3,
             Block::Image { .. } => true,
@@ -523,6 +531,118 @@ pub fn voice_remove(feed_dir: &std::path::Path) -> Result<(), String> {
 pub fn drop_legacy(feed_dir: &std::path::Path) {
     let k = legacy_kitten_dir(feed_dir);
     if k.exists() { let _ = std::fs::remove_dir_all(&k); }
+}
+
+// ---------------------------------------------------------------- word timing
+
+/// Kokoro predicts durations in frames of 600 samples at 24 kHz: 25 ms each at 1×.
+pub const KOKORO_FRAME_MS: f32 = 25.0;
+/// Highlight/audio drift budget (ROADMAP Phase 10).
+pub const DRIFT_MS: u32 = 80;
+
+/// One spoken word: byte range into the chunk text, start/end in ms of audio at 1×.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WordTime { pub start: usize, pub end: usize, pub t0: u32, pub t1: u32 }
+
+/// Byte ranges of the words in `text` (runs of alphanumerics plus inner ' - . ,), the same
+/// split the phonemizer uses, so word i here is phoneme group i there.
+pub fn word_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    let mut st: Option<usize> = None;
+    let cs: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(i, c)) in cs.iter().enumerate() {
+        let inner = matches!(c, '\'' | '’' | '-' | '.' | ',') && st.is_some() && cs.get(k + 1).is_some_and(|&(_, n)| n.is_alphanumeric());
+        if c.is_alphanumeric() || inner { st.get_or_insert(i); } else if let Some(s0) = st.take() { v.push((s0, i)) }
+    }
+    if let Some(s0) = st { v.push((s0, text.len())) }
+    v
+}
+
+/// Maps per-token durations (frames) back to word ranges. `tokens_per_word[i]` is how many
+/// phoneme tokens word i produced; `durations` has one entry per token including the leading
+/// and trailing pad (Kokoro's `[0, ..., 0]`) and one space token between words. Returns
+/// `None` when the counts don't line up, so the caller falls back to the sentence band.
+pub fn word_times(spans: &[(usize, usize)], tokens_per_word: &[usize], durations: &[f32], frame_ms: f32) -> Option<Vec<WordTime>> {
+    if spans.is_empty() || spans.len() != tokens_per_word.len() || tokens_per_word.contains(&0) { return None }
+    let need = 2 + tokens_per_word.iter().sum::<usize>() + spans.len() - 1;
+    if durations.len() != need || durations.iter().any(|d| !d.is_finite() || *d < 0.0) { return None }
+    let mut t = durations[0] * frame_ms;
+    let mut k = 1;
+    let mut out = Vec::with_capacity(spans.len());
+    for (w, (&(a, b), &n)) in spans.iter().zip(tokens_per_word).enumerate() {
+        let t0 = t;
+        t += durations[k..k + n].iter().sum::<f32>() * frame_ms;
+        k += n;
+        out.push(WordTime { start: a, end: b, t0: t0.round() as u32, t1: t.round() as u32 });
+        if w + 1 < spans.len() { t += durations[k] * frame_ms; k += 1 }
+    }
+    Some(out)
+}
+
+/// What to highlight inside the current chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Highlight { Word { start: usize, end: usize }, Sentence }
+
+/// The word under `t_ms` of audio (already scaled for rate) or, with no timings for this
+/// chunk, the sentence band alone. Between words the last started word stays lit.
+pub fn highlight_at(times: Option<&[WordTime]>, t_ms: u32) -> Highlight {
+    match times.filter(|t| !t.is_empty()) {
+        None => Highlight::Sentence,
+        Some(t) => {
+            let i = t.partition_point(|w| w.t0 <= t_ms).saturating_sub(1);
+            Highlight::Word { start: t[i].start, end: t[i].end }
+        }
+    }
+}
+
+/// System voice: `onRangeStart(start, end)` arrives per word; keep it only if it lands on
+/// a word boundary inside the chunk, else that chunk drops to the sentence band.
+pub fn system_range(text: &str, start: usize, end: usize) -> Highlight {
+    if start < end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) && !text[start..end].trim().is_empty() {
+        Highlight::Word { start, end }
+    } else { Highlight::Sentence }
+}
+
+// ---------------------------------------------------------------- language
+
+/// Which engine reads an article.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoicePick {
+    /// The chosen Tang voice (English, American or British).
+    Tang,
+    /// An installed system voice for this primary language tag ("de").
+    System(String),
+    /// Nothing on the phone speaks it: the message to show.
+    Cant(String),
+}
+
+/// Primary subtag, lowercased: "en-GB" → "en", "" → None.
+pub fn primary_lang(tag: &str) -> Option<String> {
+    let p = tag.trim().split(['-', '_']).next()?.to_ascii_lowercase();
+    (p.len() >= 2 && p.len() <= 3 && p.chars().all(|c| c.is_ascii_alphabetic())).then_some(p)
+}
+
+/// The article's `lang` decides: English goes to the Tang voice when it's chosen and
+/// installed; any language with an installed system voice goes there; otherwise say why.
+/// No `lang` means the reader's language is assumed (same as the article showing at all).
+pub fn pick_voice(article_lang: Option<&str>, tang: bool, system_langs: &[String]) -> VoicePick {
+    let lang = article_lang.and_then(primary_lang).unwrap_or_else(|| "en".into());
+    if tang && lang == "en" { return VoicePick::Tang }
+    if system_langs.iter().filter_map(|l| primary_lang(l)).any(|l| l == lang) { return VoicePick::System(lang) }
+    VoicePick::Cant(format!("No voice here speaks that lang ({lang}). Add one in Android's text-to-speech settings."))
+}
+
+// ---------------------------------------------------------------- download gate
+
+/// Tang voice downloads only on an unmetered network (same rule as smart topics).
+pub fn may_download(metered: bool) -> Result<(), &'static str> {
+    if metered { Err("Waiting for Wi-Fi to bring the Tang voice in, no data plan pang.") } else { Ok(()) }
+}
+
+/// Which voice actually speaks: the Tang voice only when chosen and fully installed,
+/// otherwise the System voice (turning Tang off, or deleting it, falls back).
+pub fn effective_voice<'a>(chosen: &'a str, tang_installed: bool) -> Option<&'a str> {
+    if chosen.starts_with(TANG_PREFIX) && !tang_installed { None } else { Some(chosen) }
 }
 
 #[cfg(test)]

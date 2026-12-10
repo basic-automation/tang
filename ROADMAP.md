@@ -192,36 +192,36 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 **Ask (user, 2026-11-29):** read the open article aloud with an on-device AI voice. Text-to-speech only: no cloud, no account, nothing leaves the phone.
 
-**Status (2026-11-29): designing and building on `read-aloud`; nothing device-checked.**
+**Status (2026-12-09):** host side done and tested (`crates/feed/tests/read_aloud.rs`); Android playback code is written (`ReadAloud.java`: MediaSession, notification, focus, becoming-noisy, foreground service, `onRangeStart`) but **nothing device-checked yet**, so those boxes stay open. Engine in the code is Kokoro-82M int8 + misaki lexicon/g2p_en (no espeak-ng, no GPL); Piper was not measured — see DECISIONS 2026-12-09.
 
 **Engine**
 - [x] Two tiers behind one `speak()` boundary (same pattern as smart topics' `embed()`): **System voice** (Android `TextToSpeech`, works with no download, instant fallback) and **Tang voice** (neural, opt-in download)
-- [ ] Tang voice runs on the ONNX Runtime that smart topics already downloads (`libonnxruntime.so`, `load-dynamic`), so the APK gains no native TTS lib; candidates Piper (VITS, ~20–60 MB per voice, MIT code / per-voice licences) and Kokoro (82 M params, Apache-2.0, ~80 MB int8), driven directly or via sherpa-onnx; pick by the measurement below, record licences per voice
-- [ ] Download like smart topics: unmetered only, from the project's release page, pinned SHA-256, `.part` + rename, progress + cancel, "Delete voice" frees the space; turning Tang voice off falls back to System voice
-- [ ] Measure before committing (numbers to `docs/perf.md`): real-time factor on the 10a for each candidate (target ≥ 3× faster than speech so playback never starves), first-audio latency (target < 700 ms from tap), RAM while speaking, battery per 10 min of audio off USB, download size
-- [ ] Synthesis on a worker thread, a sentence or two ahead of playback, never on the UI thread; GrapheneOS: check the dynamic `.so` load and audio output with default exploit protection
+- [ ] *(open: no 10a measurements yet; code uses Kokoro, licences in the release's NOTICE.txt)* Tang voice runs on the ONNX Runtime that smart topics already downloads (`libonnxruntime.so`, `load-dynamic`), so the APK gains no native TTS lib; candidates Piper (VITS, ~20–60 MB per voice, MIT code / per-voice licences) and Kokoro (82 M params, Apache-2.0, ~80 MB int8), driven directly or via sherpa-onnx; pick by the measurement below, record licences per voice
+- [x] Download like smart topics: unmetered only, from the project's release page, pinned SHA-256, `.part` + rename, progress + cancel, "Delete voice" frees the space; turning Tang voice off falls back to System voice — `smart::fetch_files_with` over a `Transport` (fake in tests: resume after failure, bad checksum never lands, cancel removes `.part`), `speak::effective_voice` fallback; release checked live 2026-12-09 (NOTICE.txt hash matches, kokoro.onnx = pinned size)
+- [ ] *(open: needs the 10a)* Measure before committing (numbers to `docs/perf.md`): real-time factor on the 10a for each candidate (target ≥ 3× faster than speech so playback never starves), first-audio latency (target < 700 ms from tap), RAM while speaking, battery per 10 min of audio off USB, download size
+- [ ] *(open: needs the 10a for the GrapheneOS `.so` check)* Synthesis on a worker thread, a sentence or two ahead of playback, never on the UI thread; GrapheneOS: check the dynamic `.so` load and audio output with default exploit protection
 
 **Text**
 - [x] Speak what the reader shows: title, byline (when known, see author attribution), then body from the extracted article; skip code blocks, image captions, nav/link lists and footnote markers; read numbers, units and abbreviations sensibly
 - [x] Sentence chunking that survives "e.g.", "Dr.", decimals and URLs; each chunk maps to a text range in the reader for highlighting
-- [ ] Language: use the article's `lang` when the voice supports it; otherwise System voice for that language, or say why it can't (in -ang voice)
+- [ ] *(open: logic + tests done — `reader::html_lang`, `speak::pick_voice`; not yet wired into the reader, which doesn't keep the page `lang`)* Language: use the article's `lang` when the voice supports it; otherwise System voice for that language, or say why it can't (in -ang voice)
 
 **Playback**
-- [ ] MediaSession + media notification (play/pause, skip sentence, stop), lock-screen controls, Bluetooth/headset buttons; audio focus (duck for navigation, pause for calls); pause on headphones unplugged (`ACTION_AUDIO_BECOMING_NOISY`)
-- [ ] Keeps playing with the screen off and when leaving the reader; a mini player stays on the feed page while playing
-- [ ] Resume position per article (stored with the item; cleared when the item is cleared); "Clear the gang" / "Start over" also clear positions
+- [ ] *(open: written, not device-checked)* MediaSession + media notification (play/pause, skip sentence, stop), lock-screen controls, Bluetooth/headset buttons; audio focus (duck for navigation, pause for calls); pause on headphones unplugged (`ACTION_AUDIO_BECOMING_NOISY`)
+- [ ] *(open: written, not device-checked)* Keeps playing with the screen off and when leaving the reader; a mini player stays on the feed page while playing
+- [x] Resume position per article (stored with the item; cleared when the item is cleared); "Clear the gang" / "Start over" also clear positions — `Store::clear_articles` now drops `speak_resume` (tested)
 
 **UI**
-- [ ] Reader header button "Read this thang"; mini player: play/pause, back/forward a sentence (long-press ±15 s), speed 0.75–2.0×, voice picker; everything animates in and out (nothing pops)
-- [ ] **Highlight as it speaks** (user, 2026-11-29): the word being spoken is highlighted in the reading theme's accent, moving word by word in step with the audio, over a softer band on the current sentence; the highlight eases between words (no hard jumps, nothing pops) and holds the device rate with no dropped frames, also at 2×
-- [ ] Word timing: System voice from `UtteranceProgressListener.onRangeStart` (API 26+); Tang voice from the model's per-phoneme durations mapped back to word ranges; if timings are missing for a chunk, fall back to sentence-only highlight for that chunk; drift between highlight and audio stays under ~80 ms
-- [ ] Auto-scroll keeps the highlighted line in view (gently, not every word), pauses while the user scrolls, "Back to the voice" chip to return
+- [ ] *(open: built, not device-checked for nothing-pops)* Reader header button "Read this thang"; mini player: play/pause, back/forward a sentence (long-press ±15 s), speed 0.75–2.0×, voice picker; everything animates in and out (nothing pops)
+- [ ] *(open: needs eased word highlight + 120 Hz check on device)* **Highlight as it speaks** (user, 2026-11-29): the word being spoken is highlighted in the reading theme's accent, moving word by word in step with the audio, over a softer band on the current sentence; the highlight eases between words (no hard jumps, nothing pops) and holds the device rate with no dropped frames, also at 2×
+- [ ] *(open: mapping + fallback done and tested — `speak::word_times`, `highlight_at`, `system_range`; Kokoro durations not yet read from the model output, drift not measured)* Word timing: System voice from `UtteranceProgressListener.onRangeStart` (API 26+); Tang voice from the model's per-phoneme durations mapped back to word ranges; if timings are missing for a chunk, fall back to sentence-only highlight for that chunk; drift between highlight and audio stays under ~80 ms
+- [ ] *(open: follow-scroll exists in `feed_speak.rs`; chip and device check pending)* Auto-scroll keeps the highlighted line in view (gently, not every word), pauses while the user scrolls, "Back to the voice" chip to return
 - [x] Feed settings → "Read this thang": voice (System / Tang voice + which), speed default, download/delete, storage used — one home for these settings (see `docs/audits/settings-menus.md`)
-- [ ] TalkBack: player controls labelled; don't fight TalkBack's own speech (pause one when the other starts)
+- [ ] *(open: needs TalkBack on the 10a)* TalkBack: player controls labelled; don't fight TalkBack's own speech (pause one when the other starts)
 
 **Tests**
-- [ ] Host: chunking/sentence boundaries, phoneme-duration → word-range mapping, text prep on real article HTML fixtures, resume model, download state machine (fake transport)
-- [ ] Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; word highlight stays within ~80 ms of the audio at 1× and 2× with no dropped frames
+- [x] Host: chunking/sentence boundaries, phoneme-duration → word-range mapping, text prep on real article HTML fixtures, resume model, download state machine (fake transport) — `tests/read_aloud.rs`; the article fixture caught a lead paragraph dropped for ending in a footnote marker (fixed)
+- [ ] *(open: not run this session)* Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; word highlight stays within ~80 ms of the audio at 1× and 2× with no dropped frames
 
 **Exit:** tap "Read this thang" on a 10-minute article on the 10a: audio starts in < 700 ms, plays through with the screen off, the highlight follows each spoken word, and battery cost per 10 min is recorded.
 

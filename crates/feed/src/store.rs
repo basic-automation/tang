@@ -217,10 +217,11 @@ impl Store {
     }
 
     /// Feed reset "Clear articles": drop every item, every fetch state (next fetch is
-    /// unconditional) and every vector, in one transaction. Keeps `kv` (prefs).
+    /// unconditional) and every vector, in one transaction. Keeps `kv` (prefs) except the
+    /// read-aloud places (`speak_resume`), which belong to the articles.
     pub fn clear_articles(&mut self) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM previews;")?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM previews; DELETE FROM kv WHERE k='speak_resume';")?;
         tx.commit()
     }
 
