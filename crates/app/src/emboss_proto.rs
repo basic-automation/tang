@@ -8,7 +8,8 @@ use tang_core::a11y::Node;
 pub fn on() -> bool {
     static FIRST: std::sync::Once = std::sync::Once::new();
     let on = on_flag();
-    if on && !paper() { FIRST.call_once(reload) }
+    // Paper too: the wallpaper peeks through the sheet.
+    if on { FIRST.call_once(reload) }
     on
 }
 
@@ -106,8 +107,12 @@ pub fn reload() {
         let (png, idf) = own_copy();
         let cur = tang_android_bridge::theme::wallpaper_id(1);
         // Only when the wallpaper actually changed (this runs on each id check).
+        // Remembered only once it's actually loaded: a failed read (no "All
+        // files access" yet, e.g. right after a reinstall resets the grant)
+        // is retried on the next check instead of sticking at grain only.
         static LAST: std::sync::Mutex<Option<Option<i32>>> = std::sync::Mutex::new(None);
-        if LAST.lock().map(|mut l| { let same = *l == Some(cur) && cur.is_some(); *l = Some(cur); same }).unwrap_or(false) { return }
+        if LAST.lock().map(|l| *l == Some(cur) && cur.is_some()).unwrap_or(false) { return }
+        let remember = move || { if let Ok(mut l) = LAST.lock() { *l = Some(cur) } };
         let mine = std::fs::read_to_string(&idf).ok().and_then(|t| t.trim().parse::<i32>().ok());
         let dir = tang_android_bridge::actions::files_dir();
         let tmp = dir.join("emboss-wall");
@@ -136,6 +141,7 @@ pub fn reload() {
                 }
                 log::info!("emboss: wallpaper {w}x{h}");
                 gpui_wgpu::emboss::set_wallpaper(Some((w, h, rgba)));
+                remember();
             }
             Err(e) => log::error!("emboss: decode wallpaper: {e}"),
         }

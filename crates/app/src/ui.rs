@@ -1765,6 +1765,9 @@ impl LauncherView {
                 self.finish_theme_imports();
                 self.check_external_wallpaper(cx);
                 self.refresh_wallpaper();
+                // Retry the paper's wallpaper each return home: access may have come
+                // back (a reinstall resets "All files access"); a no-op once loaded.
+                if emboss_proto::on() { emboss_proto::reload(); }
                 self.theme_gen += 1;
                 let gen = self.theme_gen;
                 // The Monet overlay can be applied a moment after the colours
