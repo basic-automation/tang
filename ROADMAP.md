@@ -111,7 +111,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - [x] `seen_penalty`: shown 3+ opens unchanged without a tap → −50 % for 2 h
   - [x] `sim_bonus` ≤ 20 % and 0 when smart is off, so it never beats timing
 - [x] Derived reminders, never stored: LeaveBy = start − buffer, only for events with a location (buffer setting off / 10 / 15 / 30 min; no maps API); Clash = overlapping accepted events; AllDay shown the evening before and on the day
-- [ ] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
+- [x] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
 - [x] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
