@@ -12530,7 +12530,7 @@ impl Render for LauncherView {
                 let [h, s, l] = gpui_wgpu::emboss::FLOAT_MARK;
                 // Full-screen, so it sorts after everything it covers (the renderer orders
                 // by overlap); the renderer never draws it.
-                d.child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+                d.child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
             })
             .children(self.folder_ring_view(vw, vh, top, bottom, cx))
             .children(ov_folder_menu)

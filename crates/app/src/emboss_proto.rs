@@ -253,8 +253,8 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         grain_over: grain(),
         up: light_up(),
         sheen: 0.22,
-        // Glass is tinted with Tang Light / Dark's background.
-        tint: [tang_bg[0], tang_bg[1], tang_bg[2], match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
+        // Glass is tinted with the theme's background colour.
+        tint: [bg.r() as f32 / 255.0, bg.g() as f32 / 255.0, bg.b() as f32 / 255.0, match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
         // Photo wallpapers wear a wash of the theme's background (Tang Light /
