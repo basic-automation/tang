@@ -137,9 +137,9 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 **Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
 - [x] First, before the Phase 17 ort → mummu switch (decision 4): move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged  <!-- 2026-12-09 smart-extraction branch: landed -->
-- [ ] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
-- [ ] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
-- [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
+- [x] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
+- [x] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
+- [x] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
 - [ ] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm
 - [ ] Features (ranking/matching only):
   - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`)

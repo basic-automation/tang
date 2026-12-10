@@ -10,7 +10,7 @@ use tang_smart::smart as smart_core;
 
 // ===== Re-exports from tang-smart =====
 pub use smart_core::Embedder;
-pub use smart_core::{batch, pool, WordPiece};
+pub use smart_core::{batch, pool, DocKey, WordPiece};
 pub use smart_core::{dir, download_bytes, installed, model_file, ModelFile, FILES};
 pub use smart_core::{dot, Key, Topic};
 pub use smart_core::{download, download_from, fetch_files};
