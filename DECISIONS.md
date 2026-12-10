@@ -837,3 +837,8 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
    is its own row before the feed `smart,pass` row; error rows carry no message text.
 6. **Fixed a pre-existing test-build break** in `crates/android-bridge/src/calendar.rs` (missing
    `SelfStatus` import) so the bridge tests run.
+7. **Fixed the desktop build on main**: `crates/app/src/ui.rs` didn't handle `Tap::None` and
+   `Glyph::AllDay` from the core ranking PR (`cargo build -p tang` passed; the desktop binary
+   didn't). All-day uses the calendar glyph; `Tap::None` taps nothing.
+8. **Desktop check** (scripts/desktop.sh --headless, home-contract layout, `lowdown.txt` with four
+   `event` lines incl. a declined one in 10 min and an all-day one): home shows "Standup in 23 min".

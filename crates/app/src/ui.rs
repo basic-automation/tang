@@ -4430,10 +4430,11 @@ impl LauncherView {
                 Tap::Battery => Some((2, 0)),
                 Tap::Alarm => Some((3, 0)),
                 Tap::Weather => Some((9, 0)),
+                Tap::None => None,
             }
         };
         let glyph_of = |g: G| match g {
-            G::Calendar => popup::Glyph::Calendar,
+            G::Calendar | G::AllDay => popup::Glyph::Calendar,
             G::Alarm => popup::Glyph::Alarm,
             G::Battery => popup::Glyph::Battery,
             G::Weather(w) => popup::weather_glyph(w),
