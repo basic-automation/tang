@@ -1790,7 +1790,7 @@ impl LauncherView {
             BridgeEvent::Tilt => if emboss_proto::on() {
                 let heavy = self.folder_open.is_some() || self.drawer_open();
                 let now = Instant::now();
-                if !heavy || self.tilt_drawn_at.map_or(true, |t| now - t >= Duration::from_millis(80)) {
+                if self.drawer_open() { /* the drawer hides the paper, and re-rendering its list costs more than a frame: frames it draws anyway still read the tilt */ } else if !heavy || self.tilt_drawn_at.map_or(true, |t| now - t >= Duration::from_millis(80)) {
                     self.tilt_drawn_at = Some(now);
                     cx.notify()
                 }
