@@ -230,7 +230,7 @@ pub use jni_calls::*;
 mod tests {
     use super::*;
     use tang_core::calendar::{Provider, Source};
-    use tang_core::lowdown::Instant;
+    use tang_core::lowdown::{Instant, SelfStatus};
 
     #[test]
     fn parses_bridge_lines() {
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(parse_zone("0\t3600\n100\t7200\nx\n"), vec![(0, 3600), (100, 7200)]);
     }
 
-    fn ev(t: &str, s: i64, id: i64) -> Event { Event { title: t.into(), start: Instant { secs: s }, time_range: String::new(), location: None, id, colour: None } }
+    fn ev(t: &str, s: i64, id: i64) -> Event { Event { title: t.into(), start: Instant { secs: s }, time_range: String::new(), location: None, id, colour: None, end: None, all_day: false, calendar_id: "dev-0".into(), self_status: SelfStatus::None } }
 
     #[test]
     fn fetch_due_by_age() {

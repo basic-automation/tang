@@ -300,6 +300,105 @@ impl Store {
     pub fn clear_vectors(&self) -> rusqlite::Result<()> { self.db.execute("DELETE FROM vectors", []).map(|_| ()) }
 }
 
+// ===== LowdownStore (event vectors in files/lowdown.db) =====
+
+/// Separate SQLite store for event vectors, living in `files/lowdown.db`.
+/// The caller is responsible for the path; typical usage opens
+/// `<feed_dir>/../lowdown.db` (same parent as `files/feed`).
+pub struct LowdownStore { db: Connection }
+
+impl LowdownStore {
+    /// Open or create the store at `path`. Creates the schema if missing.
+    pub fn open(path: &std::path::Path) -> rusqlite::Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(2))?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS event_vectors(
+               key TEXT PRIMARY KEY,
+               text_hash TEXT NOT NULL,
+               v BLOB NOT NULL,
+               end_secs INTEGER NOT NULL DEFAULT 0
+             );"
+        )?;
+        Ok(Self { db })
+    }
+
+    /// Open an in-memory store (for testing).
+    pub fn in_memory() -> rusqlite::Result<Self> {
+        Self::open(std::path::Path::new(":memory:"))
+    }
+
+    /// Upsert a vector for `key`. If a row already exists with the same `text_hash`,
+    /// the write is skipped and `false` is returned. Returns `true` if a write occurred.
+    pub fn put_event_vec(&self, key: &str, text_hash: &str, v: &[f32], end_secs: i64) -> rusqlite::Result<bool> {
+        // Check if we already have this key with the same text_hash
+        let same: bool = self.db.query_row(
+            "SELECT 1 FROM event_vectors WHERE key=? AND text_hash=?",
+            [key, text_hash],
+            |_| Ok(()),
+        ).optional()?.is_some();
+
+        if same {
+            return Ok(false);
+        }
+
+        let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+        self.db.execute(
+            "INSERT OR REPLACE INTO event_vectors(key, text_hash, v, end_secs) VALUES(?,?,?,?)",
+            rusqlite::params![key, text_hash, blob, end_secs],
+        )?;
+        Ok(true)
+    }
+
+    /// Get a stored vector by key. Returns `(text_hash, vector)` or `None`.
+    pub fn get_event_vec(&self, key: &str) -> rusqlite::Result<Option<(String, Vec<f32>)>> {
+        let row = self.db.query_row(
+            "SELECT text_hash, v FROM event_vectors WHERE key=?",
+            [key],
+            |r| {
+                let hash: String = r.get(0)?;
+                let blob: Vec<u8> = r.get(1)?;
+                let v: Vec<f32> = blob.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                Ok((hash, v))
+            },
+        ).optional()?;
+        Ok(row)
+    }
+
+    /// Delete rows whose `end_secs` is earlier than `cutoff_secs`.
+    /// Caller computes `cutoff_secs = now - 86400` (24 hours ago) from snapshot data.
+    pub fn prune_ended_before(&self, cutoff_secs: i64) -> rusqlite::Result<usize> {
+        let n = self.db.execute("DELETE FROM event_vectors WHERE end_secs > 0 AND end_secs < ?", [cutoff_secs])?;
+        Ok(n)
+    }
+
+    /// Delete the entire lowdown.db file. Call this when smart topics are removed
+    /// or READ_CALENDAR is revoked (checked on resume).
+    pub fn remove_db(path: &std::path::Path) -> std::io::Result<()> {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        // Remove WAL and SHM files too
+        let wal = path.with_extension("db-wal");
+        let shm = path.with_extension("db-shm");
+        if wal.exists() { let _ = std::fs::remove_file(&wal); }
+        if shm.exists() { let _ = std::fs::remove_file(&shm); }
+        Ok(())
+    }
+
+    /// Number of stored event vectors.
+    pub fn count(&self) -> rusqlite::Result<usize> {
+        self.db.query_row("SELECT COUNT(*) FROM event_vectors", [], |r| r.get::<_, i64>(0)).map(|n| n as usize)
+    }
+
+    /// Remove a single event vector by key.
+    pub fn remove(&self, key: &str) -> rusqlite::Result<bool> {
+        let n = self.db.execute("DELETE FROM event_vectors WHERE key=?", [key])?;
+        Ok(n > 0)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Flag { Shared, LessLike }
 

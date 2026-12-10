@@ -46,7 +46,18 @@ pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
             Err(err) => { log::error!("smart pass ({why}): {err}"); tang_feed::flog::event(&["smart", "error", why, &err]); return None }
         }
     }
-    let r = smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, std::time::Duration::from_secs(180));
+    // Lowdown step first (ROADMAP Phase 9): embeds the resume snapshot of today's events, no
+    // calendar query here. Shares the session and the 180 s cap with the feed step.
+    let cap = std::time::Duration::from_secs(180);
+    let t0 = std::time::Instant::now();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let inputs = tang_feed::lowdown_smart::FeedInputs::load(&store, now);
+    match tang_feed::lowdown_smart::run(files, slot.as_mut().unwrap(), &inputs.side(), now, cap) {
+        // Counts and time only: never event text (feed-log.csv `cal_embedded, cal_ms`).
+        Ok(p) => tang_feed::flog::event(&["smart", "lowdown", why, &p.embedded.to_string(), &p.time.as_millis().to_string()]),
+        Err(err) => { log::error!("smart pass ({why}): lowdown step failed"); let _ = err; tang_feed::flog::event(&["smart", "lowdown-error", why]) }
+    }
+    let r = smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, cap.saturating_sub(t0.elapsed()));
     *slot = None;
     match r {
         Ok(p) => {

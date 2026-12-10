@@ -7,6 +7,7 @@ pub mod app;
 pub mod config;
 pub mod drawer;
 pub mod lowdown;
+pub mod lowdown_script;
 pub mod guard;
 pub mod icon_pack;
 pub mod motion;
@@ -30,6 +31,7 @@ pub mod pager;
 pub mod radial;
 pub mod reorder;
 pub mod text_edit;
+pub mod notif_model;
 pub mod weather;
 pub mod widget_geom;
 

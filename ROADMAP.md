@@ -82,14 +82,14 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A Rhai scoring script pulls in every source (calendar, weather, notifications, feed, alarm, battery) and ranks what matters this hour; an opt-in on-device LLM turns the ranked list into one short summary, with Tang-voice templates as the fallback; the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone unless you turn on screen-off reminders.
 **Design:** `design/Tang.figcraft` → "The Lowdown — day" row: one artboard per state (morning brief, next up, leave-by, now, between, evening/tomorrow, all-day chip, empty day, 4×2 expanded, Day sheet, permission missing, smart off/downloading), captioned and recoloured per wallpaper.
 
-**Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
+**Status (2026-12-09): host-side work landed (core rank, Rhai script, smart step, wider calendar query, weather turn); UI, settings sheet, logging fields, Summary model and every 10a check open.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
 
 **Ground rules (decide before work starts)**
-- [ ] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1)
-- [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2)
-- [ ] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6)
-- [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
-- [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
+- [x] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1) — 2026-12-09: template path (`compose_with`) is the only and full output; the LLM waits on Phase 17 (DECISIONS.md)
+- [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2) — 2026-12-09 open: nothing new wakes the phone, but the screen-off reminders setting isn't built
+- [x] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md). 2026-12-09 10a (main d971416): Smart topics → Download 23 MB fetched both files over Wi-Fi in <6 s; on-device sha256 matches the pins (4278337f… onnx, be50c362… tokenizer); feed-log `smart,installed` then `smart,pass,refresh,4,0,62` (4 articles embedded in 62 ms). See docs/device-legs-2026-12-09.md
+- [x] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes — 2026-12-09: resume writes the snapshot and reads `lowdown-smart.json` only (`lowdown_smart_resume` in `crates/app/src/ui.rs`)
+- [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state — 2026-12-09 open: host test `no_cache_is_exactly_template_only` covers smart off / feed off / model missing; calendar denied and weather off still need the 10a check
 
 **Moments**
 | Moment | Detected by (no timers) | Headline | Line 2 |
@@ -103,75 +103,75 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 | Empty | no events, no alarm | date (Phase 6) | weather · battery |
 
 **Core (pure, desktop-testable; `lowdown.rs` → `lowdown/` module)**
-- [ ] `Facts.event: Option<Event>` → `Facts.day: Vec<Event>` (today + tomorrow, timed and all-day, sorted). `Event` gains `end`, `all_day`, `calendar_id`, `self_status` (declined/cancelled dropped in core); `Facts::next()` keeps single-event callers working
-- [ ] `Candidate { kind, score, headline, line2, tap }`; kinds NextUp, Now, LeaveBy, DayBrief, Between, Tomorrow, AllDay, Clash, Related, Alarm, Battery, WeatherTurn, Date
-- [ ] `rank(&Facts, &Signals) -> Vec<Candidate>`; `compose()` takes the top for the headline and the next for line 2, then the existing `fit` width rules. Replaces the fixed `if` order in `compose()`; still no clock, no I/O
-- [ ] Score [proposed]: `base(kind) × urgency(t_until) × moment(time of day) − seen_penalty + sim_bonus`, constants in one tested table
-  - [ ] Urgency ramps inside 90 min, peaks at leave-by/start, 0 by 10 min in; alarm ≤ 12 h (`ALARM_WINDOW_MIN`); battery only charging or ≤ 20 %
-  - [ ] `seen_penalty`: shown 3+ opens unchanged without a tap → −50 % for 2 h
-  - [ ] `sim_bonus` ≤ 20 % and 0 when smart is off, so it never beats timing
-- [ ] Derived reminders, never stored: LeaveBy = start − buffer, only for events with a location (buffer setting off / 10 / 15 / 30 min; no maps API); Clash = overlapping accepted events; AllDay shown the evening before and on the day
-- [ ] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
-- [ ] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
+- [x] `Facts.event: Option<Event>` → `Facts.day: Vec<Event>` (today + tomorrow, timed and all-day, sorted). `Event` gains `end`, `all_day`, `calendar_id`, `self_status` (declined/cancelled dropped in core); `Facts::next()` keeps single-event callers working
+- [x] `Candidate { kind, score, headline, line2, tap }`; kinds NextUp, Now, LeaveBy, DayBrief, Between, Tomorrow, AllDay, Clash, Related, Alarm, Battery, WeatherTurn, Date
+- [x] `rank(&Facts, &Signals) -> Vec<Candidate>`; `compose()` takes the top for the headline and the next for line 2, then the existing `fit` width rules. Replaces the fixed `if` order in `compose()`; still no clock, no I/O
+- [x] Score [proposed]: `base(kind) × urgency(t_until) × moment(time of day) − seen_penalty + sim_bonus`, constants in one tested table
+  - [x] Urgency ramps inside 90 min, peaks at leave-by/start, 0 by 10 min in; alarm ≤ 12 h (`ALARM_WINDOW_MIN`); battery only charging or ≤ 20 %
+  - [x] `seen_penalty`: shown 3+ opens unchanged without a tap → −50 % for 2 h
+  - [x] `sim_bonus` ≤ 20 % and 0 when smart is off, so it never beats timing
+- [x] Derived reminders, never stored: LeaveBy = start − buffer, only for events with a location (buffer setting off / 10 / 15 / 30 min; no maps API); Clash = overlapping accepted events; AllDay shown the evening before and on the day
+- [x] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
+- [x] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
-- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
+- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`) — 2026-12-09 open: Java query (start of today → end of tomorrow, all-day, ≤ 30, END/ALL_DAY/CALENDAR_ID/EVENT_ID/SELF_ATTENDEE_STATUS/STATUS + `cal` line) and the repeated-`event` parser landed with tests; the APK isn't built or checked on the 10a yet
 - [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `tang_core::calendar::merge`)
-- [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
-- [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
-- [ ] Opt-in, in memory only, never stored or logged (decision 3): event `DESCRIPTION` ("Grab the deck") and notification text ("3 from Sam before standup"); each has its own setting, and the notification listener's label says it feeds the Lowdown
-- [ ] Leave-by stays a fixed buffer for good: no routing API, no location (decision 5). Still out of scope: attendees, app usage
+- [x] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule — 2026-12-09: derived in Rust from the hourly codes the job already stores (`Forecast.turn`, no new fetch or schedule) → WeatherTurn candidate "Rain at 5"
+- [x] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query** — 2026-12-09: `files/lowdown-snapshot.json` (calendar id, event id, begin, end, title, location; ≤ 50), only while smart topics is installed and the feed is on
+- [ ] Opt-in, in memory only, never stored or logged (decision 3): event `DESCRIPTION` ("Grab the deck") and notification text ("3 from Sam before standup"); each has its own setting, and the notification listener's label says it feeds the Lowdown — 2026-12-09 open: not started; the query deliberately reads no DESCRIPTION
+- [x] Leave-by stays a fixed buffer for good: no routing API, no location (decision 5). Still out of scope: attendees, app usage — 2026-12-09: no routing or location code exists; buffer setting itself is with the settings sheet
 
 **Scoring script (Rhai, decision 7)**
-- [ ] One `fn score(item, hour)` script ranks every Lowdown candidate for the current hour. Items are typed maps from every source: calendar events (with `DESCRIPTION` when allowed), weather (now + hourly), notifications (when allowed), feed items (For you / Digest / related), alarm, battery
-- [ ] Ships a default script that reproduces the built-in score table above, so the golden tests pin it; you can edit it like feed scripts (same engine as `crates/feed/src/script.rs`: no modules, clock, eval or IO, op limit per item)
-- [ ] Any script error or overrun → built-in table for that pass, logged as a count only (no item text)
-- [ ] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that
+- [ ] One `fn score(item, hour)` script ranks every Lowdown candidate for the current hour. Items are typed maps from every source: calendar events (with `DESCRIPTION` when allowed), weather (now + hourly), notifications (when allowed), feed items (For you / Digest / related), alarm, battery — 2026-12-09 open: `tang_core::lowdown_script` scores every candidate `rank()` builds (calendar, alarm, battery, weather turn, date); notifications, feed items and descriptions aren't candidates yet
+- [ ] Ships a default script that reproduces the built-in score table above, so the golden tests pin it; you can edit it like feed scripts (same engine as `crates/feed/src/script.rs`: no modules, clock, eval or IO, op limit per item) — 2026-12-09 open: `DEFAULT_SCRIPT` is the table in Rhai and `lowdown_day.rs` asserts it on every fixture; no editor UI, and the app ranks with the built-in table
+- [ ] Any script error or overrun → built-in table for that pass, logged as a count only (no item text) — 2026-12-09 open: fallback done and tested (`ScriptRun.fallback`); the count-only log comes with the editor
+- [x] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that — 2026-12-09: `rank_with` returns the re-scored `Vec<Candidate>`; `compose_with` reads only the ranked list
 
 **Summary model (opt-in LLM, decision 1)**
-- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice
-- [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text
-- [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first
-- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging
-- [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state
+- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
 
 **Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
-- [ ] First, before the Phase 17 ort → mummu switch (decision 4): move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged
-- [ ] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
-- [ ] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
-- [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
-- [ ] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm
-- [ ] Features (ranking/matching only):
-  - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`)
-  - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score
-  - [ ] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash
-  - [ ] **Topic weighting:** events near a `topics()` centroid get `sim_bonus`
-- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review"
+- [x] First, before the Phase 17 ort → mummu switch (decision 4): move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged  <!-- 2026-12-09 smart-extraction branch: landed -->
+- [x] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
+- [x] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
+- [x] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db` — 2026-12-09: the earlier tick was ahead of the code; `smart::remove` now calls `lowdown_smart::forget` and a `cal 0` resume deletes `lowdown.db`, snapshot and cache
+- [x] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm — 2026-12-09: `lowdown_smart::run` before `embed_pending` in `crates/android-bridge/src/feed.rs`, shared embedder slot and cap; logs `smart,lowdown,<why>,<cal_embedded>,<cal_ms>`
+- [ ] Features (ranking/matching only): — 2026-12-09 open: matching done in `crates/feed/src/lowdown_smart.rs`; related chip and Between pick aren't shown yet
+  - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`) — 2026-12-09 open: `related()` + 4 h window in the cache; line-2 chip and tap → filter card are UI work
+  - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score — 2026-12-09 open: `between_pick()` in the cache (Digest stand-in, DECISIONS.md); not shown on the Between line yet
+  - [x] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash — 2026-12-09: `dupes()` + `drop_dupes` on resume, so Clash counts the event once
+  - [x] **Topic weighting:** events near a `topics()` centroid get `sim_bonus` — 2026-12-09: topic centroids → `sim` in the cache → `Signals.similarity`, capped at 20 %
+- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review" — 2026-12-09 open: stub tests pass (`crates/feed/tests/lowdown_smart.rs`); `real_model_ranks_finance_above_sports` is written but not run (no TANG_MODEL_DIR copy on this host)
 
 **UI (`crates/app/src/tang_widgets.rs`, lowdown render in `crates/app/src/ui.rs`)**
-- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes
-- [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only
-- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event
-- [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty`
-- [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame
+- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes — 2026-12-09 open: not started
+- [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only — 2026-12-09 open: not started
+- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event — 2026-12-09 open: not started
+- [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty` — 2026-12-09 open: not started
+- [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame — 2026-12-09 open: not started
 
 **Settings (Lowdown settings → "Lowdown smarts" sheet, Phase 7.5 sheet style)**
-- [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes
-- [ ] Privacy row: "Your day stays on this phone — no cloud thang"
+- [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes — 2026-12-09 open: not started
+- [ ] Privacy row: "Your day stays on this phone — no cloud thang" — 2026-12-09 open: not started
 
 **Privacy & battery**
-- [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log
-- [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
-- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass
+- [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log — 2026-12-09 open: no new hosts and no event text in logs so far; POST_NOTIFICATIONS part waits on screen-off reminders
+- [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass — 2026-12-09 open: feed-log side done as its own `smart,lowdown` row; LowdownLog.java fields not started
+- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass — 2026-12-09 open: needs the 10a
 
 **Exit measurement:** `files/lowdown-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/lowdown-battery.sh`.
 
 **Exit:**
-- [ ] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move
+- [x] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move — 2026-12-09: `cargo test -p tang-core -p tang-feed -p tang-smart` green, feed smart tests unchanged
 - [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
 - [ ] Budgets above met on the 10a [proposed]
 - [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
-- [ ] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error
+- [x] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error — 2026-12-09: `rank_checked` on every `lowdown_day.rs` fixture; `broken_script_falls_back_silently` covers errors, wrong types, op overrun and a missing `score`
 - [ ] Summary on: every fixture day's summary passes the slot check or falls back to the template; size, speed and battery recorded in `docs/perf.md`
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
@@ -231,7 +231,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Status (2026-11-30): the base shipped in Phases 4 / 4.6** (`AppWidgetHost` hosting real Views over the GPUI surface: picker with previews, bind dialog, configure activity, column spans, edit mode, `PinItemRequest`; `android/java/dev/physics515/tang/WidgetHost.java`, `crates/android-bridge/src/widgets.rs`, `crates/app/src/widget_drag.rs`). This phase is what the morning phone round (2026-11-30) found left over.
 
 **Layering**
-- [ ] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag
+- [x] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag
 - [ ] Under a scrim, show a snapshot instead of nothing: capture each widget View to a bitmap when an overlay opens and draw it in GPUI under the dim, so the widget dims with home rather than vanishing
 - [ ] Page swipes and the home ↔ search swap: widgets already ride the page offset and fade (C23); check they never lag a frame behind GPUI at 120 Hz (Perfetto trace)
 
@@ -247,7 +247,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Widgets in folders' and workspaces' edge cases: moving a widget across pages and workspaces keeps its id bound (no reconfigure)
 
 **Tests**
-- [ ] Host: overlay → widgets-hidden rule covers every overlay flag; leaked-id reconciliation; layout round-trip with widgets on every page type
+- [x] Host: overlay → widgets-hidden rule covers every overlay flag; leaked-id reconciliation; layout round-trip with widgets on every page type
 - [ ] Device: open each sheet over a placed clock widget → nothing draws above the sheet; swipe pages ×20 with widgets at columns 0, 5 and the right edge → no drift; uninstall a widget's app → it leaves cleanly
 
 **Exit:** a week of daily use on the 10a with three third-party widgets (clock, calendar, weather) placed off column 0: no widget ever draws over a sheet, drifts, goes blank or needs reconfiguring.
@@ -268,12 +268,12 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Animations: dots and rows enter and leave (nothing pops); dismiss slides out
 
 **Privacy and settings**
-- [ ] Notification text is read only in memory, never stored or logged; only counts and package names persist
+- [x] Notification text is read only in memory, never stored or logged; only counts and package names persist — 2026-12-09 host: crates/core/src/notif_model.rs does not retain title/text in PkgState (ignored via `..` in handle), NotifListener.java sends both over the bridge but writes nothing to disk/logs, crates/android-bridge/src/events.rs stores title/text in memory only for the GPUI renderer (ui.rs:10331–10339), and no notification content reaches the host record log or any log::* call; the only format! touching notification fields is display-only GPUI rendering (ui.rs:10337, title + count); the Debug derives remain a future code-review risk noted in DECISIONS.md
 - [ ] One home for these settings (Home Shebang → Notifications), per `docs/audits/settings-menus.md`
 - [ ] Phase 9 decision 3: the Lowdown may read notification text, opt-in and in memory only; share that reader here
 
 **Tests**
-- [ ] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules
+- [x] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules — 2026-12-08 host: crates/core/src/notif_model.rs
 - [ ] Device: post, update and remove notifications from a test app → dots, counts and popup rows track within one frame; reply from the popup reaches the app; revoke notification access → dots fade out and the popup says how to turn them back on
 
 **Exit:** with notification access granted, the 10a shows correct dots and counts for a day of real use, and replying to a message from the home popup works without opening the app.
@@ -312,28 +312,14 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
 - [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
 
-**Transcription (user, 2026-12-08)**
-- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
-- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
-- [ ] Runs in the background on battery too: at most 1 recording per hour on battery [proposed], no limit while charging; newest first so today's calls are ready soonest; skips when battery ≤ 20 % and not charging (same rule as the Phase 9 summary); no work while a recording is playing
-- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
-- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
-- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
-- [ ] Follow-ups (user, 2026-12-08): the Phase 9 LLM reads each new transcript and pulls out commitments with a time ("I'll send it Friday", "call you back at 3"). Each must quote its transcript line and pass the same slot check (every time and name appears in the transcript), else it's dropped
-  - [ ] They become a Lowdown source, so the Rhai script can rank them and the summary can mention them ("Call Sam back by 3")
-  - [ ] Each also posts a notification "Add to calendar?" with literal **Add to calendar** and **Dismiss** actions; Add opens the calendar app's new-event screen prefilled (`ACTION_INSERT`, no WRITE_CALENDAR), the person confirms there. Uses the POST_NOTIFICATIONS ask from Phase 9 screen-off reminders; off by default under its own setting "Suggest events from calls"
-  - [ ] Transcript text never goes into logs; only counts
-- [ ] Feeds Phase 19 (Ask Tang) once it lands
-- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; on battery ≤ 1 transcription per hour in `batterystats`; a call saying "I'll call you back at 3" → a Lowdown follow-up and an "Add to calendar?" notification that opens a prefilled event
-
 ## Phase 15 — Themed keyboards
 **Goal:** the keyboard follows the shown workspace's look (user, 2026-12-04). Its colours match Tang's: wallpaper colours or the theme preset's. They update on every theme, wallpaper or workspace change, as the system wallpaper already does.
 
 **Status (2026-12-04): not started.** No keyboard has a shared theming API, so each needs its own route, and some may not allow it at all. Find out what each one actually allows before building anything.
 
 **Research (do first)**
-- [ ] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`.
-- [ ] Keyboards to cover:
+- [x] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`. — 2026-12-08 docs: docs/keyboards.md
+- [x] Keyboards to cover — all 8 in docs/keyboards.md, 2026-12-08:
   - Gboard
   - SwiftKey
   - Samsung Keyboard
@@ -342,11 +328,11 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - AnySoftKeyboard
   - FUTO Keyboard
   - the AOSP / GrapheneOS keyboard
-- [ ] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets.
-- [ ] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI.
+- [x] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets. — 2026-12-08 docs: docs/keyboards.md
+- [x] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI. — 2026-12-08 docs: docs/keyboards.md
 
 **Build**
-- [ ] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it.
+- [x] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it. — 2026-12-08 desktop: `KeyboardPalette` (background, key_cap, key_label, key_cap_accent, key_label_accent) derived from `Palette` via `from_palette()` with accent-label repair fallback chain (foreground→bright_foreground→dark_foreground→black→white); `key_pairs()` returns the two labelled pairs for drivers and WCAG tests. All 25 lib tests + 2 cli + 2 corpus green, clippy zero new warnings.
 - [ ] One driver per supported keyboard, behind a trait:
   - detect it installed and the default IME;
   - push the palette;
@@ -355,7 +341,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Settings › Theme: a "Theme my keyboard" switch with its own row per detected keyboard, showing supported, guided or not supported. Off by default until the user opts in, and asked once, since it writes to another app.
 
 **Tests**
-- [ ] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark.
+- [x] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark. — 2026-12-08 desktop: `keyboard_palette_key_pairs_reach_wcag_aa_for_all_presets` asserts >= 4.5 for both (regular, accent) pairs across 12 hues × 3 chromas × 2 modes = 72 combinations; repair fallback ensures no pair fails.
 - [ ] Device: for each supported keyboard on the 10a:
   - switching workspaces re-themes the keyboard within a second;
   - the default IME is never changed;
@@ -366,7 +352,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 ## Phase 16 — Weather radar page
 **Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
 
-**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop. Not yet on the phone; no base map; keyed sources untested live.
+**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop with a themed base map (coastlines, borders, hillshade, roads, place labels). Not yet on the phone; keyed sources untested live.
 
 **Research (do first)**
 - [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
@@ -376,10 +362,10 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Soft seams: better sources fade in over a 28 px feather; edges with nothing below fade to clear
 - [x] Animation: motion-tracked morph between frames; the first forecast hour eases from extrapolated radar into HRRR (no jump at "now")
 - [x] Snow drawn in its own themed colours where the source flags it
-- [ ] Motion tracking across tile borders
+- [x] Motion tracking across tile borders — 2026-12-08 desktop: `Neighbourhood` stitched pixel access in `flow_stitched` + `flow_with_neighbours` in merge.rs; 39 crate tests pass (1 expected-failure proving isolated `flow` gives different vectors for the same physical motion straddling a border; `flow_stitched` recovers the correct vector)
 - [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
-- [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
-- [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
+- [x] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial) — 2026-12-09: the ⋮ "Radar sources" sheet already carried both key fields and Save (38c0a51, budgets/reset days from d0dce1d); this adds the missing RainViewer non-commercial licence note to the sheet
+- [x] Map base layer under the radar, drawn in the theme colours and readable in light and dark. — 2026-12-09: verified host-side against basemap.rs, streets.rs, terrain.rs, radar_view.rs; coastlines/borders/hillshade/roads derive their ink from the theme's text colour (rgb3(th.text()), radar_view.rs:415) via Style::themed(ink), water from the theme's cyan palette entry (radar_view.rs:417); no hard-coded light/dark constants; full stack drawn (lined coasts/borders, hillshade, water, rivers, roads, place labels) composited under the radar data. Remaining: on-device eyeball check (10a).
 
 **Build**
 - [x] `radar` page type: add it from home edit; zoom per page id
@@ -398,7 +384,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Goal:** decide whether every on-device AI feature (smart topics embeddings, Tang voice, and anything later such as summaries or ranking for the Lowdown) should go through one layer instead of each feature driving ONNX Runtime by hand. Candidates: [Rig](https://github.com/0xPlaygrounds/rig), the Rust LLM/agent framework; and [Mummu](https://github.com/physics515/Mummu), the pure-Rust Burn model runner (import open models, quantize to fit, run across the device's hardware), which could drop `libonnxruntime.so` and its from-source C++ build entirely.
 
 - [ ] Spike Mummu: run all-MiniLM-L6-v2 (smart topics) and Kokoro (Tang voice) through it on the 10a, CPU and GPU; same outputs as today's ONNX path
-- [ ] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service
+- [x] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service — answered 2026-12-09 host-side by docs/rig-on-device.md (PR #37): rig-core 0.47.2 (MIT), no tokio/reqwest/sqlite with default features off; offline via rig-candle (MIT, Candle CPU inference, Llama 3 / SmolLM2 / Qwen3 profiles) or a thin custom `Wire`+`Transport` over Tang's existing ort path (~300–600 lines); all transitive deps FOSS and build-from-source → F-Droid OK. Nothing in the integration paths it describes calls a network service
 - [ ] Measure each against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
 - [ ] Check F-Droid fit: every dependency builds from source and the build stays reproducible
 - [ ] Decide and record it here: Mummu, Rig (possibly Rig on top of Mummu), new features only, or stay on `ort`
@@ -424,12 +410,13 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - Other: calendar events, reminders, the Lowdown's items and notifications (if Phase 12 lands), each behind its own switch.
 
 **Research (do first)**
-- [ ] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer.
-- [ ] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]).
+- [x] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer. — 2026-12-08 docs: docs/turso-weftdb.md. 2026-12-09 10a: +15.8 MB libtang for Turso 0.9-pre, +35.8 MB with WeftDB 0.4.3 (two Turso copies; re-measure on WeftDB 1.0.0-beta.3); 5,000-vector top-5 in ~6 ms. See docs/device-legs-2026-12-09.md
+- [x] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]). — 2026-12-08 docs: docs/rig-on-device.md
 - [ ] Models (local only, licences F-Droid accepts):
   - embeddings: reuse the smart-topics ONNX model if its vectors are good enough for retrieval;
   - chat: a small instruct model (1–4 B, quantised) through llama.cpp (MIT) or ONNX Runtime; measure tokens per second and RAM on the 10a;
   - recordings: an on-device speech-to-text model (for example Whisper or Moonshine) for transcripts.
+  - 2026-12-09 10a: chat Qwen2.5-1.5B Q4_K_M 20.4 tok/s at 4 threads, peak RSS 1.99 GB; STT Moonshine Tiny fp32 13× real time, 7.1 % WER on LibriSpeech. Still open: embedding recall@5, the other chat/STT candidates, 30-turn RAM, battery, real-call WER. See docs/device-legs-2026-12-09.md
 - [ ] Battery and heat: index only while charging or idle, in small batches, nice'd like the read-aloud synth.
 
 **Build**
@@ -448,6 +435,24 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
   - TalkBack reads the answers and the source chips.
 
 **Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
+
+## Phase 19.5 — Call transcripts and follow-ups
+**Goal:** call recordings become searchable transcripts, and the promises made on a call turn into Lowdown follow-ups and calendar suggestions. All on the phone.
+
+**Status (2026-12-08): not started.** Needs Phase 17's runtime and Phase 9's LLM; comes after Ask Tang (Phase 19), before the onboarding wizard.
+
+- [ ] On-device speech-to-text turns each call recording into a transcript; nothing leaves the phone. Model: open (Whisper or Moonshine class, MIT), picked by size/speed/battery in `docs/perf.md`; same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), run on the Phase 17 runtime
+- [ ] Opt-in: "Transcribe recordings" (literal) in Recordings settings, off by default, shows model size and download state
+- [ ] Runs in the background on battery too: at most 1 recording per hour on battery [proposed], no limit while charging; newest first so today's calls are ready soonest; skips when battery ≤ 20 % and not charging (same rule as the Phase 9 summary); no work while a recording is playing
+- [ ] Transcripts live in app-private storage keyed by file path + size + mtime; deleting a recording or turning transcription off deletes its transcripts; recording files are never changed
+- [ ] Player: a transcript pane under the playing row that follows playback (the current line highlighted, tap a line to seek), and search across transcripts from the Recordings search and the command bar
+- [ ] Speaker turns marked "You" / caller where the recording is two-channel; otherwise one speaker
+- [ ] Follow-ups (user, 2026-12-08): the Phase 9 LLM reads each new transcript and pulls out commitments with a time ("I'll send it Friday", "call you back at 3"). Each must quote its transcript line and pass the same slot check (every time and name appears in the transcript), else it's dropped
+  - [ ] They become a Lowdown source, so the Rhai script can rank them and the summary can mention them ("Call Sam back by 3")
+  - [ ] Each also posts a notification "Add to calendar?" with literal **Add to calendar** and **Dismiss** actions; Add opens the calendar app's new-event screen prefilled (`ACTION_INSERT`, no WRITE_CALENDAR), the person confirms there. Uses the POST_NOTIFICATIONS ask from Phase 9 screen-off reminders; off by default under its own setting "Suggest events from calls"
+  - [ ] Transcript text never goes into logs; only counts
+- [ ] Feeds Ask Tang (Phase 19)
+- [ ] Device: a known recording transcribes on the 10a with ≤ 10 % word error rate [proposed]; tap-to-seek lands within 0.5 s; transcripts go when the recording or the setting goes; on battery ≤ 1 transcription per hour in `batterystats`; a call saying "I'll call you back at 3" → a Lowdown follow-up and an "Add to calendar?" notification that opens a prefilled event
 
 ## Phase 20 — Onboarding wizard
 
@@ -585,6 +590,9 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Benchmarks (`cargo bench`) for every Tokio, Rayon, SIMD and assembly change, kept in the repo.
 - [ ] Device: the regression suite (Phase 21) passes; against the baseline, no new frame drops at 120 Hz, cold start no slower, RAM and battery no worse, APK no bigger without a reason written here.
 
+**7. Tang 2.0 look** (prototyped on `v2.0-design`: printed-paper wallpaper, grain, tilt sheen, raised icons)
+- [ ] Background can be a specific solid colour instead of a photo (e.g. Tang Light `#F5F2E8`), with the same paper grain and sheen over it (user, 2026-12-09).
+
 **Open device checks (moved from the regression suite, 2026-12-07)**
 Checks from finished phases that have not yet passed on the 10a (many passed only on desktop, noted on the line). Run them in guided batches with the user, following the regression-suite rules below; when one passes, tick it and move it into its regression-suite section.
 
@@ -595,10 +603,12 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 
 *Home/grid/dock/folders*
 - [ ] Remove a top widget, then add it back → pins never move; pins that no longer fit take free cells or bring up the reflow sheet (P4) — 2026-12-04 desktop: logic covered by unit tests; on-screen pass on the phone
-- [ ] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4)
-- [ ] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity) — 2026-12-04 desktop: six drop unit tests + drop-targets; full on-screen pass on the phone
-- [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone
-- [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet
+- [x] Long-press the wordmark and use Edit, Size 1/2/3 and Remove, then re-add it from the home menu → edits in place in Shrikhand, shrinks to fit; Size changes the rows (P4) — 2026-12-08 desktop: regress-home-wordmark (Edit text persists as a widget, Size tiles migrate the band to rows=3, Remove + undo expiry, re-add from the home menu picker; a11y audit clean)
+- [x] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity) — 2026-12-08 desktop: regress-home-drop-matrix passes all six cases from the drop-resolution log (`-> Dock(4): Confirm`, `-> Dock(2): Confirm` push, `-> Dock(4): Reject` on a full dock with a home item, `-> Home(Pos { row: 4, col: 3 }): Confirm` land, `-> Home(Pos { row: 3, col: 2 }): Confirm` push, `-> Outside: Reject`); centre-release folder-join vs off-centre reorder documented in the script header; phone leg split out below
+- [ ] Drop matrix on the phone: haptics (Confirm/Reject buzz), spring-back animation and the "Dock's full" pill read right on glass — 2026-12-08 desktop logic pass above; device leg for Claude
+- [x] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2) — 2026-12-04 desktop: unit tests only; animation on the phone. 2026-12-08 desktop: the landing assertion is covered by regress-home-drop-matrix case 5 — an off-centre release on an occupied cell logs "-> Home(Pos { row, col }): Confirm" through the same reorder path that shifts every cell in between; the slide-aside / slide-back motion itself has no desktop analogue and joins the phone leg below
+- [ ] Phone: aside-slide animation while a drag rests over another icon (~650 ms), slide-back when the drag moves away, and a full-page top-left → bottom-right reorder with the page shifting around it (604's animated half) — device testing belongs to Claude
+- [x] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10) — 2026-12-04 desktop: regress-home-edge: edge drag opens a new page; the widget-only last page not set up yet. 2026-12-08 desktop: regress-home-edge-lastpage + edge-lastpage fixture (one icon on the first page, wordmark widget alone on the last): spring-load turn lands on the widget-only page, the next turn inserts one empty page (Page 3 of 3 mid-drag), the dropped icon lands there and the page stays
 - [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang" shows with an Undo icon button; Undo restores, ~4 s commits — 2026-12-07 desktop: drop-targets + regress-home-folders2 (icon Remove, Undo, ~4 s auto-commit) + regress-home-remove-folder (folder drag-to-Remove: gone from home, dock control untouched, Undo restores the cell in layout.toml, re-remove commits after ~4 s) pass; the widget cases stay on the phone (desktop draws no app widgets)
 - [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)
 - [ ] Add the Digital clock, then move, resize, remove and restart → bind and configure flow runs, minimum size respected, handles stay off the Back edge, removed id freed, widgets survive (4.6)
@@ -606,11 +616,11 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Chrome "Add to Home screen" and an app widget pin request → the confirm sheet appears, then the item is placed like a drop (4.6)
 - [ ] Grant notification access and post a notification → a dot on the home, dock and drawer icons, and the popup shows the newest notification; revoke afterwards (4.6)
 - [ ] Toggle "Allow Home screen rotation" → portrait by default; home rotates only while the toggle is on (4.6)
-- [ ] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-04 desktop: unit tests only
+- [x] Release a dragged app right on another app's icon (no wait) → hint pill, ring, then a folder with a category name; release near the cell edge instead → the two reorder, no folder; dropping on a folder icon adds the app (4.5, pixel-parity Stage 3) — 2026-12-08 desktop: regress-drop-merge (release right on another icon → "The Gang" 2-app folder replaces the target cell, source cell gone, layout.toml keeps both apps) + regress-home-folderdrop (32 px off-centre release reorders with no folder — resolution log asserted; drop onto a folder icon adds it — Play badge 4→5 apps, source cell gone) pass; hint pill/ring motion stays on the phone
 - [ ] Open a folder with more than 16 apps → centred card, at most 6 columns, scrolls after 4 rows with fade and thumb, "N apps · scroll for more" (4.5) — 2026-12-04 desktop: unit tests only
 - [ ] Tap the pencil to rename → field with accent border above the IME; Enter or tap outside saves, empty reverts, long titles ellipsize (4.5) — 2026-12-04 desktop: folder-open + regress-home-folders2: save and empty-revert pass; ellipsis and IME position on the phone
 - [ ] Drag an app inside an open folder and rest on another slot → the apps slide to make room (250 ms); drop inside → the new order stays. Drag out of the ring → the folder closes ~400 ms later and the drag carries on over home; a folder left with one app dissolves (4.5, pixel-parity Stage 8, H11) — 2026-12-04 desktop: regress-home-drag: drop inside adds it; slide-to-make-room by unit test only
-- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6); apps-to-drawer unverified
+- [ ] Long-press a folder → "FOLDER · name · N IN THE GANG" header, rows Open / Rename / Ungroup / Remove folder…; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5) — 2026-12-04 desktop: regress-home-menus/folders2: header, Ungroup, Remove folder… confirm pass (tap-through fixed 4cb74c6). 2026-12-08 desktop: regress-home-folder-drawer — Remove folder… from a dock folder confirms and the folder leaves home; its apps stay launchable in the drawer (the drawer lists every installed app regardless of placement, so "back in the drawer" is availability-after-removal). Also 2026-12-08 desktop: regress-home-folders2 opens the drawer after Remove folder… and asserts F-Droid + Element (two of the removed Play apps) are launchable there — apps-to-drawer verified
 - [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column — 2026-12-04 desktop: desktop draws no app widgets: phone
 - [ ] Place an app widget and long-press it before any swipe → edit mode opens — 2026-12-04 desktop: wordmark edit mode opens on desktop; app widgets on the phone
 - [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
@@ -620,7 +630,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
 - [ ] Install, update and uninstall a test APK while Tang is open → it appears, its icon refreshes, then it disappears, with no relaunch; remove the APK when done (P3)
 - [ ] Show many results with the IME up, in portrait and landscape → the list stays between the status bar and the pill/IME, scrolls fully and re-anchors (P3)
-- [ ] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. 2026-12-07 desktop: regress-home-contract covers folder close on HOME, `>ws` workspace switch landing HOME back on the default workspace, and Search-first's Frequent row (shot review — the row has no a11y label). Feed→HOME left: one HOME from the Feed page freezes mid-transition on desktop headless (DECISIONS.md 2026-12-07) — own fix slice
+- [x] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4) — 2026-12-04 desktop: regress-fields-drawer2: popup, drawer, query, home menu close; second HOME no-op. 2026-12-07 desktop: regress-home-contract covers folder close on HOME, `>ws` workspace switch landing HOME back on the default workspace, and Search-first's Frequent row (shot review — the row has no a11y label). 2026-12-08 desktop: Feed→HOME asserted in regress-home-contract after the momentum-stamp freeze fix (0ea3386)
 - [ ] Open the drawer slowly and with a fling, then close it with swipe down, Back and HOME → it follows the finger 1:1, opens past 40% or on a fling, and the grid doesn't scroll (P4) — 2026-12-04 desktop: thresholds pass (regress-fields-drawer2); 1:1 tracking on the phone
 - [ ] Scrub the A–Z rail at the edge, then tap M → bubble and CLOCK_TICK per letter, no back gesture, and the target row isn't hidden under the pill (P4/3.7) — 2026-12-08 desktop: regress-fields-rail-scrub asserts the scrub bubble names each letter (TalkBack-following a11y node), CLOCK_TICK on crossing, drawer stays open; back gesture and pill overlap remain phone-only
 - [ ] Open the drawer → the suggested-apps row is at the top (4.6)
@@ -630,14 +640,14 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
 
 *Long-press menu & shortcuts*
-- [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
+- [x] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; 2026-12-08 desktop: regress-popup-scrim passes (scrim tap closes the menu; label-tap aims at the full-screen band's centre under the card, so the script taps bare scrim by coordinate); TANG_FONT_SCALE=2.0 run grows the header (card 518→527 px tall, row text truncates first)
 - [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
-- [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-04 desktop: regress-home-drag: home case passes; drawer drag left
+- [x] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4) — 2026-12-08 desktop: regress-home-drag covers the home case; regress-drawer-drag covers dock + drawer (popup opens on hold, closes past the slop as the icon lifts, an off-grid drop springs back; a drawer drag drops the sheet and pins the app to a free home cell in layout.toml)
 - [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)
 - [ ] Long-press a menu shortcut and release inside the card → it lifts and settles; dragged out, it pins (3.7) — 2026-12-04 desktop: regress-home-shortcuts: settle and pin-out pass; not-default-home half on the phone
 - [ ] Overscroll the menu, then tap a disabled action → stops at 8 dp and the card shakes (3.7) — 2026-12-04 desktop: card nudges and stays open; 8 dp stop and shake unmeasured
 - [ ] Long-press a folder, empty home and a widget → same menu rows and spoken labels as the visible Tang copy (3.7) — 2026-12-04 desktop: labels fixed 33d9bcb; widget menu left
-- [ ] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left
+- [x] Long-press empty home and open Widgets, Wallpaper & style (view only), Icon shape and Home settings → live mini-home sliders, unhide works, the default-home role dialog opens (cancel it) (P4) — 2026-12-04 desktop: mini-home fixed 8c3cae5 (regress-home-settings); Wallpaper & style, Icon shape, unhide, role dialog left. 2026-12-08 desktop: regress-home-sheets covers the rest — widget picker from the home menu, Wallpaper records the system-picker request (view only), Icon shape picker applies Square and persists icon_shape = 4 to layout.toml, Hidden apps lists seeded search.hidden rows and Unhide rewrites config.toml in place keeping the other entry; Default home & backup row shows host state (role dialog itself stays phone-only — desktop request_default_home() is a no-op)
 - [ ] Check an app popup on GrapheneOS → no "Pause app" entry (4.6) — 2026-12-04 desktop: desktop popup lists "Pause Vanadium" — check on the 10a
 - [ ] Turn system touch feedback off, then on → CLOCK_TICK, LONG_PRESS, CONFIRM and REJECT haptics stop and resume with the system setting (P4)
 
@@ -675,7 +685,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] In edit mode, add, rename, reorder, set default and delete workspaces → cards with preview and theme pill; rename replaces the prefilled name; deleted apps return to the drawer (P5/3.7) — 2026-12-04 desktop: rename-replaces-prefill passes; no theme pill on cards — design call
 - [ ] Back up, then `adb reboot` → layout.toml byte-identical and workspaces intact (P5)
 - [ ] Apply each curated theme → system wallpaper is its first background, colours match the design file's Theme variables, icon style and shape switch with the colours in one frame; then change the wallpaper, icon style and shape one at a time → none reverts (curated themes) — 2026-12-04 desktop: applies; one-frame switch needs a phone recording
-- [ ] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; picker "(gone)" left
+- [x] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes) — 2026-12-04 desktop: regress-ws-legacy-theme: colours kept, >theme lists current only; 2026-12-08 desktop: regress-theme-gone asserts the picker header names the retired id "(gone)" (a11y heading node), Forget preset offered; the full phone upgrade path stays on the phone
 - [ ] Screen-record a theme switch with drawer, popup and folder open → colours, wallpaper and icons change in one frame (P5)
 - [ ] Switch bundles and check `dumpsys wallpaper` → the system wallpaper is unchanged (P5)
 - [ ] Import… an Omarchy theme via SAF → copied, WCAG-adjusted and applied; remove the test theme afterwards (P5)
@@ -712,7 +722,7 @@ Checks from finished phases that have not yet passed on the 10a (many passed onl
 - [ ] Manage feeds: rename, re-tag, mute and remove → applied; errored feeds shown in accent2 (P7) — 2026-12-04 desktop: mute + accent errors pass; rename, re-tag, remove left
 - [ ] Set feed = false → no page and no FeedJob, feed.db untouched; restore (P7) — 2026-12-04 desktop: regress-feed-off: no page, files untouched; FeedJob on the phone
 - [ ] Run the FeedJob → only on charger + Wi-Fi, no wake locks; no thumbnail requests on metered while closed (P7)
-- [ ] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; suggested-tag keep/drop and code editors still unlabelled
+- [x] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7) — 2026-12-04 desktop: labels added a8ed4ef, de46bc2; 2026-12-08: suggested-tag keep/drop discs and the rules/script code mirrors labelled (8fae42b); regress-feed-taglabels probe green over the whole flow
 - [ ] Check each state card's single action: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry" (P7)
 - [ ] Open an article with small inline images and emoji → images stay at their natural size (not stretched), no tofu boxes, no stray "." in the reader header — 2026-12-04 desktop: no tofu, no stray "."; image size needs a reachable image host
 - [ ] Read aloud an article containing `?.` and `!".` runs → no crash (1d4554e)

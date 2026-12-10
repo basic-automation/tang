@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, RenderImage, ScrollHandle, ScrollWheelEvent, TouchPhase};
 use tang_android_bridge::{actions, feed as br};
+use super::reader_select::{self as rsel, ReadSel};
 use tang_theme::Theme;
 use tang_feed::discover::{self, Found};
 use tang_feed::engine::{age_label, last_worked, read_or_cached, status_line, Engine, Report};
@@ -205,6 +206,10 @@ pub(super) struct Feed {
     speak_down: Option<(usize, Instant)>,
     /// Set by a second quick press on paragraph `bi`; the click that follows jumps read-aloud.
     speak_dbl: Option<usize>,
+    /// Reader text selection, the texts it can land on this frame, and its bar's bounds.
+    sel: Option<ReadSel>,
+    sel_texts: rsel::Texts,
+    sel_bar: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Each field keeps its own text (they share one edit buffer while focused).
     url_text: String,
     git_text: String,
@@ -291,7 +296,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            source_from_menu: false, picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, speak_down: None, speak_dbl: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            source_from_menu: false, picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, speak_down: None, speak_dbl: None, sel: None, sel_texts: Default::default(), sel_bar: Default::default(), url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -314,10 +319,12 @@ fn read_heading(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: impl Into
     if face == Face::Tang { rt(tang, col, s) } else { read_text(face, size, 1.25, true, col, s) }
 }
 /// A heading (or the title) with the read-aloud highlight over its spoken ranges.
-fn read_heading_hl(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: String, spoken: &[(std::ops::Range<usize>, f32)], fill: impl Fn(f32) -> gpui::Hsla) -> gpui::Div {
+/// It registers as selectable text `key` in `sel.0`; `sel.2` is its selected range, `sel.3` the fill.
+fn read_heading_hl(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: String, spoken: &[(std::ops::Range<usize>, f32)], fill: impl Fn(f32) -> gpui::Hsla, sel: (&rsel::Texts, usize, Option<std::ops::Range<usize>>, gpui::Hsla)) -> gpui::Div {
     let hl = heading_spans(&s, spoken).into_iter().map(|(r, al)| (r, gpui::HighlightStyle { background_color: Some(fill(al)), ..Default::default() })).collect::<Vec<_>>();
-    if hl.is_empty() { return read_heading(face, size, tang, col, s) }
-    let text = gpui::StyledText::new(s).with_highlights(hl);
+    let hl = rsel::overlay(hl, sel.2, sel.3);
+    let text = gpui::StyledText::new(s.clone()).with_highlights(hl);
+    sel.0.push(sel.1, text.layout().clone(), s);
     if face == Face::Tang { div().ty(tang).text_color(col).child(text) } else { read_style(div(), face, size, 1.25, true).text_color(col).child(text) }
 }
 /// Spoken ranges clamped to `s`, on char boundaries, visible (α > 0).
@@ -1132,6 +1139,7 @@ impl LauncherView {
     /// Stop the reader clock and store read time, depth and the speed sample.
     fn feed_close_article(&mut self) {
         let Some((e, art, mut clock)) = self.feed.article.take() else { return };
+        self.feed.sel = None;
         clock.hidden(mono());
         let depth = scroll_depth(&self.feed.sheet_scroll);
         let words = match &art { Some(Ok(a)) if a.words > 0 => a.words, _ => e.item.words };
@@ -1791,6 +1799,22 @@ impl LauncherView {
         let wpm = self.feed.prefs.speed.wpm();
         let (alpha, swapping) = self.feed_read_swap();
         let face = self.feed_read_face(cx);
+        // Text selection: its bar goes where last frame laid the text out; then this frame's texts.
+        let now_sel = Instant::now();
+        if self.feed.sel.as_ref().is_some_and(|s| s.faded(now_sel)) { self.feed.sel = None }
+        let sel = self.feed.sel.clone();
+        let sel_al = sel.as_ref().map_or(0.0, |s| s.alpha(now_sel));
+        let texts = self.feed.sel_texts.clone();
+        let bar_at = sel.as_ref().filter(|s| s.gone.is_none() && s.drag.is_none()).and_then(|s| {
+            let (a, b) = s.ordered();
+            let (pa, _) = texts.pos_start(a)?;
+            let (pb, lh) = texts.pos(b).unwrap_or((pa, px(24.0)));
+            // Above the selection, or under its end handle when that's off the top.
+            Some(if f32::from(pa.y) > 160.0 { gpui::point(pa.x, pa.y - px(64.0)) } else { gpui::point(pb.x, pb.y + lh + px(rsel::HANDLE + 8.0)) })
+        });
+        texts.clear();
+        let sel_fill: gpui::Hsla = tang_ui::enter::fade(ca(t.accent(), 0x66), sel_al).into();
+        let sel_anim = sel.as_ref().is_some_and(|s| s.gone.is_some() || sel_al < 1.0);
         let (k, fading) = self.feed_read_colors(t);
         let fading = fading || swapping;
         let rd = self.feed.prefs.reading;
@@ -1858,7 +1882,7 @@ impl LauncherView {
                 // motion: static (reader meta, fixed while the reader is open)
                 let hl_fill = |al: f32| -> gpui::Hsla { tang_ui::enter::fade(ca(t.accent(), 0x40), al).into() };
                 let title_sp = self.feed_speak_ranges_of(tang_feed::speak::Source::Title);
-                body = body.child(read_heading_hl(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone(), &title_sp, hl_fill).relative()
+                body = body.child(read_heading_hl(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone(), &title_sp, hl_fill, (&texts, 0, sel.as_ref().and_then(|x| x.range_in(0, e.item.title.len())), sel_fill)).relative()
                         .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING))
                         // Double-tap the title: read aloud from the top.
                         .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
@@ -1872,7 +1896,7 @@ impl LauncherView {
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
-                        Block::Heading(l, s) => { let l = *l; let sp = self.feed_speak_ranges(bi); body.child(read_heading_hl(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone(), &sp, hl_fill).relative()
+                        Block::Heading(l, s) => { let l = *l; let sp = self.feed_speak_ranges(bi); body.child(read_heading_hl(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone(), &sp, hl_fill, (&texts, bi + 1, sel.as_ref().and_then(|x| x.range_in(bi + 1, s.len())), sel_fill)).relative()
                             .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, cx| {
                                 if v.feed_speak_dbl_down(bi) { v.feed_speak_jump(bi, 0, cx) }
@@ -1921,7 +1945,10 @@ impl LauncherView {
                                 (r, st)
                             }).collect();
                             let tlen = txt.len();
+                            let hl = rsel::overlay(hl, sel.as_ref().and_then(|x| x.range_in(bi + 1, tlen)), sel_fill);
+                            let txt_sel = txt.clone();
                             let styled = gpui::StyledText::new(txt).with_highlights(hl);
+                            texts.push(bi + 1, styled.layout().clone(), txt_sel);
                             links += 1;
                             // Double-tap a sentence: read aloud from there (links come first, so a tap on a link opens it).
                             let n_links = ranges.len();
@@ -1995,7 +2022,141 @@ impl LauncherView {
         }
         let player = self.feed_speak_player(t, bottom, cx);
         // motion: static (invisible frame driver while the reading theme cross-fades)
-        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children((fading || following).then(fade_frame)).children(player).into_any_element()
+        let sel_layer = self.feed_sel_layer(t, sel, sel_al, bar_at, cx);
+        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children((fading || following || sel_anim).then(fade_frame)).children(player).children(sel_layer).into_any_element()
+    }
+
+    /// Selection overlay: the handles, the touches that make and move a selection, and the
+    /// floating Copy · Select all · Share bar (at `bar_at`, window coords).
+    fn feed_sel_layer(&mut self, t: &Theme, sel: Option<ReadSel>, al: f32, bar_at: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use gpui::{point, TouchDragEvent};
+        let texts = self.feed.sel_texts.clone();
+        let me = cx.entity().downgrade();
+        let accent: gpui::Hsla = c(t.accent()).into();
+        let bar_bounds = self.feed.sel_bar.clone();
+        let layer = canvas(|_, _, _| (), move |_, _, window, _| {
+            // Handle tips (bottom-left of each end's glyph), drawn this frame and hit-tested below.
+            let tips = sel.as_ref().filter(|s| s.gone.is_none()).map(|s| {
+                let (a, b) = s.ordered();
+                let tip = |r: Option<(gpui::Point<gpui::Pixels>, gpui::Pixels)>| r.map(|(p, lh)| point(p.x, p.y + lh));
+                (tip(texts.pos_start(a)), tip(texts.pos(b)), s.a <= s.b)
+            });
+            if let (Some(s), Some((ta, tb, _))) = (&sel, tips) {
+                let _ = s;
+                if let Some(p) = ta { rsel::paint_handle(window, p, true, accent, al) }
+                if let Some(p) = tb { rsel::paint_handle(window, p, false, accent, al) }
+            }
+            let near = move |p: gpui::Point<gpui::Pixels>, tip: Option<gpui::Point<gpui::Pixels>>, start: bool| tip.is_some_and(|t| {
+                let cx0 = f32::from(t.x) + if start { -rsel::HANDLE / 2.0 } else { rsel::HANDLE / 2.0 };
+                let cy0 = f32::from(t.y) + rsel::HANDLE / 2.0;
+                let (dx, dy) = (f32::from(p.x) - cx0, f32::from(p.y) - cy0);
+                dx * dx + dy * dy < rsel::HANDLE_HIT * rsel::HANDLE_HIT
+            });
+            // Long-press selects a word; moving on (finger still down) extends it.
+            let (tx, m) = (texts.clone(), me.clone());
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() { return }
+                let Some(m) = m.upgrade() else { return };
+                let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
+                let mut took = false;
+                m.update(cx, |v, cx| {
+                    match e.phase {
+                        TouchPhase::Started => {
+                            let Some((k, i)) = tx.hit(p).filter(|_| tx.inside(p)) else { return };
+                            let w = rsel::word_at(&tx.text(k).unwrap_or_default(), i);
+                            v.feed.sel = Some(ReadSel { a: (k, w.start), b: (k, w.end), at: Instant::now(), gone: None, drag: Some(true), word: ((k, w.start), (k, w.end)) });
+                        }
+                        TouchPhase::Moved => {
+                            let Some(s) = v.feed.sel.as_mut().filter(|s| s.drag == Some(true) && s.gone.is_none()) else { return };
+                            if let Some(e2) = tx.hit(p) { s.extend_word(e2) }
+                        }
+                        _ => { if let Some(s) = v.feed.sel.as_mut() { if s.drag.is_none() { return } s.drag = None } }
+                    }
+                    took = true;
+                    cx.notify();
+                });
+                if took { window.prevent_default(); cx.stop_propagation() }
+            });
+            // A drag that starts on a handle moves that end (the finger sits below the text).
+            let (tx, m) = (texts.clone(), me.clone());
+            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() { return }
+                let Some((ta, tb, a_first)) = tips else { return };
+                let Some(m) = m.upgrade() else { return };
+                let mut took = false;
+                m.update(cx, |v, cx| {
+                    let Some(s) = v.feed.sel.as_mut().filter(|s| s.gone.is_none()) else { return };
+                    match e.phase {
+                        TouchPhase::Started => {
+                            // Which stored end each handle shows: the start handle is the earlier end.
+                            let on_b = if near(e.start_position, tb, false) { a_first } else if near(e.start_position, ta, true) { !a_first } else { return };
+                            s.drag = Some(on_b);
+                        }
+                        TouchPhase::Moved => {
+                            let Some(on_b) = s.drag else { return };
+                            let lift = tx.pos(if on_b { s.b } else { s.a }).map_or(px(24.0), |(_, lh)| lh);
+                            if let Some(e2) = tx.hit(point(e.position.x, e.position.y - lift)) { if on_b { s.b = e2 } else { s.a = e2 } }
+                        }
+                        // motion: static (drag only names the held handle; releasing it changes nothing on screen)
+                        _ => { if s.drag.take().is_none() { return } }
+                    }
+                    took = true;
+                    cx.notify();
+                });
+                if took { window.prevent_default(); cx.stop_propagation() }
+            });
+            // A tap anywhere else lets the selection go.
+            let (m, bar) = (me.clone(), bar_bounds.clone());
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _window, cx| {
+                if !phase.bubble() { return }
+                if bar.get().is_some_and(|b| b.contains(&e.position)) { return }
+                if let Some((ta, tb, _)) = tips { if near(e.position, ta, true) || near(e.position, tb, false) { return } }
+                let Some(m) = m.upgrade() else { return };
+                m.update(cx, |v, cx| {
+                    if let Some(s) = v.feed.sel.as_mut().filter(|s| s.gone.is_none()) { s.gone = Some(Instant::now()); cx.notify() }
+                });
+            });
+        }).absolute().inset_0();
+        let mut out = vec![layer.into_any_element()];
+        if let Some(at) = bar_at {
+            use tang_core::a11y as ax;
+            let item = |id: &'static str, label: &'static str| {
+                div().id(id).h(px(48.0)).px(px(14.0)).flex().items_center().relative().ty(Type::P).text_color(c(t.text()))
+                    .children(self.a11y.mark(id.to_string(), ax::Role::Button, label, ax::flag::CLICKABLE))
+                    .active(|d| d.opacity(0.6)).child(label)
+            };
+            let bb = self.feed.sel_bar.clone();
+            let bar = div().flex().items_center().px(px(6.0)).rounded(px(24.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+                .shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0)).opacity(al)
+                .child(item("feed-sel-copy", "Copy").on_click(cx.listener(|v, _, _w, cx| {
+                    if let Some(s) = v.feed.sel.as_mut() {
+                        let txt = v.feed.sel_texts.selected(s);
+                        if !txt.is_empty() { tang_android_bridge::clipboard::set_text(&txt, "Tang") }
+                        s.gone = Some(Instant::now());
+                    }
+                    cx.notify();
+                })))
+                .child(item("feed-sel-all", "Select all").on_click(cx.listener(|v, _, _w, cx| {
+                    let last = v.feed.sel_texts.last();
+                    if let (Some(s), Some(l)) = (v.feed.sel.as_mut(), last) { s.a = (0, 0); s.b = l }
+                    cx.notify();
+                })))
+                .child(item("feed-sel-share", "Share").on_click(cx.listener(|v, _, _w, cx| {
+                    let title = v.feed.article.as_ref().map(|a| a.0.item.title.clone()).unwrap_or_default();
+                    if let Some(s) = v.feed.sel.as_mut() {
+                        let txt = v.feed.sel_texts.selected(s);
+                        if !txt.is_empty() { br::share_text(&title, &txt); }
+                        s.gone = Some(Instant::now());
+                    }
+                    cx.notify();
+                })))
+                // Its bounds, so a tap on the bar doesn't count as a tap away.
+                .child(canvas(move |b, _, _| bb.set(Some(b)), |_, _, _, _| {}).absolute().inset_0());
+            out.push(gpui::deferred(gpui::anchored().position(point(at.x - px(24.0), at.y)).snap_to_window_with_margin(px(8.0)).child(bar)).with_priority(2).into_any_element());
+        } else {
+            self.feed.sel_bar.set(None);
+        }
+        out
     }
 
     /// The face to draw the reader in now: the chosen one once it is registered, else DM Mono.
@@ -2657,10 +2818,12 @@ impl LauncherView {
 
     fn feed_sheet_script(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
         let ok = self.feed.rules_status.starts_with('✓');
+        // 3.7: the code mirror is the sheet's main clickable — it speaks what tapping it opens.
+        let ax_edit = self.a11y.mark(format!("fsc-edit/{name}"), tang_core::a11y::Role::Button, format!("Edit script for {name}"), tang_core::a11y::flag::CLICKABLE);
         let (n2, n3) = (name.clone(), name.clone());
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "Rhai · fn score(a, me) → number, or () to hide. No network, no files, no clock but hour(). 50,000 ops per article."))
-            .child(self.feed_code_view(t, cx).id("fsc-editor").on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(self.feed_code_view(t, cx).id("fsc-editor").relative().children(ax_edit).on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
             .child(div().flex()
@@ -2711,11 +2874,13 @@ impl LauncherView {
     fn feed_sheet_rules(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
         let n_lines = self.feed.input.text().lines().count().max(1);
         let lines = self.feed_code_view(t, cx);
+        // 3.7: the code mirror is the sheet's main clickable — it speaks what tapping it opens.
+        let ax_edit = self.a11y.mark(format!("fr-edit/{name}"), tang_core::a11y::Role::Button, format!("Edit rules for {name}"), tang_core::a11y::flag::CLICKABLE);
         let ok = self.feed.rules_status.starts_with('✓');
         let n2 = name.clone();
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
-            .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(lines.id("fr-editor").relative().children(ax_edit).on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children({
                 // D5 (P4 + P5): the rules test result grows in and rolls when re-run.
@@ -2795,20 +2960,25 @@ impl LauncherView {
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
+            // 3.7: the pill's ✕ is an icon-only button — it speaks what it removes.
+            let ax_rm = self.a11y.mark(format!("ft-remove/{tg}"), tang_core::a11y::Role::Button, format!("Remove the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(t.bg()), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let u: Vec<String> = x.user_tags.into_iter().filter(|t| *t != tg2).collect(); v.feed_save_tags(i, u, x.rejected_tags, cx); }
                 cx.notify();
-            })));
+            })).relative().children(ax_rm));
         }
         let mut feed = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.item.categories.iter().enumerate() { feed = feed.child(pill(("ft-feed", k), tg.clone(), false)) }
         let mut sugg = div().px_5().flex().flex_wrap().gap_2();
         for (k, tg) in self.feed.suggestions.clone().into_iter().enumerate() {
             let (a, b) = (tg.clone(), tg.clone());
+            // 3.7: the suggested-tag ✓/✕ discs speak their action and the tag.
+            let ax_keep = self.a11y.mark(format!("ft-keep/{tg}"), tang_core::a11y::Role::Button, format!("Keep the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
+            let ax_drop = self.a11y.mark(format!("ft-drop/{tg}"), tang_core::a11y::Role::Button, format!("Drop the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             sugg = sugg.child(div().flex().items_center().gap_1().child(dm(Type::Details, c(t.text()), tg.clone()))
-                .child(div().id(("ft-keep", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
+                .child(div().id(("ft-keep", k)).relative().children(ax_keep).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut u = x.user_tags; u.push(a.clone()); v.feed_save_tags(i, u, x.rejected_tags, cx); } cx.notify(); })))
-                .child(div().id(("ft-drop", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
+                .child(div().id(("ft-drop", k)).relative().children(ax_drop).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut rj = x.rejected_tags; rj.push(b.clone()); v.feed_save_tags(i, x.user_tags, rj, cx); } cx.notify(); }))));
         }
         div().flex().flex_col().gap_2()

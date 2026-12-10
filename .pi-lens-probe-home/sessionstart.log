@@ -1,0 +1,50 @@
+[2026-12-09T17:32:50.533Z] tool_result: tracking turn state for write on /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:50.533Z] tool_result: resolved dispatch cwd /tmp/tang-wt-smart for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turnState cwd /tmp/tang-wt-smart)
+[2026-12-09T17:32:50.533Z] tool_result: details.diff=missing, details keys: 
+[2026-12-09T17:32:50.535Z] tool_result fired for: /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turn_state: 2ms)
+[2026-12-09T17:32:50.536Z] autoformat: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:50.536Z] autofix: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:50.536Z] dispatch: running lint tools for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:50.538Z] tool_result: skipped turn tracking - toolName="bash" is not a classified mutation
+[2026-12-09T17:32:50.542Z] turn_end: 1 modified file(s), scheduling LSP idle reset (360s)
+[2026-12-09T17:32:50.542Z] turn_end: 1 file(s) modified, cycles: 0/3, access: owned, owner: pi:01a25bc8-937b-7532-bad2-1beb42125abc
+[2026-12-09T17:32:50.546Z] turn_end: .pi-lens-probe-home/latency.log → no test file found
+[2026-12-09T17:32:50.548Z] widget mount suppressed in "print" mode (no interactive TUI)
+[2026-12-09T17:32:52.162Z] tool_result: tracking turn state for write on /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:52.162Z] tool_result: resolved dispatch cwd /tmp/tang-wt-smart for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turnState cwd /tmp/tang-wt-smart)
+[2026-12-09T17:32:52.162Z] tool_result: details.diff=missing, details keys: 
+[2026-12-09T17:32:52.164Z] tool_result fired for: /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turn_state: 2ms)
+[2026-12-09T17:32:52.165Z] autoformat: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:52.165Z] autofix: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:52.165Z] dispatch: running lint tools for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:52.167Z] tool_result: skipped turn tracking - toolName="bash" is not a classified mutation
+[2026-12-09T17:32:52.171Z] turn_end: 1 modified file(s), scheduling LSP idle reset (360s)
+[2026-12-09T17:32:52.171Z] turn_end: 1 file(s) modified, cycles: 0/3, access: owned, owner: pi:01a25bc8-937b-7532-bad2-1beb42125abc
+[2026-12-09T17:32:52.184Z] turn_end: .pi-lens-probe-home/latency.log → no test file found
+[2026-12-09T17:32:52.186Z] widget mount suppressed in "print" mode (no interactive TUI)
+[2026-12-09T17:32:54.973Z] tool_result: tracking turn state for write on /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:54.973Z] tool_result: resolved dispatch cwd /tmp/tang-wt-smart for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turnState cwd /tmp/tang-wt-smart)
+[2026-12-09T17:32:54.973Z] tool_result: details.diff=missing, details keys: 
+[2026-12-09T17:32:54.974Z] tool_result fired for: /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turn_state: 1ms)
+[2026-12-09T17:32:54.975Z] autoformat: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:54.975Z] autofix: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:54.975Z] dispatch: running lint tools for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:54.977Z] tool_result: skipped turn tracking - toolName="bash" is not a classified mutation
+[2026-12-09T17:32:54.978Z] turn_end: 1 modified file(s), scheduling LSP idle reset (360s)
+[2026-12-09T17:32:54.978Z] turn_end: 1 file(s) modified, cycles: 0/3, access: owned, owner: pi:01a25bc8-937b-7532-bad2-1beb42125abc
+[2026-12-09T17:32:54.980Z] turn_end: .pi-lens-probe-home/latency.log → no test file found
+[2026-12-09T17:32:54.982Z] widget mount suppressed in "print" mode (no interactive TUI)
+[2026-12-09T17:32:59.066Z] tool_result: tracking turn state for write on /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:59.066Z] tool_result: resolved dispatch cwd /tmp/tang-wt-smart for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turnState cwd /tmp/tang-wt-smart)
+[2026-12-09T17:32:59.066Z] tool_result: details.diff=missing, details keys: 
+[2026-12-09T17:32:59.070Z] tool_result fired for: /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (turn_state: 4ms)
+[2026-12-09T17:32:59.071Z] autoformat: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:59.071Z] autofix: skipped for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log (mutation ownership is unproven)
+[2026-12-09T17:32:59.071Z] tool_result: skipping duplicate concurrent state for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:59.072Z] dispatch: running lint tools for /tmp/tang-wt-smart/.pi-lens-probe-home/latency.log
+[2026-12-09T17:32:59.073Z] tool_result: skipped turn tracking - toolName="bash" is not a classified mutation
+[2026-12-09T17:32:59.074Z] tool_result: skipped turn tracking - toolName="bash" is not a classified mutation
+[2026-12-09T17:32:59.079Z] turn_end: 1 modified file(s), scheduling LSP idle reset (360s)
+[2026-12-09T17:32:59.079Z] turn_end: 1 file(s) modified, cycles: 0/3, access: owned, owner: pi:01a25bc8-937b-7532-bad2-1beb42125abc
+[2026-12-09T17:32:59.083Z] turn_end: .pi-lens-probe-home/latency.log → no test file found
+[2026-12-09T17:32:59.086Z] widget mount suppressed in "print" mode (no interactive TUI)

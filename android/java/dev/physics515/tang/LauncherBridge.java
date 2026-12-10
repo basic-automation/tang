@@ -1774,21 +1774,48 @@ public final class LauncherBridge {
         AlarmManager am = ctx.getSystemService(AlarmManager.class);
         AlarmManager.AlarmClockInfo a = am == null ? null : am.getNextAlarmClock();
         if (a != null) b.append("alarm\t").append(a.getTriggerTime()).append('\t').append(tf.format(new java.util.Date(a.getTriggerTime()))).append('\n');
-        if (hasCalendar()) {
+        boolean cal = hasCalendar();
+        b.append("cal\t").append(cal ? 1 : 0).append('\n');
+        if (cal) {
+            // Phase 9: today + tomorrow, timed and all-day, ≤ 30 rows. Fields (lowdown.rs parse):
+            // id, title, begin, range, location, calendar id, all-day, end, self status, colour.
+            // Never DESCRIPTION here (decision 3: opt-in, in memory only, not built yet).
+            java.util.Calendar day = java.util.Calendar.getInstance();
+            day.set(java.util.Calendar.HOUR_OF_DAY, 0); day.set(java.util.Calendar.MINUTE, 0);
+            day.set(java.util.Calendar.SECOND, 0); day.set(java.util.Calendar.MILLISECOND, 0);
+            long dayStart = day.getTimeInMillis();
+            day.add(java.util.Calendar.DAY_OF_MONTH, 2);
+            long dayEnd = day.getTimeInMillis();
             Uri.Builder ub = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon();
-            android.content.ContentUris.appendId(ub, now);
-            android.content.ContentUris.appendId(ub, now + 24L * 3600 * 1000);
+            // All-day instances are stored at UTC midnight: widen by a day each side, then filter.
+            android.content.ContentUris.appendId(ub, dayStart - 24L * 3600 * 1000);
+            android.content.ContentUris.appendId(ub, dayEnd + 24L * 3600 * 1000);
             String[] cols = { android.provider.CalendarContract.Instances.EVENT_ID, android.provider.CalendarContract.Instances.TITLE,
                     android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
-                    android.provider.CalendarContract.Instances.EVENT_LOCATION, android.provider.CalendarContract.Instances.CALENDAR_COLOR };
+                    android.provider.CalendarContract.Instances.EVENT_LOCATION, android.provider.CalendarContract.Instances.CALENDAR_COLOR,
+                    android.provider.CalendarContract.Instances.ALL_DAY, android.provider.CalendarContract.Instances.CALENDAR_ID,
+                    android.provider.CalendarContract.Instances.SELF_ATTENDEE_STATUS, android.provider.CalendarContract.Instances.STATUS };
             try (android.database.Cursor c = ctx.getContentResolver().query(ub.build(), cols,
-                    android.provider.CalendarContract.Instances.ALL_DAY + "=0 AND " + android.provider.CalendarContract.Instances.END + ">?" + calHiddenClause(),
+                    android.provider.CalendarContract.Instances.END + ">?" + calHiddenClause(),
                     new String[] { Long.toString(now) }, android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
-                if (c != null && c.moveToFirst()) {
+                int n = 0;
+                while (c != null && c.moveToNext() && n < 30) {
+                    boolean allDay = c.getInt(6) != 0;
                     long st = c.getLong(2), en = c.getLong(3);
+                    if (allDay) { st -= tz.getOffset(st); en -= tz.getOffset(en); } // UTC midnight → local midnight
+                    if (st >= dayEnd || en <= now) continue;
+                    int self = c.getInt(8), status = c.getInt(9);
+                    // 1 accepted, 2 declined, 3 tentative, 4 cancelled, 0 none (lowdown.rs).
+                    int code = status == android.provider.CalendarContract.Events.STATUS_CANCELED ? 4
+                            : self == android.provider.CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED ? 1
+                            : self == android.provider.CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED ? 2
+                            : self == android.provider.CalendarContract.Attendees.ATTENDEE_STATUS_TENTATIVE ? 3 : 0;
+                    String range = allDay ? "All day" : tf.format(new java.util.Date(st)) + " – " + tf.format(new java.util.Date(en));
                     b.append("event\t").append(c.getLong(0)).append('\t').append(clean(c.getString(1))).append('\t').append(st).append('\t')
-                     .append(tf.format(new java.util.Date(st))).append(" – ").append(tf.format(new java.util.Date(en))).append('\t')
-                     .append(clean(c.getString(4))).append('\t').append(c.getInt(5) & 0xFFFFFF).append('\n');
+                     .append(range).append('\t').append(clean(c.getString(4))).append('\t')
+                     .append("dev-").append(c.getLong(7)).append('\t').append(allDay ? 1 : 0).append('\t').append(en).append('\t')
+                     .append(code).append('\t').append(c.getInt(5) & 0xFFFFFF).append('\n');
+                    n++;
                 }
             } catch (Exception e) { Log.w(TAG, "calendar: " + e); }
         }

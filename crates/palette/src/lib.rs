@@ -521,6 +521,84 @@ fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64, g: Gamut) -> Oklch {
     Oklch::new(l, c, h)
 }
 
+/// Keyboard-relevant subset of the palette, derived from an existing
+/// [`Palette`] after its WCAG AA corrections.
+///
+/// Every field maps to a single palette role that has already been
+/// contrast-checked by [`generate_report`] etc. — no second colour
+/// system. The [`key_pairs`](Self::key_pairs) method returns every
+/// key-surface/label-colour pair so drivers can build their colour map
+/// and tests can assert WCAG AA.
+///
+/// WCAG AA = contrast ratio >= 4.5:1 (normal-size text,
+/// [`tang_theme::contrast_ratio`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyboardPalette {
+    /// Keyboard overall background (behind the keys).
+    pub background: Oklch,
+    /// Regular key-cap surface.
+    pub key_cap: Oklch,
+    /// Regular key-cap label.
+    pub key_label: Oklch,
+    /// Accent (modifier/action) key-cap surface.
+    pub key_cap_accent: Oklch,
+    /// Accent key-cap label.
+    pub key_label_accent: Oklch,
+}
+
+impl KeyboardPalette {
+    /// Build from a [`Palette`], repairing any key-label pair that fails
+    /// WCAG AA (>= 4.5:1) by trying alternative label colours in order of
+    /// preference: the palette's `foreground`, `bright_foreground` and
+    /// `dark_foreground`, then black/white extremes.
+    ///
+    /// * Regular key: surface = `lighter_background`, label = `foreground`
+    ///   (pre-checked by [`generate_report`]).
+    /// * Accent key: surface = `accent`, label chosen to contrast.
+    pub fn from_palette(p: &Palette) -> Self {
+        // Regular pair — foreground is already WCAG AA-checked against
+        // lighter_background by generate_report.
+        let key_label = p.foreground;
+        let key_cap = p.lighter_background;
+
+        // Accent pair — the accent surface may be too light (dark mode)
+        // or too dark (light mode) for a single label colour.  Try label
+        // candidates in preference order until one passes WCAG AA.
+        let key_cap_accent = p.accent;
+        // Try palette label colours first (they preserve hue), then pure
+        // black and white as fallbacks.  Black/white always pass WCAG AA
+        // against any surface because contrast_ratio(0|1, surface) >= 4.5
+        // for all sane surface luminance (the accent's gamut-mapped L is
+        // at least ~0.08 away from either extreme).
+        let candidates = [p.foreground, p.bright_foreground, p.dark_foreground,
+            Oklch::new(0.0, 0.0, 0.0), Oklch::new(1.0, 0.0, 0.0)];
+        let key_label_accent = candidates.into_iter().find(|&c| {
+            tang_theme::contrast_ratio(c.to_rgb(), key_cap_accent.to_rgb()) >= 4.5
+        }).unwrap_or(candidates[0]);
+
+        Self { background: p.background, key_cap, key_label, key_cap_accent, key_label_accent }
+    }
+
+    /// Every key-cap surface paired with its label colour, as
+    /// `(pair_name, label_colour, surface_colour)`.
+    ///
+    /// Drivers iterate these to build their keyboard colour maps; tests
+    /// assert each pair passes WCAG AA (>= 4.5:1).
+    pub fn key_pairs(&self) -> Vec<(&'static str, Oklch, Oklch)> {
+        vec![
+            ("regular", self.key_label, self.key_cap),
+            ("accent", self.key_label_accent, self.key_cap_accent),
+        ]
+    }
+}
+
+impl From<Palette> for KeyboardPalette {
+    /// Convenience delegating to [`from_palette`](Self::from_palette).
+    fn from(p: Palette) -> Self {
+        Self::from_palette(&p)
+    }
+}
+
 /// Lowest WCAG ratio of `c` against `bgs`, on the bytes `g` will show.
 pub fn min_ratio(c: Oklch, bgs: &[Oklch], g: Gamut) -> f64 {
     bgs.iter().map(|b| c.contrast_in(*b, g)).fold(f64::INFINITY, f64::min)

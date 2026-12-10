@@ -1,12 +1,24 @@
 //! The Lowdown facts from `LauncherBridge.lowdownFacts()` (tab-separated
 //! lines). The parser is platform-free so it runs under `cargo test`.
 
-use tang_core::lowdown::{Battery, Event, Facts, Instant};
+use std::sync::atomic::{AtomicU8, Ordering};
+use tang_core::lowdown::{Battery, Event, Facts, Instant, SelfStatus};
+
+/// Most `event` lines kept (the bridge query asks for ≤ 30 too).
+pub const MAX_EVENTS: usize = 30;
+
+/// READ_CALENDAR as of the last `cal` line: 0 unknown, 1 granted, 2 not granted.
+static CAL: AtomicU8 = AtomicU8::new(0);
+
+/// `Some(false)` once a facts read said READ_CALENDAR isn't granted (asked and denied, or revoked).
+pub fn calendar_allowed() -> Option<bool> {
+    match CAL.load(Ordering::Relaxed) { 1 => Some(true), 2 => Some(false), _ => None }
+}
 
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
 pub fn parse(s: &str) -> Facts {
-    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, alarm: None, battery: None, weather: None };
+    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![], alarm: None, battery: None, weather: None };
     let mut off = 0i64;
     let local = |ms: i64, off: i64| Instant { secs: ms.div_euclid(1000) + off };
     // `now` comes first; the other lines use its offset.
@@ -24,6 +36,7 @@ pub fn parse(s: &str) -> Facts {
             "date" if p.len() >= 2 => f.date = p[1].to_string(),
             "dshort" if p.len() >= 2 => f.date_short = p[1].to_string(),
             "dlong" if p.len() >= 2 => f.date_long = p[1].to_string(),
+            "cal" if p.len() >= 2 => CAL.store(if p[1].trim() == "1" { 1 } else { 2 }, Ordering::Relaxed),
             "bat" => {
                 if let (Some(pct), Some(ch)) = (n(1), n(2)) {
                     let full = n(3).filter(|m| *m > 0).map(|m| (m / 60_000) as u32);
@@ -38,12 +51,44 @@ pub fn parse(s: &str) -> Facts {
             "event" if p.len() >= 5 => {
                 if let (Some(id), Some(st)) = (n(1), n(3)) {
                     let loc = p.get(5).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
-                    f.event = Some(Event { id, title: p[2].to_string(), start: local(st, off), time_range: p[4].to_string(), location: loc, colour: n(6).map(|c| c as u32 & 0xFF_FFFF) });
+                    let calendar_id = p.get(6).unwrap_or(&"dev-0");
+                    let all_day = p.get(7).map(|s| s.trim() == "1").unwrap_or(false);
+                    let end_ms = n(8);
+                    let self_status_val = p.get(9).map(|s| s.trim()).unwrap_or("");
+                    let self_status = match self_status_val {
+                        "1" => Some(SelfStatus::Accepted),
+                        "2" => Some(SelfStatus::Declined),
+                        "3" => Some(SelfStatus::Tentative),
+                        "4" => Some(SelfStatus::Cancelled),
+                        _ => None,
+                    };
+                    let colour = n(6).map(|c| c as u32 & 0xFF_FFFF);
+                    // Re-parse: colour moved to field 10 (old was 6)
+                    let colour = n(10).map(|c| c as u32 & 0xFF_FFFF).or(colour);
+                    let ev = Event {
+                        id,
+                        title: p[2].to_string(),
+                        start: local(st, off),
+                        time_range: p[4].to_string(),
+                        location: loc,
+                        colour,
+                        end: end_ms.map(|ms| local(ms, off)),
+                        all_day,
+                        calendar_id: calendar_id.to_string(),
+                        self_status: self_status.unwrap_or(SelfStatus::None),
+                    };
+                    if f.day.len() < MAX_EVENTS { f.day.push(ev) }
                 }
             }
             _ => {}
         }
     }
+    // Repeated `event` lines (today + tomorrow, timed and all-day): sorted, and the first timed,
+    // not declined, not ended one is the single next event older callers read.
+    f.day.sort_by_key(|e| (e.start.secs, !e.all_day));
+    f.event = f.day.iter()
+        .find(|e| !e.all_day && !e.self_status.is_rejected() && e.end.is_none_or(|end| end.secs > f.now.secs))
+        .cloned();
     f
 }
 
@@ -165,6 +210,32 @@ mod tests {
         assert_eq!(f.now.minutes_until(f.event.as_ref().unwrap().start), 25);
         assert_eq!(f.event.unwrap().location.as_deref(), Some("Room 3"));
         assert_eq!(tang_core::lowdown::hhmm(f.now), "13:35");
+    }
+
+    #[test]
+    fn takes_repeated_events_all_day_and_status() {
+        let now = 1_795_437_300_000i64;
+        let s = format!(
+            "now\t{now}\t0\ncal\t1\n\
+             event\t9\tLater\t{}\t15:00 – 16:00\t\tdev-2\t0\t{}\t1\t255\n\
+             event\t8\tSkipped\t{}\t13:00 – 14:00\t\tdev-1\t0\t{}\t2\n\
+             event\t7\tBirthday\t{}\tAll day\t\tdev-1\t1\t{}\t0\n",
+            now + 7_200_000, now + 10_800_000,
+            now + 1_800_000, now + 5_400_000,
+            now - 3_600_000, now + 82_800_000,
+        );
+        let f = parse(&s);
+        assert_eq!(f.day.iter().map(|e| e.id).collect::<Vec<_>>(), vec![7, 8, 9]);
+        assert!(f.day[0].all_day);
+        assert_eq!(f.day[1].self_status, SelfStatus::Declined);
+        assert_eq!(f.event.as_ref().map(|e| e.id), Some(9), "declined and all-day skipped");
+        assert_eq!(f.day[2].colour, Some(255));
+        assert_eq!(f.day[2].calendar_id, "dev-2");
+        assert_eq!(calendar_allowed(), Some(true));
+        let many: String = (0..40).map(|i| format!("event\t{i}\tE\t{}\tx\t\n", now + i * 60_000)).collect();
+        assert_eq!(parse(&format!("now\t{now}\t0\n{many}")).day.len(), MAX_EVENTS);
+        parse("now\t0\t0\ncal\t0\n");
+        assert_eq!(calendar_allowed(), Some(false));
     }
 
     #[test]
