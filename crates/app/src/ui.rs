@@ -1042,6 +1042,7 @@ struct LauncherView {
     results_motion: tang_ui::results_motion::ResultsMotion,
     results_kept: Vec<AnyHit>,
     drawer_opened_at: Option<Instant>,
+    tilt_drawn_at: Option<Instant>,
     drawer_was_open: bool,
     icons_moving: std::cell::Cell<bool>,
     /// Icon buttons pressed recently (`id:key` → press time): the sine-wave
@@ -1377,6 +1378,7 @@ impl LauncherView {
             results_motion: Default::default(),
             results_kept: Vec::new(),
             drawer_opened_at: None,
+            tilt_drawn_at: None,
             drawer_was_open: false,
             icons_moving: std::cell::Cell::new(false),
             icon_btn_pressed: Default::default(),
@@ -1781,7 +1783,18 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::LowdownChanged => self.refresh_lowdown(),
-            BridgeEvent::Tilt => if emboss_proto::on() { cx.notify() },
+            // Tilt only moves the glare. Over a folder or the drawer a forced
+            // redraw re-runs the glass blur, so there it asks for at most ~12
+            // a second; frames already drawing (springs, scrolls) read the
+            // latest tilt anyway.
+            BridgeEvent::Tilt => if emboss_proto::on() {
+                let heavy = self.folder_open.is_some() || self.drawer_open();
+                let now = Instant::now();
+                if !heavy || self.tilt_drawn_at.map_or(true, |t| now - t >= Duration::from_millis(80)) {
+                    self.tilt_drawn_at = Some(now);
+                    cx.notify()
+                }
+            },
             BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
                 self.wall_sample_dirty = true;
