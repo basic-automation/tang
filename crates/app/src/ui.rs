@@ -11711,7 +11711,7 @@ impl Render for LauncherView {
                 *self.home_tiles_cache.borrow_mut() = t.clone();
                 t
             };
-            if let Some([x, y, w, h]) = self.cmd_rect.get().filter(|_| !covered && !self.drawer_open()) {
+            if let Some([x, y, w, h]) = self.cmd_rect.get().filter(|_| !covered || (self.drawer_open() && !self.settings_open)) {
                 use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
                 o.retain(|n| !n.text.starts_with("Command bar"));
                 o.push(tang_core::a11y::Node { key: "cmd".into(), rect: [x - RL, y - RA, w + RL + RR, h + RA + RB], role: tang_core::a11y::Role::EditText, text: "Command bar".into(), flags: 0 });
