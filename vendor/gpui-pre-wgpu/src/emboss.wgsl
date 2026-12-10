@@ -311,7 +311,7 @@ fn spec_base(p: vec2<f32>, n: vec3<f32>) -> f32 {
     // angle (sideways tilt against the rest of gravity): 30° of roll turns
     // it 30°. (Taking it from `up` spun it wildly: at a 45° grip `up` points
     // out of the screen, so a 1–2° roll swung the strip a quarter turn.)
-    let roll = atan2(g0.x, max(length(g0.yz), 1e-4));
+    let roll = 2.0 * atan2(g0.x, max(length(g0.yz), 1e-4)); // 2:1 — between 1:1 and the old over-spin
     let a = vec3(cos(roll), -sin(roll), 0.0);
     // Along the strip every direction is lit: compare only across it.
     let rp = normalize(r - a * dot(r, a));
