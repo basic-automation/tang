@@ -815,3 +815,30 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 3. **`Facts::day_events()` bridge for the production single-event feed.** Re-review found a new P0: in production `f.day` is never populated (the Java side emits one `event` line; the parser and `ui.rs` only set `f.event`), so every event-based candidate in `rank()` saw an empty day and only Date/Alarm/Battery survived. Fixed with option (b) from the review: `Facts::day_events()` returns `&f.day` when non-empty, else a one-element slice of `f.event`; `rank()`, `biggest_gap()` and `Facts::next()` all read through it. Chosen over option (a) (parser pushes to `f.day` + Java emits multiple event lines) because (a) needs a Java-side protocol change; the bridge is core-only and reversible. Multi-event production feeds remain a follow-up when the Java side grows batched event output.
 4. **Seen penalty now expires.** P1: `SCORE_TABLE.seen_penalty_min` (2 h) was declared but never read — the −50% applied forever. Added `Signals::seen_age_min: Option<i64>` (minutes since last shown; `None` = unknown → penalty applies as before, conservative). `score_adjustment()` skips the penalty when age ≥ 120 min. Production has no show-history store yet, so nothing passes `Some(_)` today; the field is ready for Phase 9 smart wiring. New tests: `seen_penalty_expires_after_two_hours`, `lone_event_without_day_ranks_next_up`.
 5. **Repo-wide `cargo fmt --check` is not clean on main** (hundreds of pre-existing diffs in untouched files); only edited files are kept fmt-clean by hand. Not enforcing repo-wide formatting here to keep the diff surgical.
+
+## 2026-12-09 — Phase 9 Lowdown: script, smarts, data (`claude/phase-9-lowdown-a22fc6`)
+
+1. **Rhai script re-scores what `rank()` built.** `lowdown_script` (in `tang-core`, same sandbox as
+   the feed scripts) gets one map per candidate (`kind`, `source`, `t_until`, `adj`, plus the table's
+   `base`/`urgency`/`moment`) and returns a score or `()`. It does not create candidates: weather
+   hourly, notifications and feed items only reach it once those sources exist as candidates. The
+   default script writes the score table out in Rhai; every `lowdown_day.rs` fixture goes through
+   `rank_checked`, which asserts identical output. Any error → the built-in list for the pass.
+   No script editor UI yet, and the app ranks with the built-in table (no user script is stored).
+2. **Summary model left open.** It needs the Phase 17 on-device runtime, which doesn't exist. No
+   runtime was built for it; the template path (`compose`) is the full output and the only one.
+3. **Digest stand-in for the Between pick.** Subscriptions live in the feed engine, not the store,
+   so a background pass can't build the real Digest. The pick uses the top 20 unread For you items
+   (score 1 → 0 by rank) plus the best cosine to today's events.
+4. **`smart::remove` now really deletes `lowdown.db`** (+ snapshot + cache). The earlier tick said
+   so, but nothing called `LowdownStore::remove_db`. A revoked READ_CALENDAR (a `cal 0` line in
+   `lowdownFacts`) deletes the same three files on resume.
+5. **Feed-log fields as a new row, not new columns.** `smart,lowdown,<why>,<cal_embedded>,<cal_ms>`
+   is its own row before the feed `smart,pass` row; error rows carry no message text.
+6. **Fixed a pre-existing test-build break** in `crates/android-bridge/src/calendar.rs` (missing
+   `SelfStatus` import) so the bridge tests run.
+7. **Fixed the desktop build on main**: `crates/app/src/ui.rs` didn't handle `Tap::None` and
+   `Glyph::AllDay` from the core ranking PR (`cargo build -p tang` passed; the desktop binary
+   didn't). All-day uses the calendar glyph; `Tap::None` taps nothing.
+8. **Desktop check** (scripts/desktop.sh --headless, home-contract layout, `lowdown.txt` with four
+   `event` lines incl. a declined one in 10 min and an all-day one): home shows "Standup in 23 min".

@@ -230,7 +230,7 @@ pub use jni_calls::*;
 mod tests {
     use super::*;
     use tang_core::calendar::{Provider, Source};
-    use tang_core::lowdown::Instant;
+    use tang_core::lowdown::{Instant, SelfStatus};
 
     #[test]
     fn parses_bridge_lines() {

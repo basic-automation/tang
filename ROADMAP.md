@@ -82,14 +82,14 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A Rhai scoring script pulls in every source (calendar, weather, notifications, feed, alarm, battery) and ranks what matters this hour; an opt-in on-device LLM turns the ranked list into one short summary, with Tang-voice templates as the fallback; the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone unless you turn on screen-off reminders.
 **Design:** `design/Tang.figcraft` → "The Lowdown — day" row: one artboard per state (morning brief, next up, leave-by, now, between, evening/tomorrow, all-day chip, empty day, 4×2 expanded, Day sheet, permission missing, smart off/downloading), captioned and recoloured per wallpaper.
 
-**Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
+**Status (2026-12-09): host-side work landed (core rank, Rhai script, smart step, wider calendar query, weather turn); UI, settings sheet, logging fields, Summary model and every 10a check open.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
 
 **Ground rules (decide before work starts)**
-- [ ] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1)
-- [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2)
+- [x] Wording: **templates over typed slots** (count, title, time, place, gap, temperature) always work; the opt-in LLM (below) may replace them with a summary, but anything it says must come from the ranked list. Reverses Phase 7.5's "No generative model" for the Lowdown (decision 1) — 2026-12-09: template path (`compose_with`) is the only and full output; the LLM waits on Phase 17 (DECISIONS.md)
+- [ ] Reminders live **on the Lowdown** by default: no POST_NOTIFICATIONS, no AlarmManager, no wake locks, and the lowdown battery gate (Phase 8 soak) applies. An optional, off-by-default **screen-off reminders** setting adds POST_NOTIFICATIONS + one exact alarm for the next leave-by/start; the 0-wakeup gate holds only while it's off (decision 2) — 2026-12-09 open: nothing new wakes the phone, but the screen-off reminders setting isn't built
 - [x] Before work starts: device-check the real `smart-topics-v1` release download on the 10a (decision 6) — 2026-12-08 host-side prep: the release is published and all four assets (tokenizer.json, model_qint8_arm64.onnx, model_quint8_avx2.onnx, libonnxruntime.so) match their pinned SHA-256s; only the device download leg remains (see DECISIONS.md). 2026-12-09 10a (main d971416): Smart topics → Download 23 MB fetched both files over Wi-Fi in <6 s; on-device sha256 matches the pins (4278337f… onnx, be50c362… tokenizer); feed-log `smart,installed` then `smart,pass,refresh,4,0,62` (4 articles embedded in 62 ms). See docs/device-legs-2026-12-09.md
-- [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
-- [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
+- [x] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes — 2026-12-09: resume writes the snapshot and reads `lowdown-smart.json` only (`lowdown_smart_resume` in `crates/app/src/ui.rs`)
+- [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state — 2026-12-09 open: host test `no_cache_is_exactly_template_only` covers smart off / feed off / model missing; calendar denied and weather off still need the 10a check
 
 **Moments**
 | Moment | Detected by (no timers) | Headline | Line 2 |
@@ -115,63 +115,63 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
-- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
+- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`) — 2026-12-09 open: Java query (start of today → end of tomorrow, all-day, ≤ 30, END/ALL_DAY/CALENDAR_ID/EVENT_ID/SELF_ATTENDEE_STATUS/STATUS + `cal` line) and the repeated-`event` parser landed with tests; the APK isn't built or checked on the 10a yet
 - [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `tang_core::calendar::merge`)
-- [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
-- [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
-- [ ] Opt-in, in memory only, never stored or logged (decision 3): event `DESCRIPTION` ("Grab the deck") and notification text ("3 from Sam before standup"); each has its own setting, and the notification listener's label says it feeds the Lowdown
-- [ ] Leave-by stays a fixed buffer for good: no routing API, no location (decision 5). Still out of scope: attendees, app usage
+- [x] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule — 2026-12-09: derived in Rust from the hourly codes the job already stores (`Forecast.turn`, no new fetch or schedule) → WeatherTurn candidate "Rain at 5"
+- [x] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query** — 2026-12-09: `files/lowdown-snapshot.json` (calendar id, event id, begin, end, title, location; ≤ 50), only while smart topics is installed and the feed is on
+- [ ] Opt-in, in memory only, never stored or logged (decision 3): event `DESCRIPTION` ("Grab the deck") and notification text ("3 from Sam before standup"); each has its own setting, and the notification listener's label says it feeds the Lowdown — 2026-12-09 open: not started; the query deliberately reads no DESCRIPTION
+- [x] Leave-by stays a fixed buffer for good: no routing API, no location (decision 5). Still out of scope: attendees, app usage — 2026-12-09: no routing or location code exists; buffer setting itself is with the settings sheet
 
 **Scoring script (Rhai, decision 7)**
-- [ ] One `fn score(item, hour)` script ranks every Lowdown candidate for the current hour. Items are typed maps from every source: calendar events (with `DESCRIPTION` when allowed), weather (now + hourly), notifications (when allowed), feed items (For you / Digest / related), alarm, battery
-- [ ] Ships a default script that reproduces the built-in score table above, so the golden tests pin it; you can edit it like feed scripts (same engine as `crates/feed/src/script.rs`: no modules, clock, eval or IO, op limit per item)
-- [ ] Any script error or overrun → built-in table for that pass, logged as a count only (no item text)
-- [ ] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that
+- [ ] One `fn score(item, hour)` script ranks every Lowdown candidate for the current hour. Items are typed maps from every source: calendar events (with `DESCRIPTION` when allowed), weather (now + hourly), notifications (when allowed), feed items (For you / Digest / related), alarm, battery — 2026-12-09 open: `tang_core::lowdown_script` scores every candidate `rank()` builds (calendar, alarm, battery, weather turn, date); notifications, feed items and descriptions aren't candidates yet
+- [ ] Ships a default script that reproduces the built-in score table above, so the golden tests pin it; you can edit it like feed scripts (same engine as `crates/feed/src/script.rs`: no modules, clock, eval or IO, op limit per item) — 2026-12-09 open: `DEFAULT_SCRIPT` is the table in Rhai and `lowdown_day.rs` asserts it on every fixture; no editor UI, and the app ranks with the built-in table
+- [ ] Any script error or overrun → built-in table for that pass, logged as a count only (no item text) — 2026-12-09 open: fallback done and tested (`ScriptRun.fallback`); the count-only log comes with the editor
+- [x] Output is the ranked list `rank()` returns; `compose()` and the LLM both read only that — 2026-12-09: `rank_with` returns the re-scored `Vec<Candidate>`; `compose_with` reads only the ranked list
 
 **Summary model (opt-in LLM, decision 1)**
-- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice
-- [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text
-- [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first
-- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging
-- [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state
+- [ ] Input: the top ranked items (≤ 8) as typed slots plus the hour; output: 1–2 sentences, capped at 140 characters, Tang voice — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Check every number, time and name in the output against the slots; any miss, overrun or error → the template line. Never show unchecked text — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Model: small on-device LLM, same release flow as smart topics (pinned SHA-256, Wi-Fi download, Remove), runs on the Phase 17 runtime. Pick it by size/speed/battery in `docs/perf.md` first — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] When: once per hour and on a big change (new top item), off the UI thread, cached; resume only reads the cache. No run while battery ≤ 20 % and not charging — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
+- [ ] Settings row: "Summarize with on-device AI" (literal), off by default; shows size and download state — 2026-12-09 open: blocked on the Phase 17 runtime (DECISIONS.md)
 
 **Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
 - [x] First, before the Phase 17 ort → mummu switch (decision 4): move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged  <!-- 2026-12-09 smart-extraction branch: landed -->
 - [x] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
 - [x] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
-- [x] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
-- [ ] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm
-- [ ] Features (ranking/matching only):
-  - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`)
-  - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score
-  - [ ] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash
-  - [ ] **Topic weighting:** events near a `topics()` centroid get `sim_bonus`
-- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review"
+- [x] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db` — 2026-12-09: the earlier tick was ahead of the code; `smart::remove` now calls `lowdown_smart::forget` and a `cal 0` resume deletes `lowdown.db`, snapshot and cache
+- [x] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm — 2026-12-09: `lowdown_smart::run` before `embed_pending` in `crates/android-bridge/src/feed.rs`, shared embedder slot and cap; logs `smart,lowdown,<why>,<cal_embedded>,<cal_ms>`
+- [ ] Features (ranking/matching only): — 2026-12-09 open: matching done in `crates/feed/src/lowdown_smart.rs`; related chip and Between pick aren't shown yet
+  - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`) — 2026-12-09 open: `related()` + 4 h window in the cache; line-2 chip and tap → filter card are UI work
+  - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score — 2026-12-09 open: `between_pick()` in the cache (Digest stand-in, DECISIONS.md); not shown on the Between line yet
+  - [x] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash — 2026-12-09: `dupes()` + `drop_dupes` on resume, so Clash counts the event once
+  - [x] **Topic weighting:** events near a `topics()` centroid get `sim_bonus` — 2026-12-09: topic centroids → `sim` in the cache → `Signals.similarity`, capped at 20 %
+- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review" — 2026-12-09 open: stub tests pass (`crates/feed/tests/lowdown_smart.rs`); `real_model_ranks_finance_above_sports` is written but not run (no TANG_MODEL_DIR copy on this host)
 
 **UI (`crates/app/src/tang_widgets.rs`, lowdown render in `crates/app/src/ui.rs`)**
-- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes
-- [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only
-- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event
-- [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty`
-- [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame
+- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes — 2026-12-09 open: not started
+- [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only — 2026-12-09 open: not started
+- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event — 2026-12-09 open: not started
+- [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty` — 2026-12-09 open: not started
+- [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame — 2026-12-09 open: not started
 
 **Settings (Lowdown settings → "Lowdown smarts" sheet, Phase 7.5 sheet style)**
-- [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes
-- [ ] Privacy row: "Your day stays on this phone — no cloud thang"
+- [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes — 2026-12-09 open: not started
+- [ ] Privacy row: "Your day stays on this phone — no cloud thang" — 2026-12-09 open: not started
 
 **Privacy & battery**
-- [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log
-- [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
-- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass
+- [ ] No new network hosts (the summary model comes from the same release host), POST_NOTIFICATIONS asked only when screen-off reminders are turned on, no event or notification text in any log — 2026-12-09 open: no new hosts and no event text in logs so far; POST_NOTIFICATIONS part waits on screen-off reminders
+- [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass — 2026-12-09 open: feed-log side done as its own `smart,lowdown` row; LowdownLog.java fields not started
+- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass — 2026-12-09 open: needs the 10a
 
 **Exit measurement:** `files/lowdown-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/lowdown-battery.sh`.
 
 **Exit:**
-- [ ] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move
+- [x] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move — 2026-12-09: `cargo test -p tang-core -p tang-feed -p tang-smart` green, feed smart tests unchanged
 - [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
 - [ ] Budgets above met on the 10a [proposed]
 - [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
-- [ ] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error
+- [x] Default Rhai script matches the built-in table on every fixture day; a broken script falls back with no visible error — 2026-12-09: `rank_checked` on every `lowdown_day.rs` fixture; `broken_script_falls_back_silently` covers errors, wrong types, op overrun and a missing `score`
 - [ ] Summary on: every fixture day's summary passes the slot check or falls back to the template; size, speed and battery recorded in `docs/perf.md`
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak

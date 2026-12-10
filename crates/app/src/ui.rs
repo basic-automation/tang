@@ -4371,7 +4371,13 @@ impl LauncherView {
             }
             tang_android_bridge::calendar::refresh_async(actions::files_dir());
             self.lowdown_colour = f.event.as_ref().and_then(|e| e.colour);
-            self.lowdown = Some(tang_core::lowdown::compose(&f));
+            // Phase 9 smarts: resume only reads the cache a smart pass wrote, and leaves a small
+            // snapshot of today's events for the next pass (no calendar query in the background).
+            let files = actions::files_dir();
+            let cache = lowdown_smart_resume(&files, &f, self.layout.home.feed);
+            tang_feed::lowdown_smart::drop_dupes(&mut f.day, cache.as_ref());
+            let s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
+            self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
         }
     }
 
@@ -4424,10 +4430,11 @@ impl LauncherView {
                 Tap::Battery => Some((2, 0)),
                 Tap::Alarm => Some((3, 0)),
                 Tap::Weather => Some((9, 0)),
+                Tap::None => None,
             }
         };
         let glyph_of = |g: G| match g {
-            G::Calendar => popup::Glyph::Calendar,
+            G::Calendar | G::AllDay => popup::Glyph::Calendar,
             G::Alarm => popup::Glyph::Alarm,
             G::Battery => popup::Glyph::Battery,
             G::Weather(w) => popup::weather_glyph(w),
@@ -12624,3 +12631,27 @@ pub(crate) fn folder_face_box(size: f32, edge: gpui::Rgba, fill: gpui::Rgba, fac
 
 /// Cell styling a grid lays on a tile's own box (see `LauncherView::tile_in`): (box, tile opacity) → box.
 type CellFx = Box<dyn FnOnce(gpui::Stateful<gpui::Div>, f32) -> gpui::Stateful<gpui::Div>>;
+
+/// Lowdown smarts on resume (ROADMAP Phase 9). READ_CALENDAR revoked → `lowdown.db`, snapshot and
+/// cache deleted. Smart topics on and the feed on → write today's snapshot and return the cache;
+/// otherwise no cache, so the Lowdown is exactly the template output.
+fn lowdown_smart_resume(files: &std::path::Path, f: &tang_core::lowdown::Facts, feed_on: bool) -> Option<tang_feed::lowdown_smart::Cache> {
+    use tang_feed::lowdown_smart as ls;
+    if tang_android_bridge::lowdown::calendar_allowed() == Some(false) {
+        if ls::db_path(files).exists() || ls::snapshot_path(files).exists() { ls::forget(files) }
+        return None;
+    }
+    if !feed_on || !tang_feed::smart::installed(&tang_android_bridge::feed::dir(files)) { return None }
+    let snap: Vec<ls::SnapEvent> = f.day.iter()
+        .filter(|e| !e.self_status.is_rejected() && e.id > 0)
+        .map(|e| ls::SnapEvent {
+            calendar_id: e.calendar_id.clone(), event_id: e.id,
+            // Back to UTC seconds: `Instant`s are local wall-clock.
+            begin: e.start.secs - (f.now.secs - now() as i64),
+            end: e.end.map_or(0, |x| x.secs - (f.now.secs - now() as i64)),
+            title: e.title.clone(), location: e.location.clone(),
+        })
+        .collect();
+    if ls::read_snapshot(files) != snap { let _ = ls::write_snapshot(files, &snap); }
+    ls::read_cache(files)
+}

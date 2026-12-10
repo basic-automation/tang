@@ -67,6 +67,9 @@ pub struct Weather {
     pub glyph: WeatherGlyph,
     /// Age of the cached value in minutes.
     pub age_min: u32,
+    /// Phase 9 weather turn: the first wet hour later today (local hour 0–23, its sky), when the
+    /// sky now is dry. Drives the WeatherTurn candidate ("Rain at 5").
+    pub turn: Option<(u8, WeatherGlyph)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +137,54 @@ pub struct Candidate {
     pub headline: String,
     pub line2: String,
     pub tap: Tap,
+    /// The factors behind `score`, so a Rhai script (`lowdown_script`) can re-score it.
+    pub feat: Feat,
+}
+
+/// Score inputs for one candidate: `score = base × urgency × moment × adj`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Feat {
+    pub base: f64,
+    pub urgency: f64,
+    pub moment: f64,
+    /// Seen penalty × sim bonus.
+    pub adj: f64,
+    /// Minutes until the event/alarm starts, when urgency came from it.
+    pub t_until: Option<i64>,
+}
+
+impl Feat {
+    pub fn score(&self) -> f64 { self.base * self.urgency * self.moment * self.adj }
+}
+
+fn feat(kind: CandidateKind, urgency: f64, moment: f64, adj: f64, t_until: Option<i64>) -> Feat {
+    Feat { base: base_score(kind), urgency, moment, adj, t_until }
+}
+
+impl CandidateKind {
+    pub const ALL: [CandidateKind; 13] = [
+        CandidateKind::NextUp, CandidateKind::Now, CandidateKind::LeaveBy, CandidateKind::DayBrief,
+        CandidateKind::Between, CandidateKind::Tomorrow, CandidateKind::AllDay, CandidateKind::Clash,
+        CandidateKind::Related, CandidateKind::Alarm, CandidateKind::Battery,
+        CandidateKind::WeatherTurn, CandidateKind::Date,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            CandidateKind::Now => "Now",
+            CandidateKind::NextUp => "NextUp",
+            CandidateKind::LeaveBy => "LeaveBy",
+            CandidateKind::Clash => "Clash",
+            CandidateKind::DayBrief => "DayBrief",
+            CandidateKind::Alarm => "Alarm",
+            CandidateKind::Between => "Between",
+            CandidateKind::Related => "Related",
+            CandidateKind::Tomorrow => "Tomorrow",
+            CandidateKind::Battery => "Battery",
+            CandidateKind::AllDay => "AllDay",
+            CandidateKind::WeatherTurn => "WeatherTurn",
+            CandidateKind::Date => "Date",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,17 +436,16 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             if clash_count > 0 {
                 let headline = format!("{} & {} more clash", e.title, clash_count);
                 let line2 = format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""));
-                let score = base_score(CandidateKind::Clash)
-                    * urgency(
-                        t_until,
-                        SCORE_TABLE.urgency_window_min,
-                        SCORE_TABLE.urgency_decay_after_start,
-                    )
-                    * moment_factor
-                    * score_adjustment(e.id, s);
+                let ft = feat(CandidateKind::Clash, urgency(
+                    t_until,
+                    SCORE_TABLE.urgency_window_min,
+                    SCORE_TABLE.urgency_decay_after_start,
+                ), moment_factor, score_adjustment(e.id, s), Some(t_until));
+                let score = ft.score();
                 out.push(Candidate {
                     kind: CandidateKind::Clash,
                     score,
+                    feat: ft,
                     headline,
                     line2: line2.trim().to_string(),
                     tap: Tap::Event(e.id),
@@ -421,14 +471,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             CandidateKind::NextUp
         };
 
-        let score = base_score(kind)
-            * urgency(
+        let ft = feat(kind, urgency(
                 t_until,
                 SCORE_TABLE.urgency_window_min,
                 SCORE_TABLE.urgency_decay_after_start,
-            )
-            * moment_factor
-            * score_adjustment(e.id, s);
+            ), moment_factor, score_adjustment(e.id, s), Some(t_until));
+        let score = ft.score();
 
         match kind {
             CandidateKind::Now => {
@@ -442,6 +490,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 out.push(Candidate {
                     kind,
                     score,
+                    feat: ft,
                     headline: format!("{}'s on, go bang", e.title),
                     line2,
                     tap: Tap::Event(e.id),
@@ -451,6 +500,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 out.push(Candidate {
                     kind,
                     score,
+                    feat: ft,
                     headline: format!("{} now", e.title),
                     line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
                         .trim()
@@ -462,6 +512,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 out.push(Candidate {
                     kind,
                     score,
+                    feat: ft,
                     headline: format!("{} in {} min", e.title, t_until),
                     line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
                         .trim()
@@ -480,6 +531,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 out.push(Candidate {
                     kind,
                     score,
+                    feat: ft,
                     headline: format!("{} in {} min", e.title, t_until),
                     line2: line2.trim().to_string(),
                     tap: Tap::Event(e.id),
@@ -500,10 +552,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         if !is_today_or_tomorrow {
             continue;
         }
-        let score = base_score(CandidateKind::AllDay) * moment_factor * score_adjustment(e.id, s);
+        let ft = feat(CandidateKind::AllDay, 1.0, moment_factor, score_adjustment(e.id, s), None);
+        let score = ft.score();
         out.push(Candidate {
             kind: CandidateKind::AllDay,
             score,
+            feat: ft,
             headline: String::new(),
             line2: format!("All day: {}", e.title),
             tap: Tap::Event(e.id),
@@ -518,7 +572,8 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             .iter()
             .filter(|e| e.all_day && !e.self_status.is_rejected())
             .count();
-        let score = base_score(CandidateKind::DayBrief) * moment_factor;
+        let ft = feat(CandidateKind::DayBrief, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
         let mut headline = format!("{} thangs today", timed_count + all_day_count);
         if let Some(first) = today_timed
             .iter()
@@ -541,6 +596,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         out.push(Candidate {
             kind: CandidateKind::DayBrief,
             score,
+            feat: ft,
             headline,
             line2,
             tap: Tap::Calendar,
@@ -551,10 +607,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     if let Some((at, label)) = &f.alarm {
         let m = f.now.minutes_until(*at);
         if (0..=ALARM_WINDOW_MIN).contains(&m) {
-            let score = base_score(CandidateKind::Alarm) * moment_factor;
+            let ft = feat(CandidateKind::Alarm, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
             out.push(Candidate {
                 kind: CandidateKind::Alarm,
                 score,
+                feat: ft,
                 headline: String::new(),
                 line2: label.clone(),
                 tap: Tap::Alarm,
@@ -564,7 +622,8 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
 
     // --- Battery candidate ---
     if let Some(b) = &f.battery {
-        let score = base_score(CandidateKind::Battery) * moment_factor;
+        let ft = feat(CandidateKind::Battery, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
         if b.charging {
             let mut line2 = format!("Chargin' · {} %", b.percent);
             if let (Some(m), true) = (b.full_in_min, b.percent < 100) {
@@ -576,6 +635,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             out.push(Candidate {
                 kind: CandidateKind::Battery,
                 score,
+                feat: ft,
                 headline: String::new(),
                 line2,
                 tap: Tap::Battery,
@@ -584,6 +644,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             out.push(Candidate {
                 kind: CandidateKind::Battery,
                 score,
+                feat: ft,
                 headline: String::new(),
                 line2: format!("{} %", b.percent),
                 tap: Tap::Battery,
@@ -611,10 +672,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 .unwrap_or(timed[i].start)
                 .minutes_until(timed[i + 1].start);
             if gap >= 45 {
-                let score = base_score(CandidateKind::Between) * moment_factor;
+                let ft = feat(CandidateKind::Between, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
                 out.push(Candidate {
                     kind: CandidateKind::Between,
                     score,
+                    feat: ft,
                     headline: format!("Free till {} — catch that hang", hhmm(timed[i + 1].start)),
                     line2: format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range),
                     tap: Tap::Calendar,
@@ -635,10 +698,12 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         {
             let m = f.now.minutes_until(first_tomorrow.start);
             if m >= 720 && m < 2880 {
-                let score = base_score(CandidateKind::Tomorrow) * moment_factor;
+                let ft = feat(CandidateKind::Tomorrow, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
                 out.push(Candidate {
                     kind: CandidateKind::Tomorrow,
                     score,
+                    feat: ft,
                     headline: "Day's done — no more thangs".into(),
                     line2: format!(
                         "Tomorrow: {} at {}",
@@ -651,18 +716,39 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         }
     }
 
+    // --- Weather turn: rain/snow/storm later today, from a fresh forecast ---
+    if let Some(w) = f.weather.as_ref().filter(|w| w.age_min <= WEATHER_STALE_MIN) {
+        if let Some((h, g)) = w.turn {
+            if (h as i64) > hour {
+                let what = match g { WeatherGlyph::Snow => "Snow", WeatherGlyph::Storm => "Storm", _ => "Rain" };
+                let ft = feat(CandidateKind::WeatherTurn, 1.0, moment_factor, 1.0, None);
+                let score = ft.score();
+                out.push(Candidate {
+                    kind: CandidateKind::WeatherTurn,
+                    score,
+                    feat: ft,
+                    headline: String::new(),
+                    line2: format!("{what} at {}", hour12(h)),
+                    tap: Tap::Weather,
+                });
+            }
+        }
+    }
+
     // --- Date fallback (lowest priority) ---
     let has_candidates = out.iter().any(|c| {
         !matches!(
             c.kind,
-            CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery
+            CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery | CandidateKind::WeatherTurn
         )
     });
     if !has_candidates {
-        let score = base_score(CandidateKind::Date) * moment_factor;
+        let ft = feat(CandidateKind::Date, 1.0, moment_factor, 1.0, None);
+        let score = ft.score();
         out.push(Candidate {
             kind: CandidateKind::Date,
             score,
+            feat: ft,
             headline: f.date.clone(),
             line2: String::new(),
             tap: Tap::Calendar,
@@ -760,6 +846,11 @@ pub struct Lowdown {
 /// then the existing `fit` width rules apply.
 pub fn compose(f: &Facts) -> Lowdown {
     compose_rank(f, &Signals::default())
+}
+
+/// [`compose`] with ranking signals (smart cache, seen penalty, leave-by buffer).
+pub fn compose_with(f: &Facts, signals: &Signals) -> Lowdown {
+    compose_rank(f, signals)
 }
 
 fn compose_rank(f: &Facts, signals: &Signals) -> Lowdown {
@@ -1000,13 +1091,19 @@ pub fn preview_line(g: Option<&Lowdown>) -> String {
     }
 }
 
+/// "5" for 17:00, "12" for noon and midnight: the weather turn's short clock.
+pub fn hour12(h: u8) -> String {
+    let h = h % 12;
+    if h == 0 { "12".into() } else { h.to_string() }
+}
+
 pub fn hhmm(t: Instant) -> String {
     let m = t.secs.div_euclid(60).rem_euclid(1440);
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn at(h: i64, m: i64) -> Instant {
@@ -1014,7 +1111,7 @@ mod tests {
             secs: 20_000 * 86_400 + h * 3600 + m * 60,
         }
     }
-    pub(super) fn base_facts() -> Facts {
+    pub(crate) fn base_facts() -> Facts {
         base()
     }
     fn base() -> Facts {
@@ -1051,6 +1148,7 @@ mod tests {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         };
         let g = compose(&Facts {
             weather: Some(w),
@@ -1075,6 +1173,7 @@ mod tests {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         };
         let g = compose(&Facts {
             weather: Some(w),
@@ -1206,6 +1305,7 @@ mod tests {
             temp: "14°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         });
         let g = compose(&Facts {
             weather: w,
@@ -1239,6 +1339,7 @@ mod tests {
                 temp: "14°".into(),
                 glyph: WeatherGlyph::Cloud,
                 age_min: a,
+                turn: None,
             })
         };
         assert_eq!(
