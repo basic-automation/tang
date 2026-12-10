@@ -135,9 +135,9 @@ fn emboss_shapes(s: f32) -> Vec<gpui_wgpu::emboss::Shape> {
         let [l, t, r, b] = n.rect;
         let (w, h) = (r - l, b - t);
         if n.text.starts_with("Command bar") {
-            return Some(Shape { rect: [f(l + 12.0), f(t + 12.0), f(r - 12.0), f(b - 12.0)], radius: f(22.0), height: f(9.0), finish: Default::default() });
+            return Some(Shape { rect: [f(l + 12.0), f(t + 12.0), f(r - 12.0), f(b - 12.0)], radius: f(22.0), height: f(9.0), finish: Default::default(), corners: [1.0; 4] });
         }
-        ((40.0..=64.0).contains(&w) && (w - h).abs() < 2.0).then(|| Shape { rect: [f(l + 2.0), f(t + 2.0), f(r - 2.0), f(b - 2.0)], radius: f(15.0), height: f(12.0), finish: Default::default() })
+        ((40.0..=64.0).contains(&w) && (w - h).abs() < 2.0).then(|| Shape { rect: [f(l + 2.0), f(t + 2.0), f(r - 2.0), f(b - 2.0)], radius: f(15.0), height: f(12.0), finish: Default::default(), corners: [1.0; 4] })
     }).collect()
 }
 

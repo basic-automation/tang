@@ -150,6 +150,23 @@ pub fn reload() {
 
 /// Corner radius of a `size` icon in the current icon shape (mean of its
 /// four corners), so the raised key follows the icon's outline.
+/// Each corner's effective radius for a `size` icon (TL, TR, BR, BL).
+fn key_corner_radii(size: f32) -> [f32; 4] {
+    let c = tang_ui::icon_shape().corners(size);
+    let eff = |c: &tang_theme::corner_shape::Corner| {
+        if !c.k.is_finite() { 0.0 } else if c.k <= 0.0 { c.radius * 0.5 } else { c.radius / c.k.max(1.0) }
+    };
+    [eff(&c[0]), eff(&c[1]), eff(&c[2]), eff(&c[3])].map(|r| r.clamp(0.0, size * 0.5))
+}
+
+/// (radius, corner shares) for a shape whose corners are the icon's at
+/// `size`, each grown by `pad` (a key's margin, the dock's inset).
+fn key_corners(size: f32, pad: f32, cap: f32) -> (f32, [f32; 4]) {
+    let r = key_corner_radii(size).map(|r| (r + pad).min(cap));
+    let m = r.iter().cloned().fold(0.0f32, f32::max).max(1e-3);
+    (m, r.map(|v| v / m))
+}
+
 fn key_radius(size: f32) -> f32 {
     let c = tang_ui::icon_shape().corners(size);
     // A rounded rect stands in for each corner shape: a squircle's corner
@@ -260,7 +277,7 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
             let [x, y, w, h] = n.rect;
-            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(key_radius(w)), height: 0.0, finish: Finish::Panel });
+            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(key_corners(w, 0.0, w * 0.5).0), height: 0.0, finish: Finish::Panel, corners: key_corners(w, 0.0, w * 0.5).1 });
         }
         // A folder face drawn under an app icon is a hidden preview (the
         // folder-forming drop target), not a folder on the grid.
@@ -281,13 +298,13 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
             // hard shadow at its bottom-right; the icon is the rest.
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
             let (w, h) = (w - sh, h - sh);
-            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_radius(w) + PAD), height: 0.0, finish: Finish::Gloss })
+            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_corners(w, PAD, w * 0.5 + PAD).0), height: 0.0, finish: Finish::Gloss, corners: key_corners(w, PAD, w * 0.5 + PAD).1 })
         } else if n.text.starts_with("Command bar") && w > 200.0 && (40.0..=140.0).contains(&h) {
             // The command bar: glass, not raised.
             // The node keeps the pill's reserved margins (ring, lift, shadow): the body is inside them.
             use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
             let (x0, y0, x1, y1) = (x + RL, y + RA, x + w - RR, y + h - RB);
-            Some(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((y1 - y0) * 0.5), height: 0.0, finish: Finish::Glass })
+            Some(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((y1 - y0) * 0.5), height: 0.0, finish: Finish::Glass, corners: [1.0; 4] })
         } else { None }
     }).collect::<Vec<_>>();
     // The liquid-glass dock: a pill inset like the mock (12 dp sides), radius
@@ -299,17 +316,17 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
         // The same 12 dp margin round the icons on all four sides.
         let (x0, x1) = ib.map_or((x + 12.0, x + w - 12.0), |b| ((b[0] - 12.0).max(x + 4.0), (b[2] + 12.0).min(x + w - 4.0)));
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
-        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((key_radius((y1 - y0) - 24.0) + 12.0).min((y1 - y0) * 0.5)), height: 0.0, finish: Finish::Dock });
+        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).0), height: 0.0, finish: Finish::Dock, corners: key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).1 });
     }
     // An open folder's glass palette: one lobe per icon (centre x, y, radius).
     // Each is an arc band: rect = (centre x, y, radius, half thickness), radius
     // field = mid angle (0 up, clockwise), height = half span (radians).
     // The folder's name chip: a glass pill merged into the palette.
     if let Some([x, y, w, h]) = label {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: if gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock } });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: if gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock }, corners: [1.0; 4] });
     }
     for &[x, y, r, th, mid, half] in lobes {
-        shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe });
+        shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe, corners: [1.0; 4] });
     }
     #[allow(non_snake_case)] let SCALE_FOR_LOG = f(1.0);
     // Log the glass shapes when they change (finding a stray glass plate).
@@ -320,10 +337,10 @@ pub fn update(under: &[Node], over: &[Node], dock: Option<[f32; 4]>, lobes: &[[f
     }
     // The lowdown: a raised paper card (the design), flat on top.
     if let Some([x, y, w, h]) = card {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
     }
     if let Some([x, y, w, h]) = lit {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4] });
     }
     set_shapes(shapes)
 }

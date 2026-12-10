@@ -35,6 +35,23 @@ struct VO { @builtin(position) pos: vec4<f32> };
     return o;
 }
 
+// A shape's rounded rect with its own corner radii (b.w packs each corner's
+// share of b.x as a byte, TL TR BR BL; 0 = all the same).
+fn sd_shape(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>) -> f32 {
+    let c = (a.xy + a.zw) * 0.5;
+    var r = b.x;
+    let bits = bitcast<u32>(b.w);
+    if (bits != 0u) {
+        var sh = 0u;                                   // TL
+        if (p.x >= c.x && p.y < c.y) { sh = 8u; }      // TR
+        if (p.x >= c.x && p.y >= c.y) { sh = 16u; }    // BR
+        if (p.x < c.x && p.y >= c.y) { sh = 24u; }     // BL
+        let q = f32((bits >> sh) & 0x7fu);
+        r = b.x * clamp((q - 1.0) / 126.0, 0.0, 1.0);
+    }
+    return sd_round_rect(p, c, (a.zw - a.xy) * 0.5, r);
+}
+
 fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
     let q = abs(p - c) - hs + vec2(r);
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -66,7 +83,7 @@ fn key_hard(p: vec2<f32>) -> f32 {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; }
-        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+        d = min(d, sd_shape(p, a, b));
     }
     return d;
 }
@@ -79,7 +96,7 @@ fn key_d(p: vec2<f32>) -> f32 {
         if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; } // glass (command bar, dock) isn't raised; cards are
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
-        let di = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
+        let di = sd_shape(p, a, b);
         let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
         // The first key takes its own distance: blending against the 1e9
         // start loses f32 precision (64 px steps) and swelled that key into
@@ -121,7 +138,7 @@ fn dock_d(p: vec2<f32>) -> vec4<f32> {
             }
             continue;
         }
-        let d = sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x);
+        let d = sd_shape(p, a, b);
         if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
     }
     // Pills (dock, folder name) and the palette flow together.
@@ -137,7 +154,7 @@ fn finish_d(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if (b.z < lo || b.z > hi) { continue; }
-        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+        d = min(d, sd_shape(p, a, b));
     }
     return d;
 }
@@ -149,7 +166,7 @@ fn panel_d(p: vec2<f32>) -> f32 {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if (b.z < 4.5 || b.z > 5.5) { continue; }
-        d = min(d, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+        d = min(d, sd_shape(p, a, b));
     }
     return d;
 }
@@ -511,7 +528,7 @@ fn float_d(p: vec2<f32>) -> f32 {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
         if (abs(b.z - 8.0) < 0.5) {
-            pill = min(pill, sd_round_rect(p, (a.xy + a.zw) * 0.5, (a.zw - a.xy) * 0.5, b.x));
+            pill = min(pill, sd_shape(p, a, b));
             continue;
         }
         if (abs(b.z - 4.0) > 0.5) { continue; }

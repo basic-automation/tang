@@ -13,6 +13,8 @@ pub struct Shape {
     pub radius: f32,
     pub height: f32,
     pub finish: Finish,
+    /// Each corner's radius as a share of `radius` (TL, TR, BR, BL); all 1 = uniform.
+    pub corners: [f32; 4],
 }
 
 /// How a raised shape's surface takes the light (the paper itself is satin).
@@ -275,7 +277,7 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 8);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, 0.0]); }
+        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, pack_corners(sh.corners)]); }
         if data.is_empty() { data.resize(8, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
@@ -340,6 +342,14 @@ impl Gpu {
             pass.draw(0..3, 0..1);
         }
     }
+}
+
+/// Four corner shares packed as bytes into an f32's bits (0 = uniform).
+fn pack_corners(c: [f32; 4]) -> f32 {
+    if c.iter().all(|&v| v >= 0.999) { return 0.0 }
+    // 7 bits a corner (1..=127), so the word is never a NaN pattern's worry.
+    let q = |v: f32| ((v.clamp(0.0, 1.0) * 126.0).round() as u32) + 1;
+    f32::from_bits(q(c[0]) | q(c[1]) << 8 | q(c[2]) << 16 | q(c[3]) << 24)
 }
 
 fn bytemuck_f32(v: &[f32]) -> &[u8] {
