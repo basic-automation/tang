@@ -97,7 +97,11 @@ pub struct Forecast {
     pub hours: Vec<Hour>,
     /// Unix seconds (UTC) when fetched.
     pub fetched_at: i64,
+    /// First wet hour later today (local hour, sky) when it's dry now: "Rain at 5".
+    pub turn: Option<(u8, WeatherGlyph)>,
 }
+
+fn wet(g: WeatherGlyph) -> bool { matches!(g, WeatherGlyph::Rain | WeatherGlyph::Snow | WeatherGlyph::Storm) }
 
 /// WMO weather interpretation codes (Open-Meteo `weather_code`).
 pub fn glyph_for(code: u16) -> WeatherGlyph {
@@ -159,7 +163,19 @@ pub fn parse_forecast(json: &str) -> Option<Forecast> {
             Some(Hour { label, temp: *h.temperature_2m.get(i)?, glyph: glyph_for(*h.weather_code.get(i)?) })
         })
         .collect();
+    // Hourly summary (Phase 9): the rest of today only (same date prefix), from the same fetch.
+    let today = c.time.get(..10)?;
+    let turn = if wet(glyph_for(c.weather_code)) { None } else {
+        (start + 1..h.time.len())
+            .take_while(|&i| h.time[i].starts_with(today))
+            .find_map(|i| {
+                let g = glyph_for(*h.weather_code.get(i)?);
+                let hr: u8 = h.time[i].get(11..13)?.parse().ok()?;
+                wet(g).then_some((hr, g))
+            })
+    };
     Some(Forecast {
+        turn,
         temp: c.temperature_2m,
         feels: c.apparent_temperature,
         high: *f.forecast.daily.temperature_2m_max.first()?,
@@ -176,7 +192,7 @@ pub fn deg(t: f64) -> String {
 
 /// The lowdown's inline weather from a cached forecast; `now_utc` in unix s.
 pub fn lowdown_weather(f: &Forecast, now_utc: i64) -> Weather {
-    Weather { temp: deg(f.temp), glyph: glyph_for(f.code), age_min: ((now_utc - f.fetched_at).max(0) / 60) as u32 }
+    Weather { temp: deg(f.temp), glyph: glyph_for(f.code), age_min: ((now_utc - f.fetched_at).max(0) / 60) as u32, turn: f.turn }
 }
 
 /// "Updated 12 min ago".
@@ -239,6 +255,18 @@ mod tests {
         let w = lowdown_weather(&f, 1000 + 4 * 3600);
         assert_eq!((w.temp.as_str(), w.age_min), ("14°", 240));
         assert_eq!(updated(&f, 1000 + 12 * 60), "Rang in 12 min ago");
+    }
+
+    #[test]
+    fn hourly_turn_is_the_first_wet_hour_later_today() {
+        let f = parse_forecast(FILE).unwrap();
+        assert_eq!(f.turn, Some((15, WeatherGlyph::Rain)));
+        assert_eq!(lowdown_weather(&f, 1000).turn, Some((15, WeatherGlyph::Rain)));
+        // Already raining now → no turn.
+        assert_eq!(parse_forecast(&FILE.replace("\"weather_code\": 3}", "\"weather_code\": 61}")).unwrap().turn, None);
+        // Wet only tomorrow → no turn today.
+        let tomorrow = FILE.replace("[3,0,61,61,2,0,0,0]", "[3,0,0,0,0,0,0,61]").replace("2026-11-24T20:00", "2026-11-25T08:00");
+        assert_eq!(parse_forecast(&tomorrow).unwrap().turn, None);
     }
 
     #[test]

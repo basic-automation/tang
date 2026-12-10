@@ -67,6 +67,9 @@ pub struct Weather {
     pub glyph: WeatherGlyph,
     /// Age of the cached value in minutes.
     pub age_min: u32,
+    /// Phase 9 weather turn: the first wet hour later today (local hour 0–23, its sky), when the
+    /// sky now is dry. Drives the WeatherTurn candidate ("Rain at 5").
+    pub turn: Option<(u8, WeatherGlyph)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -713,11 +716,30 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         }
     }
 
+    // --- Weather turn: rain/snow/storm later today, from a fresh forecast ---
+    if let Some(w) = f.weather.as_ref().filter(|w| w.age_min <= WEATHER_STALE_MIN) {
+        if let Some((h, g)) = w.turn {
+            if (h as i64) > hour {
+                let what = match g { WeatherGlyph::Snow => "Snow", WeatherGlyph::Storm => "Storm", _ => "Rain" };
+                let ft = feat(CandidateKind::WeatherTurn, 1.0, moment_factor, 1.0, None);
+                let score = ft.score();
+                out.push(Candidate {
+                    kind: CandidateKind::WeatherTurn,
+                    score,
+                    feat: ft,
+                    headline: String::new(),
+                    line2: format!("{what} at {}", hour12(h)),
+                    tap: Tap::Weather,
+                });
+            }
+        }
+    }
+
     // --- Date fallback (lowest priority) ---
     let has_candidates = out.iter().any(|c| {
         !matches!(
             c.kind,
-            CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery
+            CandidateKind::AllDay | CandidateKind::Alarm | CandidateKind::Battery | CandidateKind::WeatherTurn
         )
     });
     if !has_candidates {
@@ -1069,6 +1091,12 @@ pub fn preview_line(g: Option<&Lowdown>) -> String {
     }
 }
 
+/// "5" for 17:00, "12" for noon and midnight: the weather turn's short clock.
+pub fn hour12(h: u8) -> String {
+    let h = h % 12;
+    if h == 0 { "12".into() } else { h.to_string() }
+}
+
 pub fn hhmm(t: Instant) -> String {
     let m = t.secs.div_euclid(60).rem_euclid(1440);
     format!("{:02}:{:02}", m / 60, m % 60)
@@ -1120,6 +1148,7 @@ pub(crate) mod tests {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         };
         let g = compose(&Facts {
             weather: Some(w),
@@ -1144,6 +1173,7 @@ pub(crate) mod tests {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         };
         let g = compose(&Facts {
             weather: Some(w),
@@ -1275,6 +1305,7 @@ pub(crate) mod tests {
             temp: "14°".into(),
             glyph: WeatherGlyph::Cloud,
             age_min: 0,
+            turn: None,
         });
         let g = compose(&Facts {
             weather: w,
@@ -1308,6 +1339,7 @@ pub(crate) mod tests {
                 temp: "14°".into(),
                 glyph: WeatherGlyph::Cloud,
                 age_min: a,
+                turn: None,
             })
         };
         assert_eq!(

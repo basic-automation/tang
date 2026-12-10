@@ -106,6 +106,7 @@ fn weather(temp: &str, glyph: WeatherGlyph) -> Weather {
         temp: temp.into(),
         glyph,
         age_min: 0,
+        turn: None,
     }
 }
 
@@ -556,4 +557,19 @@ fn sim_bonus_applied_in_rank() {
         nextup.score,
         unbonused.score
     );
+}
+
+#[test]
+fn weather_turn_is_a_detail_on_a_quiet_afternoon() {
+    let mut f = base(13, 0);
+    f.weather = Some(Weather { turn: Some((17, WeatherGlyph::Rain)), ..weather("12°", WeatherGlyph::Cloud) });
+    let r = rank_checked(&f, &Signals::default());
+    let t = r.iter().find(|c| c.kind == CandidateKind::WeatherTurn).expect("turn candidate");
+    assert_eq!(t.line2, "Rain at 5");
+    assert_eq!(t.tap, Tap::Weather);
+    // Past turns and stale forecasts give none.
+    f.weather = Some(Weather { turn: Some((12, WeatherGlyph::Rain)), ..weather("12°", WeatherGlyph::Cloud) });
+    assert!(rank_checked(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::WeatherTurn));
+    f.weather = Some(Weather { turn: Some((17, WeatherGlyph::Rain)), age_min: 999, ..weather("12°", WeatherGlyph::Cloud) });
+    assert!(rank_checked(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::WeatherTurn));
 }
