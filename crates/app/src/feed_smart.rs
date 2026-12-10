@@ -25,9 +25,9 @@ fn mb(b: u64) -> String { format!("{:.0} MB", b as f64 / 1e6) }
 fn feed_dir() -> std::path::PathBuf { br::dir(&actions::files_dir()) }
 
 impl LauncherView {
-    pub(super) fn feed_smart_on(&self) -> bool { self.feed.prefs.smart_topics && smart::installed(&feed_dir()) }
+    pub(crate) fn feed_smart_on(&self) -> bool { self.feed.prefs.smart_topics && smart::installed(&feed_dir()) }
 
-    pub(super) fn feed_smart_open(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn feed_smart_open(&mut self, cx: &mut Context<Self>) {
         self.feed.smart.err = None;
         self.feed.smart.confirm_off = false;
         self.feed.screen = Screen::Smart;

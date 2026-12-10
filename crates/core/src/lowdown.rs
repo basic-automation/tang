@@ -225,6 +225,51 @@ pub struct Signals {
     pub moment_override: Option<f64>,
     /// "Not this thang" mutes for today ([`mute_key`]); muted candidates are dropped.
     pub muted: Vec<MuteKey>,
+    /// Evening look-ahead hour (None: 19).
+    pub evening_hour: Option<i64>,
+}
+
+/// Lowdown settings (ROADMAP Phase 9 › Settings sheet), stored in `layout.toml [lowdown]`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LowdownPrefs {
+    /// "Your day in the lowdown": rank today's whole day; off = Phase 6 (next event only).
+    pub day: bool,
+    /// "Mornin' brief": the day brief ("3 thangs today").
+    pub morning: bool,
+    /// "Evenin' look-ahead": tomorrow's first thang from this hour (0 = off).
+    pub evening_hour: u8,
+    /// "Leave-by buffer" in minutes: 0 / 10 / 15 / 30.
+    pub leave_buffer_min: u8,
+    /// "Smart picks": related reads and the Between pick (needs smart topics).
+    pub smart: bool,
+}
+
+impl Default for LowdownPrefs {
+    fn default() -> Self {
+        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true }
+    }
+}
+
+pub const LEAVE_BUFFERS: [u8; 4] = [0, 10, 15, 30];
+pub const EVENING_HOURS: [u8; 5] = [0, 18, 19, 20, 21];
+
+impl LowdownPrefs {
+    /// Apply the prefs to ranking signals and facts.
+    pub fn apply(&self, f: &mut Facts, s: &mut Signals) {
+        if !self.day {
+            f.day.retain(|e| f.event.as_ref().is_some_and(|n| n.id == e.id));
+        }
+        if !self.morning {
+            s.muted.push(MuteKey::Kind("DayBrief"));
+        }
+        if self.evening_hour == 0 {
+            s.muted.push(MuteKey::Kind("Tomorrow"));
+        } else {
+            s.evening_hour = Some(self.evening_hour as i64);
+        }
+        s.leave_buffer_min = self.leave_buffer_min as i64;
+    }
 }
 
 /// What a "Not this thang" mute matches: every candidate for one event, or one
@@ -713,7 +758,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
 
     // --- Tomorrow candidate (evening: nothing left today) ---
     // --- Tomorrow candidate (evening: nothing left today) ---
-    if today_timed.is_empty() && hour >= 19 && timed_events.len() > 0 {
+    if today_timed.is_empty() && hour >= s.evening_hour.unwrap_or(19) && timed_events.len() > 0 {
         if let Some(first_tomorrow) = f
             .day_events()
             .iter()

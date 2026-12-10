@@ -1,0 +1,74 @@
+# Phase 9 Lowdown settings (desktop): the subpage lists every row; Mornin' brief and
+# Evenin' look-ahead toggle/cycle; Forget mutes brings back a muted Standup.
+# Data dir: scripts/desktop/lowdown-day-fixture.sh DIR, then
+# ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-settings.toml
+[[step]]
+wait = 4000
+shot = "ls-home"
+
+[[step]]
+wait = 500
+expect_text = "Standup in 25 min"
+
+# Mute Standup first (widget ⋮ menu) so Forget mutes has something to forget.
+[[step]]
+long_press = "Standup in 25 min"
+wait = 1000
+
+[[step]]
+tap = "More options"
+wait = 800
+
+[[step]]
+tap = "Not this thang"
+wait = 1200
+expect_no_text = "Standup in 25 min"
+
+[[step]]
+key = "home"
+wait = 1000
+
+[[step]]
+long_press = [205, 420]
+wait = 900
+
+[[step]]
+tap = "Settings"
+wait = 1000
+
+[[step]]
+tap = "The Lowdown, "
+wait = 1000
+a11y_audit = true
+shot = "ls-page"
+expect_text = "Your day in the lowdown"
+
+[[step]]
+wait = 100
+expect_text = "Mornin' brief"
+
+[[step]]
+wait = 100
+expect_text = "Evenin' look-ahead"
+
+[[step]]
+wait = 100
+expect_text = "Leave-by buffer"
+
+[[step]]
+wait = 100
+expect_text = "Smart picks"
+
+[[step]]
+wait = 100
+expect_text = "Forget mutes"
+
+[[step]]
+tap = "Forget mutes"
+wait = 800
+shot = "ls-forgot"
+
+[[step]]
+key = "home"
+wait = 1500
+expect_text = "Standup in 25 min"

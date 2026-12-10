@@ -4388,8 +4388,11 @@ impl LauncherView {
             let files = actions::files_dir();
             let cache = lowdown_smart_resume(&files, &f, self.layout.home.feed);
             tang_feed::lowdown_smart::drop_dupes(&mut f.day, cache.as_ref());
+            let prefs = self.layout.lowdown.clone();
+            let cache = cache.filter(|_| prefs.smart);
             let mut s = tang_feed::lowdown_smart::signals(cache.as_ref(), 0);
             s.muted = lowdown_mutes_today(&files, f.now.secs);
+            prefs.apply(&mut f, &mut s);
             self.lowdown_top = tang_core::lowdown::rank(&f, &s).first().and_then(tang_core::lowdown::mute_key);
             self.lowdown = Some(tang_core::lowdown::compose_with(&f, &s));
             self.lowdown_facts = Some(f);
@@ -7871,6 +7874,49 @@ impl LauncherView {
                 })).into_any_element()));
             }
             TSection::Lowdown => {
+                let lp = self.layout.lowdown.clone();
+                // Each switch/value saves the layout and re-ranks the Lowdown at once.
+                macro_rules! lrow {
+                    ($id:literal, $trail:expr, $f:expr) => {
+                        kids.push((Some($id), self.settings_row(t, $id, desc($id), $trail, ex).on_click(cx.listener(|v, _, _w, cx| {
+                            let f: fn(&mut tang_core::lowdown::LowdownPrefs) = $f;
+                            f(&mut v.layout.lowdown);
+                            v.save_layout(cx);
+                            v.refresh_lowdown();
+                            cx.notify();
+                        })).into_any_element()));
+                    };
+                }
+                lrow!("set-day", SetTrail::Switch(lp.day), |p| p.day = !p.day);
+                lrow!("set-morning", SetTrail::Switch(lp.morning), |p| p.morning = !p.morning);
+                let eve = if lp.evening_hour == 0 { "Off".to_owned() } else { format!("{}:00", lp.evening_hour) };
+                lrow!("set-evening", SetTrail::Value(eve), |p| {
+                    let h = tang_core::lowdown::EVENING_HOURS;
+                    p.evening_hour = h[(h.iter().position(|x| *x == p.evening_hour).unwrap_or(0) + 1) % h.len()];
+                });
+                lrow!("set-leave", SetTrail::Value(format!("{} min", lp.leave_buffer_min)), |p| {
+                    let b = tang_core::lowdown::LEAVE_BUFFERS;
+                    p.leave_buffer_min = b[(b.iter().position(|x| *x == p.leave_buffer_min).unwrap_or(0) + 1) % b.len()];
+                });
+                let smart_ready = self.feed_smart_on();
+                kids.push((Some("set-smartpicks"), self.settings_row(t, "set-smartpicks", desc("set-smartpicks"), if smart_ready { SetTrail::Switch(lp.smart) } else { SetTrail::Chevron }, ex).on_click(cx.listener(move |v, _, _w, cx| {
+                    if smart_ready {
+                        v.layout.lowdown.smart = !v.layout.lowdown.smart;
+                        v.save_layout(cx);
+                        v.refresh_lowdown();
+                    } else {
+                        // Smart topics are off: jump to their sheet.
+                        v.settings_open = false;
+                        v.feed_smart_open(cx);
+                    }
+                    cx.notify();
+                })).into_any_element()));
+                let n = self.lowdown_facts.as_ref().map_or(0, |f| lowdown_mutes_today(&actions::files_dir(), f.now.secs).len());
+                kids.push((Some("set-forget"), self.settings_row(t, "set-forget", desc("set-forget"), SetTrail::Value(if n == 0 { "None".into() } else { format!("{n} hidden") }), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    let _ = std::fs::remove_file(actions::files_dir().join(LOWDOWN_MUTES));
+                    v.refresh_lowdown();
+                    cx.notify();
+                })).into_any_element()));
                 kids.push((Some("set-lowdown"), self.settings_row(t, "set-lowdown", desc("set-lowdown"), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.open_calendars(cx);
@@ -7882,6 +7928,11 @@ impl LauncherView {
                     v.open_weather_sheet();
                     cx.notify();
                 })).into_any_element()));
+                kids.push((Some("set-privacy"), div().id("set-privacy").flex_none().px_4().py_3().flex().flex_col().gap_1()
+                    .children(ex.then(|| self.a11y.mark("set-privacy", tang_core::a11y::Role::View, "Your day stays on this phone — no cloud thang", 0)).flatten())
+                    .child(div().ty(Type::H4).text_color(c(t.text())).child("Your day stays on this phone — no cloud thang"))
+                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc("set-privacy")))
+                    .into_any_element()));
             }
             TSection::System => {
                 let default_home = actions::is_default_home();
