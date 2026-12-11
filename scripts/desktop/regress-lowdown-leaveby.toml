@@ -1,0 +1,7 @@
+# Phase 21 Lowdown regression: event in 10 min with location → LeaveBy rank
+#   scripts/desktop/lowdown-leaveby-fixture.sh DIR
+#   TANG_ANIMATOR_SCALE=0 ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-leaveby.toml
+[[step]]
+wait = 3000
+expect_log = "rank:LeaveBy"
+shot = "leaveby-home"
