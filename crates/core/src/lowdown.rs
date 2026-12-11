@@ -1193,7 +1193,7 @@ pub fn fit(g: &Lowdown, cols: u32, rows: u32) -> Lowdown {
 /// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
 /// text) gives way first, then the date takes its short form.
 pub fn fit_width(g: &Lowdown, cols: u32, rows: u32, avail: f32, char_w: f32) -> Lowdown {
-    fit_room(g, cols, rows, avail, |s| s.chars().count() as f32 * char_w)
+    fit_room(g, cols, rows, avail, 1, |s| s.chars().count() as f32 * char_w)
 }
 
 /// [`fit_width`] with `w` giving the drawn width (dp) of an H2 string —
@@ -1206,9 +1206,23 @@ pub fn fit_measured(
     cols: u32,
     rows: u32,
     avail: f32,
+    w: impl FnMut(&str) -> f32,
+) -> Lowdown {
+    let lines = if rows >= 2 { 2 } else { 1 };
+    fit_measured_lines(g, cols, rows, avail, lines, w)
+}
+
+/// [`fit_measured`] with the headline held to `max_lines` (v1 draws one line at any size;
+/// Lowdown v2 lets it wrap to two from 2 rows).
+pub fn fit_measured_lines(
+    g: &Lowdown,
+    cols: u32,
+    rows: u32,
+    avail: f32,
+    max_lines: u32,
     mut w: impl FnMut(&str) -> f32,
 ) -> Lowdown {
-    fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, |s| {
+    fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, max_lines, |s| {
         w(s).ceil() + FIT_SLACK
     })
 }
@@ -1223,6 +1237,7 @@ fn fit_room(
     cols: u32,
     rows: u32,
     avail: f32,
+    max_lines: u32,
     mut w: impl FnMut(&str) -> f32,
 ) -> Lowdown {
     let mut out = fit(g, cols, rows);
@@ -1242,7 +1257,7 @@ fn fit_room(
     }
     let head = w(&out.headline.text);
     // Lowdown v2: the headline may wrap to two lines from 2 rows tall (one line at 1 row).
-    let lines = if rows >= 2 && !out.is_date { 2.0 } else { 1.0 };
+    let lines = if max_lines >= 2 && !out.is_date { 2.0 } else { 1.0 };
     if let Some(wx) = &out.weather {
         if head > (avail - WEATHER_CHROME - w(&wx.text)) * lines {
             out.weather = None;
@@ -2128,10 +2143,10 @@ mod preview_tests {
         let g = compose(&f);
         let w = |s: &str| s.chars().count() as f32 * 10.0;
         assert_eq!(
-            fit_room(&g, 4, 2, 400.0, w).headline.text,
+            fit_room(&g, 4, 2, 400.0, 1, w).headline.text,
             "Monday, November 30th"
         );
-        assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
+        assert_eq!(fit_room(&g, 4, 2, 150.0, 1, w).headline.text, g.headline.text);
     }
 
 }

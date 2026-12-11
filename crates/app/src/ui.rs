@@ -4501,6 +4501,24 @@ impl LauncherView {
                 Tap::None => None,
             }
         };
+        let glyph_of = |g: G| lead_glyph(g).unwrap_or(popup::Glyph::Calendar);
+        // Legibility on any wallpaper region: a 2 dp halo in the theme's
+        // `bg` around the `text` fill (tang_ui::wall_text_pair).
+        let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
+        // C19 (P5): every lowdown value rolls when it changes (sequenced).
+        let text_el = |id: (&'static str, usize), text: String, ty: Type| {
+            let r = self.roll(80, tkey(id), text);
+            let text = r.text;
+            let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
+            let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
+            // Line-2 chips also slide in from the trailing edge while they roll (Phase 9; the
+            // roll is already end-state under reduce motion, so the slide is too).
+            let slide = if matches!(ty, Type::P) { 16.0 * (1.0 - r.alpha) } else { 0.0 };
+            for (dx, dy) in offsets {
+                el = el.child(div().absolute().w_full().top(px(dy + r.dy)).left(px(dx + slide)).opacity(r.alpha).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
+            }
+            el.child(div().relative().top(px(r.dy)).left(px(slide)).opacity(r.alpha).text_color(c(fill)).child(text))
+        };
         // C18: the lowdown's first appearance fades and rises in (P8).
         let first = self.tog(81, 0, self.lowdown.is_some()).clamp(0.0, 1.0);
         let Some(g) = self.lowdown.as_ref().map(|g| {
@@ -4513,7 +4531,8 @@ impl LauncherView {
             if memo.0 != rem || memo.1.len() > 64 {
                 *memo = (rem, HashMap::new());
             }
-            tang_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+            // v1 draws the headline on one line at every size.
+            tang_core::lowdown::fit_measured_lines(g, cols, rows, slot_w - 20.0, 1, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
@@ -4524,193 +4543,123 @@ impl LauncherView {
         }) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
-        // Lowdown v2 (Figma "Lowdown v2", 85:1732): a raised card with the content in an inset
-        // cup. Line 1 = headline (one line at 1 row, up to two from 2 rows) + weather; then
-        // chips packed into the rows the cells leave (tang_core::lowdown::pack_chips: the
-        // first ends in "…", later ones fit whole or drop — never clipped); from 4×2 the day
-        // bar fills the rest. The card never grows past its cells.
-        const RIDGE: f32 = 4.0; // ridge band round the cup
-        const CUP_PAD: f32 = 10.0;
-        const CHIP_H: f32 = 28.0;
-        const CHIP_GAP: f32 = 8.0;
-        const HEAD_LINE: f32 = 30.0; // H2 at line-height 1.2
-        const ROW_GAP: f32 = 6.0; // between headline, chip rows and the bar
-        const BAR_MIN: f32 = 34.0; // day bar (≥ 14) + its label row
-        const BAR_SLIM: f32 = 12.0; // the bar alone, no labels
-        let inner_w = (slot_w - 2.0 * (RIDGE + CUP_PAD)).max(0.0);
-        let inner_h = (slot_h - 2.0 * (RIDGE + CUP_PAD)).max(0.0);
+        let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
-        // Two lines only from 2 rows and only when the headline really wraps beside the weather.
-        let head_lines: usize = {
-            let ts = cx.text_system().clone();
-            let mut memo = self.lowdown_widths.borrow_mut();
-            let mut wm = |s: &str| *memo.1.entry(s.to_owned()).or_insert_with(|| tang_ui::measure_cx(&ts, s, Type::H2));
-            let wx_w = g.weather.as_ref().map_or(0.0, |w| 20.0 + 4.0 + 8.0 + wm(&w.text));
-            let glyph_w = if h.glyph.and_then(lead_glyph).is_some() { 28.0 } else { 0.0 };
-            if rows >= 2 && !g.is_date && wm(&h.text) + glyph_w > inner_w - wx_w { 2 } else { 1 }
-        };
         use tang_core::a11y::{flag as axf, Role as AxRole};
         let ax_flags = |tappable: bool| if tappable { axf::CLICKABLE | axf::LONG_CLICKABLE } else { axf::LONG_CLICKABLE };
         let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
-        let ink = c(t.text());
-        // Headline: rolls like every value (C19); wraps to two lines only from 2 rows.
-        let r = self.roll(80, tkey(("lowdown-head", 0)), h.text.clone());
-        let head_text = div().id(("lowdown-head", 0usize)).relative().min_w_0().flex_1().ty(Type::H2).line_height(gpui::relative(1.2)).text_color(ink)
-            .top(px(r.dy)).opacity(r.alpha)
-            .when(head_lines == 1, |d| d.overflow_hidden().whitespace_nowrap().text_ellipsis())
-            .when(head_lines == 2, |d| d.line_clamp(2).text_ellipsis())
-            .child(r.text);
-        let mut head = div().id("lowdown-head-hit").relative().flex_1().min_w_0().flex().items_center().gap_2()
-            .children(self.a11y.mark("lowdown/head", ax_role(true), tang_core::a11y::lowdown(&h.text, false), ax_flags(true)))
-            // motion: static (the headline glyph follows the headline kind; the text rolls)
-            .when_some(h.glyph.and_then(lead_glyph), |d, gl| d.child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().child(glyph_px(20.0, gl, ink))))
-            .child(head_text);
+        // The date line is ~40 dp of H2 text: a 4 dp slop each side (pulled back
+        // by negative margins, so nothing moves) gives it a 48 dp hit and node
+        // that stops short of line 2's hit (10a audit, 2026-11-30).
+        let mut head = div().id("lowdown-head-hit").relative().flex().items_center().gap_2().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
+            // Headline glyph rule (Lowdown v2 logic): none for event kinds; calendar / feed otherwise.
+            // motion: static (the glyph follows the headline kind; the text rolls)
+            .when_some(h.glyph.and_then(lead_glyph), |d, gl| d.child(div().size(px(18.0)).flex_none().flex().items_center().justify_center().child(glyph_px(18.0, gl, c(t.text())))))
+            .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
+            .children(self.a11y.mark("lowdown/head", ax_role(true), tang_core::a11y::lowdown(&h.text, false), ax_flags(true)));
         // Phase 9: the brief opens the Day sheet; its rows carry the platform taps.
+        let _ = tap(&h.tap);
         head = head.on_click(cx.listener(|v, _, _w, cx| {
             if v.lowdown_facts.is_some() {
                 v.day_sheet = true;
                 cx.notify();
             }
         }));
-        let mut line1 = div().flex().items_start().gap_2().min_w_0().child(head);
+        line1 = line1.child(head);
         // C19: the weather segment comes and goes in place (P8).
         let wx = self.tog(82, 0, g.weather.is_some()).clamp(0.0, 1.0);
         if let Some(w) = &g.weather {
-            let r = self.roll(80, tkey(("lowdown-weather", 0)), w.text.clone());
-            line1 = line1.child(
-                div().id("lowdown-wx").relative().flex().items_center().gap_1().flex_none().opacity(wx).h(px(HEAD_LINE))
-                    .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
-                    .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().child(glyph_px(20.0, w.glyph.and_then(lead_glyph).unwrap_or(popup::Glyph::Cloud), c(t.accent()))))
-                    .child(div().relative().top(px(r.dy)).opacity(r.alpha).ty(Type::H2).line_height(gpui::relative(1.2)).text_color(ink).whitespace_nowrap().child(r.text))
-                    .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))),
-            );
+            line1 = line1
+                .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
+                .child(
+                    div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx).py(px(5.0)).my(px(-5.0))
+                        .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
+                        .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
+                        .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
+                        .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))),
+                );
         }
-        // Chips: measure each at its full width, then pack into the rows that fit.
-        let strip_on = cols >= 4 && rows >= 2;
-        let after_head = inner_h - HEAD_LINE * head_lines as f32;
-        let rows_in = |room: f32| (((room + ROW_GAP) / (CHIP_H + ROW_GAP)).floor().max(0.0) as usize).min(if strip_on { 2 } else { 1 });
-        let mut chip_rows = rows_in(after_head - ROW_GAP - if strip_on { BAR_MIN + ROW_GAP } else { 0.0 });
-        // Tight 4×2 cells: a chip row beats the hour labels — the bar keeps only its track.
-        let bar_labels = !(strip_on && chip_rows == 0 && rows_in(after_head - ROW_GAP - BAR_SLIM - ROW_GAP) > 0);
-        if !bar_labels {
-            chip_rows = rows_in(after_head - ROW_GAP - BAR_SLIM - ROW_GAP);
-        }
-        let lead_w = |gl: Option<G>| match gl { Some(G::Dot(_)) => 8.0 + 6.0, Some(G::Dots(..)) => 14.0 + 6.0, Some(_) => 16.0 + 6.0, None => 0.0 };
-        let widths: Vec<f32> = {
+        let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
+        // Fit or drop (tang_core::lowdown::pack_chips, one row in v1): the first detail ends in
+        // "…" when it is too long; every later one shows whole or not at all — never cut.
+        let shown: Vec<usize> = {
             let ts = cx.text_system().clone();
             let mut memo = self.lowdown_widths.borrow_mut();
-            g.details.iter().map(|sp| {
-                let k = format!("d\u{1}{}", sp.text);
-                let tw = *memo.1.entry(k).or_insert_with(|| tang_ui::measure_cx(&ts, &sp.text, Type::Details));
-                tw.ceil() + 2.0 + 24.0 + 2.0 + lead_w(sp.glyph)
-            }).collect()
+            let widths: Vec<f32> = g.details.iter().map(|sp| {
+                let tw = *memo.1.entry(format!("p\u{1}{}", sp.text)).or_insert_with(|| tang_ui::measure_cx(&ts, &sp.text, Type::P));
+                tw.ceil() + 2.0 + if sp.glyph.is_some() { 20.0 } else { 0.0 }
+            }).collect();
+            tang_core::lowdown::pack_chips(&widths, (slot_w - 20.0).max(0.0), 1, 16.0).into_iter().map(|(i, _)| i).collect()
         };
-        let packed = tang_core::lowdown::pack_chips(&widths, inner_w, chip_rows, CHIP_GAP);
-        let n_rows = packed.iter().map(|&(_, r)| r + 1).max().unwrap_or(0);
-        let mut chip_lines: Vec<gpui::Div> = (0..n_rows).map(|_| div().flex().items_center().gap(px(CHIP_GAP)).min_w_0()).collect();
-        let first_chip = packed.first().map(|&(i, _)| i);
-        for &(i, row) in &packed {
-            let sp = &g.details[i];
-            let r = self.roll(80, tkey(("lowdown-dt", i)), sp.text.clone());
-            // Chips slide in from the trailing edge while they roll (end state under reduce motion).
-            let slide = 16.0 * (1.0 - r.alpha);
-            let mut chip = div().id(("lowdown-d", i)).relative().left(px(slide)).opacity(r.alpha)
-                .flex().items_center().gap(px(6.0)).h(px(CHIP_H)).px(px(12.0)).rounded(px(16.0)).min_w_0()
-                .when(Some(i) == first_chip, |d| d.flex_shrink(1.0)).when(Some(i) != first_chip, |d| d.flex_none())
-                // Plain pill on main; the v2 branch swaps in the dock's glass.
-                .bg(ca(t.text(), 0x14)).border_1().border_color(ca(t.text(), 0x1f))
-                .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())));
-            // motion: static (a chip's lead follows its text, which rolls)
-            match sp.glyph {
-                Some(G::Dot(col)) => chip = chip.child(div().size(px(8.0)).flex_none().rounded(px(4.0)).bg(col.map(gpui::rgb).unwrap_or(c(t.accent())))),
-                Some(G::Dots(a, b)) => {
-                    // Both calendars' dots, the second ringed in the cup's colour so they read as two.
-                    chip = chip.child(div().relative().w(px(14.0)).h(px(10.0)).flex_none()
-                        .child(div().absolute().left_0().top(px(1.0)).size(px(8.0)).rounded(px(4.0)).bg(a.map(gpui::rgb).unwrap_or(c(t.accent()))))
-                        .child(div().absolute().left(px(4.0)).top_0().size(px(10.0)).rounded(px(5.0)).border_1().border_color(c(t.bg())).bg(b.map(gpui::rgb).unwrap_or(c(t.accent())))));
-                }
-                Some(other) => {
-                    if let Some(pg) = lead_glyph(other) {
-                        chip = chip.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, pg, ink)));
-                    }
-                }
-                None => {}
-            }
-            chip = chip.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(ink).child(r.text));
+        for (i, sp) in g.details.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
+            // A full 48 dp row: the chip's hit area (spec J), text centred in it.
+            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().h(px(48.0))
+                .when(Some(&i) == shown.first(), |d| d.flex_shrink(1.0)).when(Some(&i) != shown.first(), |d| d.flex_none())
+                .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
+                // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
+                .when_some(sp.glyph, |d, gl| {
+                    // The event's calendar colour rolls with the event (sequenced: old fades out, new fades in).
+                    // v1 look: an event detail's calendar glyph wears its calendar's colour; a clash
+                    // adds the other calendar's colour as a small dot on the glyph's corner.
+                    let (main, second) = match gl { G::Dot(a) => (a, None), G::Dots(a, b) => (a, Some(b)), _ => (None, None) };
+                    let (col, a) = match (gl, main) {
+                        (G::Dot(_) | G::Dots(..), m) => {
+                            let r = self.roll(82, i as u64, m.map(|c| format!("{c:06x}")).unwrap_or_default());
+                            (u32::from_str_radix(&r.text, 16).map(gpui::rgb).unwrap_or(c(t.text())), r.alpha)
+                        }
+                        _ => (c(t.text()), 1.0),
+                    };
+                    d.child(div().relative().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col))
+                        // motion: static (the clash dot rides the glyph, which fades with the detail)
+                        .when_some(second, |d, b| d.child(div().absolute().right(px(-3.0)).bottom(px(-2.0)).size(px(8.0)).rounded(px(4.0)).border_1().border_color(c(t.bg())).bg(b.map(gpui::rgb).unwrap_or(c(t.accent()))))))
+                })
+                .child(text_el(("lowdown-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
-                chip = chip.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
+                item = item.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
             }
-            let line = std::mem::replace(&mut chip_lines[row], div());
-            chip_lines[row] = line.child(chip);
+            line2 = line2.child(item);
         }
         // C22: the selection ring fades with the lowdown menu's presence.
         let ring = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
         let on = ring > 0.0;
-        let lv_l2 = self.tog(83, 0, !packed.is_empty()).clamp(0.0, 1.0);
-        // 4×2: the day bar (07:00–22:00) fills what the chips leave. Events are full-height
-        // accent blocks, now is an ink tick across the track, hour labels under it; with no
-        // timed events, faint hour ticks and "Wide open — no timed thangs".
-        // motion: static (the bar is part of the 4×2 size; it fades in with the lowdown via `first`)
-        let strip = strip_on.then(|| self.lowdown_facts.as_ref().map(|f| {
-            let w = inner_w;
+        let lv_l2 = self.tog(83, 0, !g.details.is_empty()).clamp(0.0, 1.0);
+        // 4×2 and up: a strip of today's timed events (07:00–22:00) in theme roles, a tick at now.
+        let strip = (cols >= 4 && rows >= 2).then(|| self.lowdown_facts.as_ref().map(|f| {
+            let w = (slot_w - 20.0).max(0.0);
             let (t0, t1) = (7 * 60, 22 * 60);
             let day0 = f.now.secs.div_euclid(86_400) * 86_400;
             let x = |secs: i64| (((secs - day0) / 60).clamp(t0, t1) - t0) as f32 / (t1 - t0) as f32 * w;
-            let xh = |h: i64| ((h * 60 - t0) as f32 / (t1 - t0) as f32) * w;
-            let timed: Vec<_> = day_sheet_rows(f).into_iter().filter(|e| !e.all_day).collect();
-            let mut bar = div().id("lowdown-strip").relative().flex_1().min_h(px(8.0)).w(px(w)).rounded(px(8.0)).bg(ca(t.text(), 0x1a))
-                .children(self.a11y.mark("lowdown/strip", tang_core::a11y::Role::View, format!("Today's timeline, {} events", timed.len()), 0));
-            if timed.is_empty() {
-                for hr in [9, 12, 15, 18, 21] {
-                    bar = bar.child(div().absolute().top(gpui::relative(0.3)).bottom(gpui::relative(0.3)).w(px(1.0)).left(px(xh(hr))).bg(ca(t.text(), 0x40)));
-                }
-            }
-            for (i, e) in timed.iter().enumerate() {
+            let mut bar = div().id("lowdown-strip").relative().flex_none().w(px(w)).h(px(10.0)).rounded(px(5.0)).bg(ca(t.text(), 0x26))
+                .children(self.a11y.mark("lowdown/strip", tang_core::a11y::Role::View, format!("Today's timeline, {} events", day_sheet_rows(f).iter().filter(|e| !e.all_day).count()), 0));
+            for (i, e) in day_sheet_rows(f).into_iter().filter(|e| !e.all_day).enumerate() {
                 let (a, b) = (x(e.start.secs), x(e.end.map_or(e.start.secs + 1800, |v| v.secs)));
                 if b - a < 1.0 { continue }
-                bar = bar.child(div().id(("lowdown-strip-b", i)).absolute().top_0().bottom_0().left(px(a)).w(px((b - a).max(6.0))).rounded(px(6.0)).bg(c(t.accent())));
+                bar = bar.child(div().id(("lowdown-strip-b", i)).absolute().top_0().h(px(10.0)).left(px(a)).w(px((b - a).max(4.0))).rounded(px(5.0)).bg(c(t.accent())));
             }
-            bar = bar.child(div().absolute().top_0().bottom_0().w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(ink));
-            let under = if !bar_labels {
-                div()
-            } else if timed.is_empty() {
-                div().h(px(16.0)).flex().items_center().ty(Type::Details).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")
-            } else {
-                let mut labels = div().relative().h(px(16.0)).w(px(w));
-                for hr in [9u8, 12, 15, 18, 21] {
-                    labels = labels.child(div().absolute().top_0().left(px(xh(hr as i64) - 28.0)).w(px(56.0)).flex().justify_center()
-                        .ty(Type::Details).text_color(c(t.text_dim())).child(tang_core::clock::hour(hr)));
-                }
-                labels
-            };
-            div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(bar).child(under)
+            bar.child(div().absolute().top(px(-3.0)).h(px(16.0)).w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(c(t.text())))
         })).flatten();
-        let mut chips = div().flex().flex_col().gap(px(ROW_GAP)).min_w_0();
-        for l in chip_lines { chips = chips.child(l); }
-        let cup = div()
-            .flex_1().min_h_0().w_full().rounded(px(20.0)).bg(c(t.bg())).p(px(CUP_PAD))
-            .overflow_hidden().flex().flex_col().gap(px(ROW_GAP))
-            .child(line1)
-            // C19: line 2 grows in / closes (P4), its text fades with it.
-            .when(lv_l2 > 0.0, |d| d.child(chips.opacity(lv_l2)))
-            // Phase 9 4×2: the day bar under the chips (fades in with the lowdown).
-            .children(strip.map(|st| st.opacity(first)));
         div()
             .relative()
             .top(px(8.0 * (1.0 - first)))
             .opacity(first)
             .flex_none()
             .w(px(slot_w))
+            .px(px(10.0))
             .h(px(slot_h))
-            .p(px(RIDGE))
-            .rounded(px(24.0))
-            .bg(c(t.surface()))
-            .shadow_md()
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .when(on, |d| d.border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
+            .justify_center()
+            // The date's hit reaches 5 dp below its text; line 2's 48 dp row starts after it.
+            .gap(px(5.0))
+            .when(on, |d| d.rounded(px(16.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
             .child(press)
-            .child(cup)
+            .child(line1)
+            // C19: line 2 grows in / closes (P4), its text fades with it.
+            // v1: one row holds only the headline (core's fit keeps details for v2's taller cells).
+            .when(lv_l2 > 0.0 && rows >= 2, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
+            // Phase 9 4×2: today's timeline under the lines (fades in with the lowdown).
+            .children(strip.map(|st| st.opacity(first)))
             .into_any_element()
     }
 

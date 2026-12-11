@@ -3,25 +3,21 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
-## 2026-12-11 — Lowdown v2 (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
-1. **Built on main with plain pills.** The dock-glass chips and paper ridge/cup are the
-   v2.0-design branch's materials (not on main). Here the card is a surface-colour ridge
-   round a bg-colour cup, and chips are a light ink tint. The material swap goes on v2.0-design.
-2. **Rows come from the real cells, not 136/272.** Main's cells are ~60 dp a row (labels off),
-   so the layout is budgeted at render time: headline (two lines only from 2 rows, and only
-   when it wraps), chip rows (`pack_chips`: first chip ellipsizes, later ones fit whole or
-   drop), and at 4×2 the day bar takes the rest. On tight 4×2 cells a chip row wins over the
-   hour labels, so the bar keeps only its track. 4×1 shows chips only when a row fits; 2×1
-   stays headline-only.
-3. **Times are formatted in Rust** (`tang_core::clock`, 12-hour by default, "24-hour time" in
+## 2026-12-11 — Lowdown v2 logic in the v1 UI (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
+1. **v1 look on main; v2 visuals on v2.0-design** (user, relayed by Design: "the v2 ui stays in
+   v2"). Main keeps v1's text-on-wallpaper Lowdown. Glass chips, ridge/cup and the tall day bar
+   are Design's work on v2.0-design. The logic lives in tang_core, so v2 reuses it after a rebase.
+2. **Times are formatted in Rust** (`tang_core::clock`, 12-hour by default, "24-hour time" in
    Settings › Home screen). Event ranges come from start/end (`Event::range`); the platform's
-   preformatted `time_range` is no longer shown. The alarm chip reads "Alarm 6:30 AM", and
-   weather hours read "3 PM".
-4. **Headline glyphs**: none for event kinds; Calendar for brief / between / day's done / date;
-   a new Feed glyph for reads. Chips: calendar dot for events (both calendars' dots on a
-   clash, the second ringed), stroke glyph for alarm, battery and weather turn, plain text
-   otherwise. The Between chip names the next event but carries no dot (its tap is the Day
-   sheet, not one event).
+   preformatted `time_range` is no longer shown. The alarm reads "Alarm 6:30 AM", and weather
+   hours read "3 PM".
+3. **Fit or drop** (`pack_chips`): the first detail ends in "…"; later ones show whole or are
+   dropped, never cut. v1 has one detail row, and only from 2 rows. `fit` keeps details at 4×1
+   for v2's taller cells, and v1 hides them there. `fit_measured_lines` caps the headline: v1
+   at one line, v2 at two from 2 rows.
+4. **Glyphs**: no headline glyph for event kinds; Calendar for brief, between, day's done and
+   date; a new Feed glyph for reads. Event details carry their calendar's colour (`Glyph::Dot`).
+   A clash carries both (`Glyph::Dots`); v1 draws the second as a small dot on the calendar glyph.
 5. Copy: "{title} now" replaces "{title}'s on, go bang"; "1 thang today" is singular.
 
 ## 2026-12-10 — Calendar file import (`claude/ics-file-import`)
