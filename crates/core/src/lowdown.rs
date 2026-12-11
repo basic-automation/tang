@@ -1190,8 +1190,8 @@ pub fn fit(g: &Lowdown, cols: u32, rows: u32) -> Lowdown {
 
 /// [`fit`], then by width: `avail` dp of row for line 1, `char_w` dp per
 /// headline character (Righteous H2 averages ~0.6 em). A date headline never
-/// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
-/// text) gives way first, then the date takes its short form.
+/// ellipsizes to "S...": it takes its short form; the weather segment (`WEATHER_CHROME`
+/// dp plus its text) always stays.
 pub fn fit_width(g: &Lowdown, cols: u32, rows: u32, avail: f32, char_w: f32) -> Lowdown {
     fit_room(g, cols, rows, avail, 1, |s| s.chars().count() as f32 * char_w)
 }
@@ -1244,7 +1244,7 @@ fn fit_room(
     // Only the date headline adapts; a Day brief or Between line also taps the calendar but keeps its text.
     // The date adapts to the room: the long form when it fits beside the
     // weather (or alone when there is none), else the usual one. Any other
-    // headline keeps its text; the weather gives way to it first.
+    // headline keeps its text unless it must shorten to sit beside the weather.
     if out.is_date && !g.date_long.is_empty() && cols > 2 {
         let wx = out
             .weather
@@ -1255,16 +1255,41 @@ fn fit_room(
             return out;
         }
     }
-    let head = w(&out.headline.text);
+    // The weather always shows (user, 2026-12-11: "the lowdown should show the weather");
+    // the headline makes room instead: the date takes its short form, a day brief its
+    // shorter wordings, and only then does the UI ellipsize what is left.
+    let wx = out.weather.as_ref().map_or(0.0, |x| WEATHER_CHROME + w(&x.text));
     // Lowdown v2: the headline may wrap to two lines from 2 rows tall (one line at 1 row).
     let lines = if max_lines >= 2 && !out.is_date { 2.0 } else { 1.0 };
-    if let Some(wx) = &out.weather {
-        if head > (avail - WEATHER_CHROME - w(&wx.text)) * lines {
-            out.weather = None;
+    let room = (avail - wx) * lines;
+    if w(&out.headline.text) <= room {
+        return out;
+    }
+    if out.is_date {
+        if !g.date_short.is_empty() {
+            out.headline.text = g.date_short.clone();
+        }
+        return out;
+    }
+    for s in shorter_headlines(&out.headline.text) {
+        let fits = w(&s) <= room;
+        out.headline.text = s;
+        if fits {
+            break;
         }
     }
-    if out.is_date && out.weather.is_none() && head > avail && !g.date_short.is_empty() {
-        out.headline.text = g.date_short.clone();
+    out
+}
+
+/// Shorter wordings of a day-brief headline, longest first, each keeping the first time
+/// whole: "4 thangs today, first at 6:30 AM" → "4 thangs, first at 6:30 AM" → "First at 6:30 AM".
+fn shorter_headlines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((count, time)) = text.split_once(" today, first at ") {
+        out.push(format!("{count}, first at {time}"));
+        out.push(format!("First at {time}"));
+    } else if let Some(count) = text.strip_suffix(" today") {
+        out.push(count.to_string());
     }
     out
 }
@@ -1410,7 +1435,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fit_width_drops_weather_before_cutting_the_date() {
+    fn fit_width_keeps_weather_and_shortens_the_date() {
         let w = Weather {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
@@ -1425,17 +1450,17 @@ pub(crate) mod tests {
         let f = fit_width(&g, 4, 1, 400.0, 14.4);
         assert_eq!(f.headline.text, "Fri, Nov 23");
         assert!(f.weather.is_some());
-        // 4 of 6 columns (~240 dp): the weather gives way, the date is whole.
+        // 4 of 6 columns (~240 dp): the weather stays, the date takes its short form.
         let f = fit_width(&g, 4, 1, 220.0, 14.4);
-        assert_eq!(f.headline.text, "Fri, Nov 23");
-        assert!(f.weather.is_none());
+        assert_eq!(f.headline.text, "Fri 23");
+        assert!(f.weather.is_some());
         // Narrower still: the short date, never an ellipsized long one.
         let f = fit_width(&g, 3, 1, 120.0, 14.4);
         assert_eq!(f.headline.text, "Fri 23");
     }
 
     #[test]
-    fn fit_measured_keeps_weather_whenever_it_truly_fits() {
+    fn fit_measured_keeps_the_long_date_whenever_it_truly_fits() {
         let w = Weather {
             temp: "12°".into(),
             glyph: WeatherGlyph::Cloud,
@@ -1448,20 +1473,21 @@ pub(crate) mod tests {
         });
         // Narrow real glyphs (~10 dp/char, fractional like real advances).
         let m = |s: &str| s.chars().count() as f32 * 10.0 - 0.4;
-        // The 14.4 dp/char estimate would drop it at 220; the measure keeps it.
-        assert!(fit_width(&g, 5, 1, 220.0, 14.4).weather.is_none());
+        // The 14.4 dp/char estimate would shorten the date at 220; the measure keeps it long.
+        assert_eq!(fit_width(&g, 5, 1, 220.0, 14.4).headline.text, "Fri 23");
         let f = fit_measured(&g, 5, 1, 220.0, m);
         assert!(f.weather.is_some());
         assert_eq!(f.headline.text, "Fri, Nov 23");
         // Exact fit: ceil'd widths + slack each, plus chrome and the ring border.
         let need = (110.0 + FIT_SLACK) + WEATHER_CHROME + (30.0 + FIT_SLACK) + 2.0 * RING_BORDER;
-        assert!(fit_measured(&g, 5, 1, need, m).weather.is_some());
-        // 4 dp less (the ring's width): the weather goes, the date stays whole.
+        assert_eq!(fit_measured(&g, 5, 1, need, m).headline.text, "Fri, Nov 23");
+        // 4 dp less (the ring's width): the weather stays, the date goes short.
         let f = fit_measured(&g, 5, 1, need - 4.0, m);
-        assert!(f.weather.is_none());
-        assert_eq!(f.headline.text, "Fri, Nov 23");
+        assert!(f.weather.is_some());
+        assert_eq!(f.headline.text, "Fri 23");
         let f = fit_measured(&g, 5, 1, need - 0.5, m);
-        assert!(f.weather.is_none());
+        assert!(f.weather.is_some());
+        assert_eq!(f.headline.text, "Fri 23");
         // Too narrow for the long date: the short one, never "S...".
         let f = fit_measured(&g, 5, 1, 100.0, m);
         assert_eq!(f.headline.text, "Fri 23");
@@ -1947,9 +1973,21 @@ pub(crate) mod tests {
         let tight = Lowdown { weather: Some(Span { glyph: None, text: "58°".into(), tap: Tap::Weather }), ..g.clone() };
         let w = |s: &str| s.len() as f32 * 10.0;
         let room = w(&g.headline.text) + 20.0;
-        assert!(fit_measured(&tight, 4, 1, room, w).weather.is_none(), "weather gives way to a long brief on one line");
-        assert!(fit_measured(&tight, 4, 2, room, w).weather.is_some(), "two lines at 4×2 leave it room");
+        let one = fit_measured(&tight, 4, 1, room, w);
+        assert!(one.weather.is_some(), "the weather always shows");
+        assert!(w(&one.headline.text) + WEATHER_CHROME + w("58°") <= room, "a long brief shortens: {}", one.headline.text);
+        assert_eq!(fit_measured(&tight, 4, 2, room, w).headline.text, g.headline.text, "two lines at 4×2 keep it whole");
         assert!(g.details.iter().all(|d| !d.text.contains("min")), "{:?}", g.details);
+    }
+
+    #[test]
+    fn day_brief_shortens_but_keeps_the_time_whole() {
+        assert_eq!(
+            shorter_headlines("4 thangs today, first at 6:30 AM"),
+            vec!["4 thangs, first at 6:30 AM".to_string(), "First at 6:30 AM".to_string()]
+        );
+        assert_eq!(shorter_headlines("2 thangs today"), vec!["2 thangs".to_string()]);
+        assert!(shorter_headlines("Standup now").is_empty());
     }
 
     #[test]
@@ -2078,6 +2116,77 @@ pub(crate) mod tests {
         );
         // Facts::next() bridges the same way (Phase 6 compat accessor).
         assert!(f.next().is_some());
+    }
+
+    #[test]
+    fn brief_count_of_three_events_after_5am() {
+        // ROADMAP: "3 events after 05:00 → right brief count" — at 06:00 three
+        // future events outside the 60-min "soon" window produce DayBrief
+        // with "3 thangs today, first at 8:00 AM" (clock default = 12-hour,
+        // #66; re-pinned here when #64's tests were written against 24h).
+        let mut f = base();
+        f.now = at(6, 0);
+        f.day = vec![
+            Event { title: "Morning run".into(), start: at(8, 0), time_range: "08:00 – 09:00".into(), location: None, end: Some(at(9, 0)), id: 1, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+            Event { title: "Standup".into(), start: at(9, 0), time_range: "09:00 – 09:30".into(), location: None, end: Some(at(9, 30)), id: 2, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+            Event { title: "Design review".into(), start: at(10, 0), time_range: "10:00 – 11:00".into(), location: None, end: Some(at(11, 0)), id: 3, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+        ];
+        let c = rank(&f, &Signals::default());
+        assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "expected DayBrief: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        let g = compose(&f);
+        assert!(g.headline.text.contains("3 thangs today"), "headline: {:?}", g.headline.text);
+        assert!(g.headline.text.contains("first at 8:00 AM"), "headline: {:?}", g.headline.text);
+    }
+
+    #[test]
+    fn leave_by_text_includes_time_and_location() {
+        // Event in 10 min with location, leave_buffer_min=10 → LeaveBy.
+        let mut f = base();
+        f.now = at(12, 50);
+        f.day = vec![Event {
+            title: "Lunch meeting".into(),
+            start: at(13, 0),
+            time_range: "13:00 – 14:00".into(),
+            location: Some("Room 3B".into()),
+            id: 1,
+            colour: None,
+            end: Some(at(14, 0)),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }];
+        let s = Signals { leave_buffer_min: 10, ..Default::default() };
+        let c = rank(&f, &s);
+        let lb = c.iter().find(|c| c.kind == CandidateKind::LeaveBy).expect("should have LeaveBy candidate");
+        assert_eq!(lb.headline, "Lunch meeting in 10 min");
+        assert!(lb.line2.contains("Leave by"), "line2: {:?}", lb.line2);
+        assert!(lb.line2.contains("12:50"), "line2: {:?}", lb.line2);
+        assert!(lb.line2.contains("Room 3B"), "line2: {:?}", lb.line2);
+    }
+
+    #[test]
+    fn tomorrow_headline_and_line2_asserted() {
+        // At 20:30 with no today events → "Day's done — no more thangs"
+        // and "Tomorrow: Morning standup at 9:00 AM" (12-hour clock default, #66).
+        let mut f = base();
+        f.now = at(20, 30);
+        let tomorrow_start = Instant { secs: at(9, 0).secs + 86400 };
+        f.day = vec![Event {
+            title: "Morning standup".into(),
+            start: tomorrow_start,
+            time_range: "09:00 – 09:30".into(),
+            location: None,
+            id: 1,
+            colour: None,
+            end: Some(Instant { secs: tomorrow_start.secs + 1800 }),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }];
+        let c = rank(&f, &Signals::default());
+        let tom = c.iter().find(|c| c.kind == CandidateKind::Tomorrow).expect("should have Tomorrow candidate");
+        assert_eq!(tom.headline, "Day's done — no more thangs");
+        assert_eq!(tom.line2, "Tomorrow: Morning standup at 9:00 AM");
     }
 
     #[test]

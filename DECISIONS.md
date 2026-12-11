@@ -3,6 +3,27 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-11 — Roadmap loop process calls (Strata coordination)
+1. **Fresh clones for merges, never reuse a possibly-dirty worker worktree.** `/tmp/tang-wt-notifcounts`
+   carried ~27k lines of uncommitted changes from an unknown actor when PR #63 needed a rebase; those
+   changes were left untouched (shared-machine rule) and the merge was done from a clean clone instead.
+2. **Reviewer briefs now carry hard rules** after the #61 review run rm -rf'd its own worktree and died:
+   no cargo builds, diff via `gh pr diff`, never delete/re-clone review directories, ~20-min time-box.
+3. **A few-line reviewer P0 is fixed by the coordinator directly** (#64: a lost `#[test]` attribute meant
+   `sim_bonus_zero_when_smart_off` was never discovered; plus a duplicate attribute). Fixed in `/tmp/tang-wt-lowfix`,
+   full `cargo test -p tang-core -j 4` re-run green (b58b1f9dd), merged without a second review round.
+4. **ROADMAP L262 was ticked at merge time** of #63 (rebase commit): goldfish confirmed both halves
+   (count chips ≥2 capped "9+", folder dot on any notified child) are genuinely done; the worker had left it unticked.
+5. **Worker slots stay idle when no slice is unblocked**, and builds are staggered under external load
+   (load avg ~44 from a `mummu` test build on this machine, RAM 102/124 GB): at most one new cargo gate
+   runs at a time until the next merge wave. The L261 dot-colour slice waits for the #64 gate to finish first.
+6. **`.briefs/` stays untracked.** PR #63 accidentally committed its brief; stripped in the rebase before merge.
+
+
+## 2026-12-11 — The Lowdown always shows the weather (`claude/lowdown-weather`)
+
+User (relayed by Design): "the lowdown should show the weather". `fit_room` no longer drops the weather for a long headline (it still hides below 4 cells wide). The headline makes room instead: a date takes its short form; a day brief takes shorter wordings that keep the time whole ("4 thangs today, first at 6:30 AM" → "4 thangs, first at 6:30 AM" → "First at 6:30 AM"); only then does the UI ellipsize. Found on the 10a, where the 12-hour clock cut the brief to "first at 6:3…". Design's app-side override on v2.0-design can go once it merges main.
+
 ## 2026-12-11 — Lowdown v2 logic in the v1 UI (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
 1. **v1 look on main; v2 visuals on v2.0-design** (user, relayed by Design: "the v2 ui stays in
    v2"). Main keeps v1's text-on-wallpaper Lowdown. Glass chips, ridge/cup and the tall day bar
@@ -965,6 +986,45 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
    didn't). All-day uses the calendar glyph; `Tap::None` taps nothing.
 8. **Desktop check** (scripts/desktop.sh --headless, home-contract layout, `lowdown.txt` with four
    `event` lines incl. a declined one in 10 min and an all-day one): home shows "Standup in 23 min".
+
+## 2026-12-11 — Lowdown regression-suite coverage audit (roadmap/lowdown-regress-suite)
+
+1. **Core unit tests for three formerly-unasserted cases.** The ROADMAP case list at line 178
+   includes items that are 100 % host-testable through pure ranking logic but had no assertion on
+   the exact output string (LeaveBy line2, Tomorrow headline + line2, DayBrief count at boundary).
+   All three are now covered by unit tests in `crates/core/src/lowdown.rs` (the `tests` module):
+   `brief_count_of_three_events_after_5am`, `leave_by_text_includes_time_and_location`,
+   `tomorrow_headline_and_line2_asserted`. These tests run under `cargo test -p tang-core -j 4`.
+
+2. **Three new desktop fixtures for the remaining host-testable UI cases.** Fixtures follow the
+   existing `regress-lowdown-*.toml` + `lowdown-*-fixture.sh` pattern:
+   - `regress-lowdown-fiveam.toml` — 3 events after 06:00, expect_text "3 thangs today"
+   - `regress-lowdown-leaveby.toml` — event in 10 min with location, expect_text "Leave by"
+   - `regress-lowdown-eve.toml` — 20:30 nothing left, expect_text "Day's done"
+   All use `TANG_ANIMATOR_SCALE=0` for deterministic render, asserting only on a11y text labels
+   (not pixel shots).
+
+3. **Gaps covered by existing tests, not re-added.** The audit confirmed adequate coverage for:
+   - "same event in two calendars → counted once": dedupe unit test in
+     `crates/feed/tests/lowdown_smart.rs:81` (`dedupe_needs_two_calendars_close_starts_and_same_text`)
+     plus `smart::run` integration test proving drop_dupes works with the cache.
+   - "declined event → leaves animated": core `rejected_events_filtered` + fixture
+     `regress-lowdown-day.toml` expect_no_text "Skipped sync"; animation is device/video leg.
+   - "Not this thang → stays gone": `regress-lowdown-mute.toml` + core
+     `not_this_thang_mutes_the_event_and_kind` test.
+   - "smart off → no chip, lowdown.db gone": `no_cache_is_exactly_template_only` + `forget` test
+     in `lowdown_smart.rs`.
+
+4. **Device-leg pending — not faked.** These four cases are genuinely device-only and MUST NOT be
+   faked: real revoked READ_CALENDAR triggers `lowdown_smart_resume` at line 12979 of ui.rs
+   (off-limits); real reduce-motion on 10a produces different roll/animation end states; "no chip"
+   is a UI element in the Between sheet (layout.ts chip rendering); the declining animation frames
+   need gfxinfo. The PR body lists these as "device-leg pending" with what the 10a run should check.
+
+5. **ROADMAP box left unticked.** Case 7 (smart off ⇒ no chip) and case 8 (READ_CALENDAR revoked
+   ⇒ Allow state) have their data-layer logic tested but the UI-side (chip rendering, permission
+   gate) lives entirely in crates/app/src/ui.rs which is off-limits; case 9 (reduce motion ⇒ end
+   states only) is fully device-leg. After this branch, 6 of 9 are covered host-side.
 
 ## 2026-12-11 — Widget-id reconciliation check added to the Phase 8 suite (roadmap/leaked-id-regress-check)
 

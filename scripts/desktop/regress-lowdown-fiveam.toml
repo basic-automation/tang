@@ -1,0 +1,7 @@
+# Phase 21 Lowdown regression: 3 events after 06:00 → DayBrief rank
+#   scripts/desktop/lowdown-fiveam-fixture.sh DIR
+#   TANG_ANIMATOR_SCALE=0 ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-fiveam.toml
+[[step]]
+wait = 3000
+expect_log = "rank:DayBrief:50.0"
+shot = "fiveam-home"

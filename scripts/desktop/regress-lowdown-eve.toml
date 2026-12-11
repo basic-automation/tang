@@ -1,0 +1,7 @@
+# Phase 21 Lowdown regression: at 20:30 nothing left → Tomorrow rank
+#   scripts/desktop/lowdown-eve-fixture.sh DIR
+#   TANG_ANIMATOR_SCALE=0 ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-eve.toml
+[[step]]
+wait = 3000
+expect_log = "rank:Tomorrow"
+shot = "eve-home"
