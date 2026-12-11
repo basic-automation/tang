@@ -94,14 +94,17 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
 // In section: a ramp up from a flat foot, getting steeper, to a ridge at the
 // key's edge (the point), then a cup dipping ~30% toward the centre, flat at
 // the bottom, and back up to the ridge on the far side.
-fn height(p: vec2<f32>) -> f32 {
+fn height(p: vec2<f32>) -> f32 { return height_r(p, 1.5); }
+// The print's bend reaches further out (~24 dp) than the light and shadow (~12 dp).
+fn bend(p: vec2<f32>) -> f32 { return height_r(p, 3.0); }
+fn height_r(p: vec2<f32>, spread: f32) -> f32 {
     // The same merged outline as the shadows and cup (key_d's smooth union),
     // so the warp bends where they do: a ~6 dp shoulder up to the rim, then
     // the cup dipping 30% within the rim band and flat across the middle.
     let d = key_d(p);
     if (d > 5.0e4) { return 0.0; }
     if (d > 0.0) {
-        let m = clamp(1.0 - d / (u.shadow * 3.0), 0.0, 1.0); // ~24 dp of bend round every raised item
+        let m = clamp(1.0 - d / (u.shadow * spread), 0.0, 1.0);
         return m * m * (3.0 - 2.0 * m);
     }
     // A flat ridge (~3 dp, the design) before the cup starts dipping.
@@ -368,7 +371,9 @@ fn fs_body(v: VO) -> vec4<f32> {
     let g = vec2(height(p + vec2(e, 0.0)) - height(p - vec2(e, 0.0)),
                  height(p + vec2(0.0, e)) - height(p - vec2(0.0, e))) / (2.0 * e);
     // The print stretches over the slope: read it from further in on the way up.
-    var col = wall_at(p + g * u.refract);
+    let gb = vec2(bend(p + vec2(e, 0.0)) - bend(p - vec2(e, 0.0)),
+                  bend(p + vec2(0.0, e)) - bend(p - vec2(0.0, e))) / (2.0 * e);
+    var col = wall_at(p + gb * u.refract);
     // Slopes lit by the room light, as the phone is held.
     let n = normalize(vec3(-g.x, -g.y, 0.55));
     let l = key_light();
