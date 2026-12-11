@@ -542,7 +542,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 .count();
             if clash_count > 0 {
                 let headline = format!("{} & {} more clash", e.title, clash_count);
-                let line2 = format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""));
+                let line2 = format!("{} · {}", e.range(), e.location.as_deref().unwrap_or(""));
                 let ft = feat(CandidateKind::Clash, urgency(
                     t_until,
                     SCORE_TABLE.urgency_window_min,
@@ -592,13 +592,13 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     .filter(|o| o.id != e.id && f.now.minutes_until(o.start) > 0)
                     .min_by_key(|o| f.now.minutes_until(o.start));
                 let line2 = next
-                    .map(|n| format!("then {} at {}", n.title, n.time_range))
+                    .map(|n| format!("then {} at {}", n.title, n.range()))
                     .unwrap_or_else(|| String::new());
                 out.push(Candidate {
                     kind,
                     score,
                     feat: ft,
-                    headline: format!("{}'s on, go bang", e.title),
+                    headline: format!("{} now", e.title),
                     line2,
                     tap: Tap::Event(e.id),
                 });
@@ -609,7 +609,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: format!("{} now", e.title),
-                    line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
+                    line2: format!("{} · {}", e.range(), e.location.as_deref().unwrap_or(""))
                         .trim()
                         .to_string(),
                     tap: Tap::Event(e.id),
@@ -621,7 +621,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: format!("{} in {} min", e.title, t_until),
-                    line2: format!("{} · {}", e.time_range, e.location.as_deref().unwrap_or(""))
+                    line2: format!("{} · {}", e.range(), e.location.as_deref().unwrap_or(""))
                         .trim()
                         .to_string(),
                     tap: Tap::Event(e.id),
@@ -681,7 +681,9 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
             .count();
         let ft = feat(CandidateKind::DayBrief, 1.0, moment_factor, 1.0, None);
         let score = ft.score();
-        let mut headline = format!("{} thangs today", timed_count + all_day_count);
+        let n_today = timed_count + all_day_count;
+        let things = if n_today == 1 { "thang" } else { "thangs" };
+        let mut headline = format!("{n_today} {things} today");
         if let Some(first) = today_timed
             .iter()
             .filter(|e| f.now.minutes_until(e.start) < 1440)
@@ -689,11 +691,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         {
             let m = f.now.minutes_until(first.start);
             if m > 0 {
-                headline = format!(
-                    "{} thangs today, first at {}",
-                    timed_count + all_day_count,
-                    hhmm(first.start)
-                );
+                headline = format!("{n_today} {things} today, first at {}", hhmm(first.start));
             }
         }
         let mut line2 = String::new();
@@ -722,7 +720,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                 score,
                 feat: ft,
                 headline: String::new(),
-                line2: label.clone(),
+                line2: alarm_text(*at, label),
                 tap: Tap::Alarm,
             });
         }
@@ -787,7 +785,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: format!("Free till {} — catch that hang", hhmm(timed[i + 1].start)),
-                    line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", timed[i + 1].title, timed[i + 1].time_range) },
+                    line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", timed[i + 1].title, timed[i + 1].range()) },
                     tap: if s.between_pick { Tap::Reads(0) } else { Tap::Calendar },
                 });
                 break;
@@ -802,7 +800,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
     {
         let ft = feat(CandidateKind::Related, 1.0, moment_factor, 1.0, None);
         let h = e.start.secs.div_euclid(3600).rem_euclid(24) as u8;
-        let when = format!("{}{}", hour12(h), if h < 12 { "am" } else { "pm" });
+        let when = crate::clock::hour(h);
         out.push(Candidate {
             kind: CandidateKind::Related,
             score: ft.score(),
@@ -853,7 +851,7 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
                     score,
                     feat: ft,
                     headline: String::new(),
-                    line2: format!("{what} at {}", hour12(h)),
+                    line2: format!("{what} at {}", crate::clock::hour(h)),
                     tap: Tap::Weather,
                 });
             }
@@ -957,6 +955,12 @@ pub enum Glyph {
     Battery,
     Weather(WeatherGlyph),
     AllDay,
+    /// Feed / reads (headline of a Related winner).
+    Feed,
+    /// An event chip's calendar dot (None: the theme accent).
+    Dot(Option<u32>),
+    /// A clash chip: both calendars' dots, overlapping.
+    Dots(Option<u32>, Option<u32>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1017,12 +1021,12 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
     let is_date = !matches!(top, Some(c) if !c.headline.is_empty() && c.kind != CandidateKind::Date);
     let headline = match top {
         Some(c) if !c.headline.is_empty() => Span {
-            glyph: glyph_for(&c.kind),
+            glyph: headline_glyph(&c.kind),
             text: c.headline.clone(),
             tap: c.tap.clone(),
         },
         _ => Span {
-            glyph: None,
+            glyph: Some(Glyph::Calendar),
             text: f.date.clone(),
             tap: Tap::Calendar,
         },
@@ -1047,7 +1051,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
     if let Some(c) = top {
         if !c.line2.is_empty() {
             details.push(Span {
-                glyph: glyph_for(&c.kind),
+                glyph: chip_glyph(f, c),
                 text: c.line2.clone(),
                 tap: c.tap.clone(),
             });
@@ -1058,7 +1062,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
     if let Some(c) = line2 {
         if !c.line2.is_empty() && !details.iter().any(|d| d.text == c.line2) {
             details.push(Span {
-                glyph: glyph_for(&c.kind),
+                glyph: chip_glyph(f, c),
                 text: c.line2.clone(),
                 tap: c.tap.clone(),
             });
@@ -1075,7 +1079,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
             {
                 details.push(Span {
                     glyph: Some(Glyph::Alarm),
-                    text: s.clone(),
+                    text: alarm_text(*at, s),
                     tap: Tap::Alarm,
                 });
             }
@@ -1120,6 +1124,37 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
     }
 }
 
+/// Lowdown v2 headline glyph: none for event kinds (the chip carries the calendar dot);
+/// Calendar for the day-shaped headlines, Feed for reads.
+fn headline_glyph(kind: &CandidateKind) -> Option<Glyph> {
+    match kind {
+        CandidateKind::DayBrief | CandidateKind::Between | CandidateKind::Tomorrow | CandidateKind::Date => Some(Glyph::Calendar),
+        CandidateKind::Related => Some(Glyph::Feed),
+        _ => None,
+    }
+}
+
+/// Lowdown v2 chip lead: an event chip gets its calendar dot (a clash gets both
+/// calendars'), a fact chip its glyph, anything else is plain text.
+fn chip_glyph(f: &Facts, c: &Candidate) -> Option<Glyph> {
+    let ev = |id: i64| f.day_events().iter().find(|e| e.id == id);
+    match (&c.kind, &c.tap) {
+        (CandidateKind::AllDay, _) => None,
+        (CandidateKind::Clash, Tap::Event(id)) => {
+            let e = ev(*id)?;
+            let end = e.end.map_or(e.start.secs + 1800, |x| x.secs);
+            let other = f.day_events().iter().find(|o| {
+                o.id != e.id && !o.all_day && !o.self_status.is_rejected()
+                    && o.start.secs < end && o.end.map_or(o.start.secs + 1800, |x| x.secs) > e.start.secs
+            });
+            Some(match other { Some(o) => Glyph::Dots(e.colour, o.colour), None => Glyph::Dot(e.colour) })
+        }
+        (_, Tap::Event(id)) => Some(Glyph::Dot(ev(*id).and_then(|e| e.colour))),
+        (CandidateKind::WeatherTurn, _) => f.weather.as_ref().and_then(|w| w.turn).map(|(_, g)| Glyph::Weather(g)),
+        _ => glyph_for(&c.kind),
+    }
+}
+
 fn glyph_for(kind: &CandidateKind) -> Option<Glyph> {
     match kind {
         CandidateKind::NextUp
@@ -1139,7 +1174,9 @@ fn glyph_for(kind: &CandidateKind) -> Option<Glyph> {
 /// 2 cells wide, a date headline shortens. Two or more rows add the quiet line.
 pub fn fit(g: &Lowdown, cols: u32, rows: u32) -> Lowdown {
     let mut out = g.clone();
-    if rows < 2 {
+    // Lowdown v2: from 4 cells wide, line 2 (chips) shows at one row too; the UI packs
+    // them into whatever chip rows the cells leave (`pack_chips`). 2×1 stays headline-only.
+    if rows < 2 && cols < 4 {
         out.details.clear();
     }
     if cols < 4 {
@@ -1204,13 +1241,40 @@ fn fit_room(
         }
     }
     let head = w(&out.headline.text);
+    // Lowdown v2: the headline may wrap to two lines from 2 rows tall (one line at 1 row).
+    let lines = if rows >= 2 && !out.is_date { 2.0 } else { 1.0 };
     if let Some(wx) = &out.weather {
-        if head + WEATHER_CHROME + w(&wx.text) > avail {
+        if head > (avail - WEATHER_CHROME - w(&wx.text)) * lines {
             out.weather = None;
         }
     }
     if out.is_date && out.weather.is_none() && head > avail && !g.date_short.is_empty() {
         out.headline.text = g.date_short.clone();
+    }
+    out
+}
+
+/// Lowdown v2 chip packing: which line-2 chips show, and on which row. `widths` are the
+/// chips' full drawn widths (dp), `avail` the row width, `rows` the chip rows that fit in
+/// the widget's cells (never more). The first chip always shows, ellipsized when it is
+/// wider than a row; every later chip fits whole (on the current row, else the next one
+/// while rows remain) or is dropped — never clipped. Returns `(chip index, row)` in order.
+pub fn pack_chips(widths: &[f32], avail: f32, rows: usize, gap: f32) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    if rows == 0 || widths.is_empty() {
+        return out;
+    }
+    let (mut row, mut x) = (0usize, widths[0].min(avail));
+    out.push((0, 0));
+    for (i, &w) in widths.iter().enumerate().skip(1) {
+        if x + gap + w <= avail {
+            x += gap + w;
+            out.push((i, row));
+        } else if row + 1 < rows && w <= avail {
+            row += 1;
+            x = w;
+            out.push((i, row));
+        }
     }
     out
 }
@@ -1253,14 +1317,46 @@ pub fn hour12(h: u8) -> String {
     if h == 0 { "12".into() } else { h.to_string() }
 }
 
+/// A local time in the app's clock format ("9:30 AM" / "09:30", [`crate::clock`]).
 pub fn hhmm(t: Instant) -> String {
-    let m = t.secs.div_euclid(60).rem_euclid(1440);
-    format!("{:02}:{:02}", m / 60, m % 60)
+    crate::clock::time(t.secs)
+}
+
+/// The alarm chip: "Alarm 6:30 AM" in the app's clock format (the platform's label is
+/// only a fallback when it has no time).
+pub fn alarm_text(at: Instant, label: &str) -> String {
+    if at.secs == 0 && !label.is_empty() { return label.to_string() }
+    format!("Alarm {}", hhmm(at))
+}
+
+impl Event {
+    /// "9:30 – 9:45 AM" from start/end in the app's clock format; "All day" for all-day
+    /// events. A missing end shows the start alone.
+    pub fn range(&self) -> String {
+        if self.all_day { return "All day".into() }
+        match self.end {
+            Some(e) => crate::clock::range(self.start.secs, e.secs),
+            None => crate::clock::time(self.start.secs),
+        }
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn chips_fit_whole_or_drop() {
+        // One row: the first chip always shows; a later one that would be cut is dropped,
+        // but a smaller one after it still fits.
+        assert_eq!(pack_chips(&[100.0, 120.0, 40.0], 200.0, 1, 8.0), vec![(0, 0), (2, 0)]);
+        // An over-wide first chip shows (ellipsized), alone on its row.
+        assert_eq!(pack_chips(&[300.0, 50.0], 200.0, 1, 8.0), vec![(0, 0)]);
+        // Two rows: the overflow wraps once, then drops.
+        assert_eq!(pack_chips(&[150.0, 150.0, 150.0], 200.0, 2, 8.0), vec![(0, 0), (1, 1)]);
+        assert_eq!(pack_chips(&[80.0, 80.0, 150.0, 30.0], 200.0, 2, 8.0), vec![(0, 0), (1, 0), (2, 1), (3, 1)]);
+        assert!(pack_chips(&[80.0], 200.0, 0, 8.0).is_empty());
+    }
 
     fn at(h: i64, m: i64) -> Instant {
         Instant {
@@ -1385,7 +1481,7 @@ pub(crate) mod tests {
         });
         assert_eq!(g.headline.text, "Standup in 25 min");
         assert_eq!(g.headline.tap, Tap::Event(7));
-        assert_eq!(g.details[0].text, "13:00 – 13:30 · Room 3");
+        assert_eq!(g.details[0].text, "1:00 – 1:30 PM · Room 3");
     }
 
     #[test]
@@ -1397,7 +1493,7 @@ pub(crate) mod tests {
             ..base()
         });
         // Phase 9: far events now show DayBrief instead of date
-        assert_eq!(g.headline.text, "1 thangs today, first at 14:00");
+        assert_eq!(g.headline.text, "1 thang today, first at 2:00 PM");
         assert_eq!(g.headline.tap, Tap::Calendar);
     }
 
@@ -1407,7 +1503,7 @@ pub(crate) mod tests {
             alarm: Some((at(23, 0), "23:00".into())),
             ..base()
         });
-        assert_eq!(g.details[0].text, "23:00");
+        assert_eq!(g.details[0].text, "Alarm 11:00 PM");
         let g = compose(&Facts {
             alarm: Some((
                 Instant {
@@ -1451,7 +1547,7 @@ pub(crate) mod tests {
             })
             .details[0]
                 .text,
-            "Chargin' · 64 % · full by 15:10"
+            "Chargin' · 64 % · full by 3:10 PM"
         );
     }
 
@@ -1473,8 +1569,9 @@ pub(crate) mod tests {
             ..base()
         });
         let f = fit(&g, 4, 1);
-        assert!(f.weather.is_some() && f.details.is_empty() && f.headline.text == "Fri, Nov 23");
+        assert!(f.weather.is_some() && f.details.len() == 1 && f.headline.text == "Fri, Nov 23");
         let f = fit(&g, 3, 1);
+        assert!(fit(&g, 2, 1).details.is_empty(), "2×1 stays headline-only");
         assert!(f.weather.is_none() && f.headline.text == "Fri, Nov 23");
         assert_eq!(fit(&g, 2, 1).headline.text, "Fri 23");
         assert_eq!(fit(&g, 4, 2).details.len(), 1);
@@ -1800,7 +1897,7 @@ pub(crate) mod tests {
         let s = Signals { related: vec![(id, 2)], ..Signals::default() };
         let c = rank(&f, &s);
         let r = c.iter().find(|c| c.kind == CandidateKind::Related).expect("related candidate");
-        assert_eq!(r.headline, "2 reads for your 1pm");
+        assert_eq!(r.headline, "2 reads for your 1 PM");
         assert_eq!(r.tap, Tap::Reads(id));
         assert!(rank(&f, &Signals::default()).iter().all(|c| c.kind != CandidateKind::Related), "smart off → none");
     }
@@ -1835,7 +1932,8 @@ pub(crate) mod tests {
         let tight = Lowdown { weather: Some(Span { glyph: None, text: "58°".into(), tap: Tap::Weather }), ..g.clone() };
         let w = |s: &str| s.len() as f32 * 10.0;
         let room = w(&g.headline.text) + 20.0;
-        assert!(fit_measured(&tight, 4, 2, room, w).weather.is_none(), "weather gives way to a long brief");
+        assert!(fit_measured(&tight, 4, 1, room, w).weather.is_none(), "weather gives way to a long brief on one line");
+        assert!(fit_measured(&tight, 4, 2, room, w).weather.is_some(), "two lines at 4×2 leave it room");
         assert!(g.details.iter().all(|d| !d.text.contains("min")), "{:?}", g.details);
     }
 

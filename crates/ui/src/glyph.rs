@@ -83,6 +83,8 @@ pub enum Glyph {
     Warning,
     /// Search: a lens with a handle.
     Search,
+    /// A page of lines: the Feed / reads (Lowdown v2 headline).
+    Feed,
 }
 
 /// Bolt tab glyph moment: translation (grid units) at `bump`.
@@ -447,6 +449,12 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     let mut d = PathBuilder::fill();
                     ring(&mut d, 12., 17., 1.2);
                     paths.push(d);
+                }
+                Glyph::Feed => {
+                    let mut l = PathBuilder::stroke(w);
+                    l.move_to(p(5., 4.)); l.line_to(p(19., 4.)); l.line_to(p(19., 20.)); l.line_to(p(5., 20.)); l.close();
+                    for y in [9., 12.5, 16.] { l.move_to(p(8.5, y)); l.line_to(p(15.5, y)); }
+                    paths.push(l);
                 }
                 Glyph::Search => {
                     let mut l = PathBuilder::stroke(w);

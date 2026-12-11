@@ -3,6 +3,27 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-11 — Lowdown v2 (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
+1. **Built on main with plain pills.** The dock-glass chips and paper ridge/cup are the
+   v2.0-design branch's materials (not on main). Here the card is a surface-colour ridge
+   round a bg-colour cup, and chips are a light ink tint. The material swap goes on v2.0-design.
+2. **Rows come from the real cells, not 136/272.** Main's cells are ~60 dp a row (labels off),
+   so the layout is budgeted at render time: headline (two lines only from 2 rows, and only
+   when it wraps), chip rows (`pack_chips`: first chip ellipsizes, later ones fit whole or
+   drop), and at 4×2 the day bar takes the rest. On tight 4×2 cells a chip row wins over the
+   hour labels, so the bar keeps only its track. 4×1 shows chips only when a row fits; 2×1
+   stays headline-only.
+3. **Times are formatted in Rust** (`tang_core::clock`, 12-hour by default, "24-hour time" in
+   Settings › Home screen). Event ranges come from start/end (`Event::range`); the platform's
+   preformatted `time_range` is no longer shown. The alarm chip reads "Alarm 6:30 AM", and
+   weather hours read "3 PM".
+4. **Headline glyphs**: none for event kinds; Calendar for brief / between / day's done / date;
+   a new Feed glyph for reads. Chips: calendar dot for events (both calendars' dots on a
+   clash, the second ringed), stroke glyph for alarm, battery and weather turn, plain text
+   otherwise. The Between chip names the next event but carries no dot (its tap is the Day
+   sheet, not one event).
+5. Copy: "{title} now" replaces "{title}'s on, go bang"; "1 thang today" is singular.
+
 ## 2026-12-10 — Calendar file import (`claude/ics-file-import`)
 
 1. **Snapshot, not a subscription.** An imported `.ics` is copied once and never refreshed:

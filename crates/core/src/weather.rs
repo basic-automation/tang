@@ -80,7 +80,7 @@ pub fn parse_places(json: &str) -> Vec<Place> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hour {
-    /// "Now" or "15:00".
+    /// "Right now", or the hour in the app's clock format ("3 PM" / "15:00").
     pub label: String,
     pub temp: f64,
     pub glyph: WeatherGlyph,
@@ -159,7 +159,7 @@ pub fn parse_forecast(json: &str) -> Option<Forecast> {
             if i == start {
                 return Some(Hour { label: "Right now".to_string(), temp: c.temperature_2m, glyph: glyph_for(c.weather_code) });
             }
-            let label = h.time[i].get(11..16)?.to_string();
+            let label = crate::clock::hour(h.time[i].get(11..13)?.parse().ok()?);
             Some(Hour { label, temp: *h.temperature_2m.get(i)?, glyph: glyph_for(*h.weather_code.get(i)?) })
         })
         .collect();
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(deg(f.hours[0].temp), deg(f.temp));
         assert_eq!(f.hours[0].glyph, glyph_for(f.code));
         assert_ne!(f.hours[0].glyph, glyph_for(0));
-        assert_eq!(f.hours[1].label, "15:00");
+        assert_eq!(f.hours[1].label, "3 PM");
         assert_eq!(f.hours[1].glyph, WeatherGlyph::Rain);
         assert_eq!(condition(f.code), "Obscured");
         let w = lowdown_weather(&f, 1000 + 4 * 3600);

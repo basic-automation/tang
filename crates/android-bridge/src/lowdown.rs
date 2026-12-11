@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(f.battery, Some(Battery { percent: 64, charging: true, full_in_min: Some(155) }));
         assert_eq!(f.now.minutes_until(f.event.as_ref().unwrap().start), 25);
         assert_eq!(f.event.unwrap().location.as_deref(), Some("Room 3"));
-        assert_eq!(tang_core::lowdown::hhmm(f.now), "13:35");
+        assert_eq!(tang_core::lowdown::hhmm(f.now), "1:35 PM");
     }
 
     #[test]

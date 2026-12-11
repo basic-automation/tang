@@ -448,7 +448,7 @@ fn golden_all_day_and_event_4x1() {
     let g = compose_checked(&f);
     let f1 = fit(&g, 4, 1);
     // 4×1: headline should be DayBrief or NextUp, weather none, no details
-    assert_eq!(f1.headline.text, "2 thangs today, first at 14:00");
+    assert_eq!(f1.headline.text, "2 thangs today, first at 2:00 PM");
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn weather_turn_is_a_detail_on_a_quiet_afternoon() {
     f.weather = Some(Weather { turn: Some((17, WeatherGlyph::Rain)), ..weather("12°", WeatherGlyph::Cloud) });
     let r = rank_checked(&f, &Signals::default());
     let t = r.iter().find(|c| c.kind == CandidateKind::WeatherTurn).expect("turn candidate");
-    assert_eq!(t.line2, "Rain at 5");
+    assert_eq!(t.line2, "Rain at 5 PM");
     assert_eq!(t.tap, Tap::Weather);
     // Past turns and stale forecasts give none.
     f.weather = Some(Weather { turn: Some((12, WeatherGlyph::Rain)), ..weather("12°", WeatherGlyph::Cloud) });
