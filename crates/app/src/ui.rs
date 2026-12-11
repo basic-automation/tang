@@ -4735,11 +4735,7 @@ impl LauncherView {
             let head_glyph = (!matches!(h.tap, Tap::Event(_))).then_some(popup::Glyph::Calendar);
             let mut head = div().id("lowdown-head-hit").relative().flex_1().min_w_0()
                 .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
-            head = if tall {
-                head.child(div().w_full().ty(Type::H2).text_color(ink).max_h(px(64.0)).overflow_hidden().child(h.text.clone()))
-            } else {
-                head.child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
-            };
+            head = head.child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2));
             if let Some(k) = tap(&h.tap) {
                 head = head.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
             }
@@ -4755,10 +4751,13 @@ impl LauncherView {
             }
             // Line 2: lay the chips out by measured width.
             let ts = cx.text_system().clone();
-            let max_rows = if tall { 2 } else { 1 };
+            // Real cells are ~64 dp a row: 4×1 holds the headline only; 4×2 one chip
+            // row and the day bar; taller cards get a second row and the hour labels.
+            let roomy = slot_h >= 192.0;
+            let max_rows = if !tall { 0 } else if roomy { 2 } else { 1 };
             let mut layout: Vec<Vec<usize>> = vec![Vec::new()];
             let mut used = 0.0f32;
-            for (i, sp) in g.details.iter().enumerate() {
+            for (i, sp) in g.details.iter().enumerate().filter(|_| max_rows > 0) {
                 let w = tang_ui::measure_cx(&ts, &sp.text, Type::P) + 24.0 + if sp.glyph.is_some() { 24.0 } else { 0.0 };
                 let row = layout.last_mut().unwrap();
                 if row.is_empty() && (i == 0 || w <= avail) {
@@ -4844,12 +4843,12 @@ impl LauncherView {
                 for (hh, s) in [(9i64, "9 AM"), (12, "12 PM"), (15, "3 PM"), (18, "6 PM"), (21, "9 PM")] {
                     labels = labels.child(div().absolute().top_0().left(px(xm(hh * 60) - 16.0)).w(px(32.0)).flex().justify_center().ty(Type::Label).text_color(ca(t.text(), 0x99)).child(s));
                 }
-                div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track).child(labels)
-                    .when(evs.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
+                div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track).when(roomy, |d| d.child(labels))
+                    .when(roomy && evs.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
             })).flatten();
-            let cup = div().size_full().p(px(16.0)).flex().flex_col().gap(px(12.0)).overflow_hidden()
+            let cup = div().size_full().px(px(16.0)).py(px(if tall { 16.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
                 .child(l1)
-                .when(!g.details.is_empty(), |d| d.child(chips))
+                .when(max_rows > 0 && !g.details.is_empty(), |d| d.child(chips))
                 .children(bar);
             let card = div().relative().size_full().p(px(4.0)).rounded(px(24.0))
                 .child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0())
