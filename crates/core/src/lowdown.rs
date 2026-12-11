@@ -1968,7 +1968,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[test]
     fn brief_count_of_three_events_after_5am() {
         // ROADMAP: "3 events after 05:00 → right brief count" — at 06:00 three
         // future events outside the 60-min "soon" window produce DayBrief
@@ -2038,6 +2037,7 @@ pub(crate) mod tests {
         assert_eq!(tom.line2, "Tomorrow: Morning standup at 09:00");
     }
 
+    #[test]
     fn sim_bonus_zero_when_smart_off() {
         let mut f = base();
         f.day = vec![ev(13, 0)];
