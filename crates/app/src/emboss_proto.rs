@@ -222,6 +222,14 @@ pub fn shadow_offset(len: f32) -> (f32, f32) {
     (-x / l * len * reach, y / l * len * reach)
 }
 
+/// Where the room light sits, as a screen-space unit vector (y down): the side
+/// a raised CSS bump's highlight goes on (its shadow goes opposite).
+pub fn light_toward() -> [f32; 2] {
+    let [x, y, _] = light_up();
+    let m = (x * x + y * y).sqrt();
+    if m < 0.02 { [0.0, -1.0] } else { [x / m, -y / m] }
+}
+
 fn light_up() -> [f32; 3] {
     let [x, y, z] = *tang_android_bridge::events::TILT.lock().unwrap();
     // Roll is already eased (all the way round) on the Java side. Near flat
@@ -232,9 +240,6 @@ fn light_up() -> [f32; 3] {
     let a = ang * t * t * (3.0 - 2.0 * t);
     [m * a.sin(), m * a.cos(), z]
 }
-
-/// Radius code in the drawer's glass list: a raised paper bump, not glass.
-pub const BUMP: f32 = 9999.0;
 
 pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
@@ -364,11 +369,6 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f
     // A negative radius: floating glass over the UI (the scrub bubble), which
     // bends the icons and bumps under it.
     for &[x, y, w, h, r] in glass {
-        if r == BUMP {
-            // A section rule: a raised paper ridge, lit like the lowdown card.
-            shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
-            continue;
-        }
         let fin = if r < 0.0 && gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock };
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: 0.0, finish: fin, corners: [1.0; 4] });
     }

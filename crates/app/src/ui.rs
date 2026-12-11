@@ -8862,18 +8862,13 @@ impl LauncherView {
                 row = row.pt(px(SECTION_H)).child(
                     div().absolute().top(px(SECTION_GAP)).left(px(4.0)).right(px(4.0)).flex().flex_col().gap(px(6.0))
                         .child(div().ty(Type::H3).text_color(accent).child(l.to_string()))
-                        .child(if real_glass {
-                            // Paper look: a raised paper ridge drawn by the shader, lit by the room.
-                            let out = self.drawer_glass.clone();
-                            div().h(px(4.0)).child(canvas(|_, _, _| {}, move |b, _, window, _| {
-                                let m = b.intersect(&window.content_mask().bounds);
-                                let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-                                if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, emboss_proto::BUMP]) }
-                            }).absolute().inset_0())
-                        } else {
+                        .child({
+                            // A 4 dp bump: its highlight on the side facing the room light,
+                            // its shadow opposite, so it turns as the phone tilts.
+                            let [lx, ly] = if real_glass { emboss_proto::light_toward() } else { [0.0, -1.0] };
                             div().h(px(4.0)).rounded(px(2.0)).bg(paper_c).shadow(vec![
-                                gpui::BoxShadow { color: hi, offset: gpui::point(px(0.0), px(-1.5)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
-                                gpui::BoxShadow { color: lo, offset: gpui::point(px(0.0), px(1.5)), blur_radius: px(2.5), spread_radius: px(0.0), inset: false },
+                                gpui::BoxShadow { color: hi, offset: gpui::point(px(1.5 * lx), px(1.5 * ly)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+                                gpui::BoxShadow { color: lo, offset: gpui::point(px(-1.5 * lx), px(-1.5 * ly)), blur_radius: px(2.5), spread_radius: px(0.0), inset: false },
                             ])
                         }),
                 );
