@@ -2084,7 +2084,8 @@ pub(crate) mod tests {
     fn brief_count_of_three_events_after_5am() {
         // ROADMAP: "3 events after 05:00 → right brief count" — at 06:00 three
         // future events outside the 60-min "soon" window produce DayBrief
-        // with "3 thangs today, first at 08:00".
+        // with "3 thangs today, first at 8:00 AM" (clock default = 12-hour,
+        // #66; re-pinned here when #64's tests were written against 24h).
         let mut f = base();
         f.now = at(6, 0);
         f.day = vec![
@@ -2096,7 +2097,7 @@ pub(crate) mod tests {
         assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "expected DayBrief: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
         let g = compose(&f);
         assert!(g.headline.text.contains("3 thangs today"), "headline: {:?}", g.headline.text);
-        assert!(g.headline.text.contains("first at 08:00"), "headline: {:?}", g.headline.text);
+        assert!(g.headline.text.contains("first at 8:00 AM"), "headline: {:?}", g.headline.text);
     }
 
     #[test]
@@ -2128,7 +2129,7 @@ pub(crate) mod tests {
     #[test]
     fn tomorrow_headline_and_line2_asserted() {
         // At 20:30 with no today events → "Day's done — no more thangs"
-        // and "Tomorrow: Morning standup at 09:00".
+        // and "Tomorrow: Morning standup at 9:00 AM" (12-hour clock default, #66).
         let mut f = base();
         f.now = at(20, 30);
         let tomorrow_start = Instant { secs: at(9, 0).secs + 86400 };
@@ -2147,7 +2148,7 @@ pub(crate) mod tests {
         let c = rank(&f, &Signals::default());
         let tom = c.iter().find(|c| c.kind == CandidateKind::Tomorrow).expect("should have Tomorrow candidate");
         assert_eq!(tom.headline, "Day's done — no more thangs");
-        assert_eq!(tom.line2, "Tomorrow: Morning standup at 09:00");
+        assert_eq!(tom.line2, "Tomorrow: Morning standup at 9:00 AM");
     }
 
     #[test]
