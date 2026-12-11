@@ -138,7 +138,7 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let w = (vw - 32.0).min(480.0);
         let title = if s.error.is_some() { "That file's a dud, dang" } else if s.lines.is_empty() { "Same old thang, nothin' to change" } else { "Hang these on?" };
-        let mut list = div().id("cfg-import-list").max_h(px(360.0)).overflow_y_scroll().flex().flex_col();
+        let mut list = div().id("cfg-import-list").max_h(px(384.0)).overflow_y_scroll().flex().flex_col();
         if let Some(e) = &s.error {
             list = list.child(div().px_4().py_2().ty(Type::P).text_color(c(t.text())).child(e.clone()));
         }

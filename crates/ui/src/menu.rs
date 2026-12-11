@@ -80,7 +80,7 @@ pub const THUMB_MIN: f32 = 18.0;
 pub const THUMB_RIGHT: f32 = 2.0;
 pub const THUMB_TOP: f32 = 3.0;
 /// Focus ring radius (2 dp accent stroke).
-pub const FOCUS_R: f32 = 22.0;
+pub const FOCUS_R: f32 = 20.0;
 
 fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
     SpringConfig::new(k, d, m)

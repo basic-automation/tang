@@ -172,7 +172,7 @@ pub(super) fn paint_handle(window: &mut gpui::Window, tip: Point<Pixels>, start:
 }
 
 /// Handle size (dp) and its touch radius.
-pub(super) const HANDLE: f32 = 22.0;
+pub(super) const HANDLE: f32 = 20.0;
 pub(super) const HANDLE_HIT: f32 = 32.0;
 
 #[cfg(test)]

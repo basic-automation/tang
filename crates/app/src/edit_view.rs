@@ -214,7 +214,7 @@ fn card_probe(
     .into_any_element()
 }
 
-const CARD_W: f32 = 120.0;
+const CARD_W: f32 = 128.0;
 
 impl LauncherView {
     pub(super) fn edit_open(&self) -> bool {
@@ -656,7 +656,7 @@ impl LauncherView {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(14.5))
+                        .rounded(px(16.0))
                         .bg(c(th.bg()))
                         .into_any_element(),
                 );
@@ -702,7 +702,7 @@ impl LauncherView {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(14.5))
+                        .rounded(px(16.0))
                         .bg(c(th.bg()))
                         .into_any_element(),
                 );
@@ -761,7 +761,7 @@ impl LauncherView {
                 let mut map = div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(14.5))
+                    .rounded(px(16.0))
                     .overflow_hidden()
                     .bg(c(th.bg()));
                 for k in 1..6 {
@@ -804,7 +804,7 @@ impl LauncherView {
                         .absolute()
                         .inset_0()
                         .overflow_hidden()
-                        .rounded(px(14.5))
+                        .rounded(px(16.0))
                         .child(blob(cw * 0.05, ch * 0.30, cw * 0.70, 0x3fae5a, 0.55))
                         .child(blob(cw * 0.25, ch * 0.38, cw * 0.42, 0xe6c03a, 0.65))
                         .child(blob(cw * 0.36, ch * 0.44, cw * 0.18, 0xd8453b, 0.75))
@@ -857,7 +857,7 @@ impl LauncherView {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(14.5))
+                        .rounded(px(16.0))
                         .bg(c(th.bg()))
                         .flex()
                         .items_center()
@@ -1120,7 +1120,7 @@ impl LauncherView {
                 let mut m = popup::card(&t)
                     .id(("ws-menu", i))
                     .occlude()
-                    .w(px(240.0))
+                    .w(px(256.0))
                     .flex()
                     .flex_col()
                     .py_1()
@@ -1237,8 +1237,8 @@ impl LauncherView {
                         .active(|d| d.bg(c(popup::muted(&th))))
                         .child(
                             div()
-                                .size(px(28.0))
-                                .rounded(px(14.0))
+                                .size(px(24.0))
+                                .rounded(px(12.0))
                                 .bg(c(th.surface()))
                                 .flex()
                                 .items_center()
@@ -1271,7 +1271,7 @@ impl LauncherView {
                 .max_w(px(cw - 8.0 - popup::ROW_HIT))
                 .bg(c(th.surface()))
                 .px_2()
-                .min_h(px(28.0))
+                .min_h(px(24.0))
                 .flex()
                 .items_center()
                 .rounded(px(8.0))
@@ -1396,7 +1396,7 @@ impl LauncherView {
                     div().absolute().inset_0().child(
                         img(r)
                             .size_full()
-                            .rounded(px(14.5))
+                            .rounded(px(16.0))
                             .object_fit(gpui::ObjectFit::Cover),
                     )
                 }))
@@ -1440,7 +1440,7 @@ impl LauncherView {
             )
             // Rename: the standard text field (Pill + ✓; the ✓ key submits too).
             // Room for the FAB below the last row.
-            .pb(px(88.0))
+            .pb(px(80.0))
             .child(
                 // Wraps into a grid when the cards outgrow one row.
                 div()
@@ -1549,7 +1549,7 @@ impl LauncherView {
                                     div().absolute().inset_0().child(
                                         img(r)
                                             .size_full()
-                                            .rounded(px(14.5))
+                                            .rounded(px(16.0))
                                             .object_fit(gpui::ObjectFit::Cover),
                                     )
                                 }))
@@ -1564,7 +1564,7 @@ impl LauncherView {
                                     .max_w(px(CARD_W - 4.0 - popup::ROW_HIT))
                                     .bg(c(th.surface()))
                                     .px_2()
-                                    .min_h(px(28.0))
+                                    .min_h(px(24.0))
                                     .flex()
                                     .items_center()
                                     .rounded(px(8.0))
@@ -1673,7 +1673,7 @@ impl LauncherView {
             let mut m = popup::card(&t)
                 .id(("pg-menu", i))
                 .occlude()
-                .w(px(240.0))
+                .w(px(256.0))
                 .flex()
                 .flex_col()
                 .py_1()
@@ -1767,8 +1767,8 @@ impl LauncherView {
             .active(|d| d.bg(c(popup::muted(th))))
             .child(
                 div()
-                    .size(px(28.0))
-                    .rounded(px(14.0))
+                    .size(px(24.0))
+                    .rounded(px(12.0))
                     .bg(c(th.surface()))
                     .flex()
                     .items_center()
@@ -2395,7 +2395,7 @@ impl LauncherView {
                         ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 },
                     ))
                     .p_2()
-                    .rounded(px(14.0))
+                    .rounded(px(12.0))
                     .bg(c(popup::muted(&t)))
                     .border_2()
                     .border_color(tang_ui::enter::fade(
@@ -2411,7 +2411,7 @@ impl LauncherView {
                         // its colours stand in while it decodes.
                         let pic = self.pick_thumb(b, bg, cx);
                         div()
-                            .w(px(44.0))
+                            .w(px(40.0))
                             .h(px(72.0))
                             .rounded(px(8.0))
                             .overflow_hidden()

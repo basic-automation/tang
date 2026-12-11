@@ -48,13 +48,13 @@ use crate::popup;
 
 // Design numbers (build.py feed_header / hero_card / compact_card).
 const SIDE: f32 = 16.0;
-const HEADER_H: f32 = 118.0;
-const HERO_H: f32 = 286.0;
-const HERO_IMG_H: f32 = 166.0;
+const HEADER_H: f32 = 128.0;
+const HERO_H: f32 = 288.0;
+const HERO_IMG_H: f32 = 160.0;
 const COMPACT_H: f32 = 128.0;
-const THUMB_W: f32 = 76.0;
+const THUMB_W: f32 = 72.0;
 const THUMB_H: f32 = 72.0;
-const GAP: f32 = 14.0;
+const GAP: f32 = 12.0;
 const BTN: f32 = 32.0;
 /// Line height used to size text bands (a touch over the 1.25 ramp, so a
 /// clamped title never clips at the card bottom).
@@ -1518,7 +1518,7 @@ impl LauncherView {
                             .child(div().flex_1().min_w_0().child(rt(Type::H4, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
                             // 28 dp circle, 48 dp hit (−10 dp margins keep the card's layout).
                             .child(div().id(("feed-err-more", i)).size(px(48.0)).m(px(-10.0)).flex_none().flex().items_center().justify_center().relative().children(ax_more)
-                                .child(div().id(("feed-err-dot", i)).size(px(28.0)).rounded(px(14.0)).flex().items_center().justify_center()
+                                .child(div().id(("feed-err-dot", i)).size(px(24.0)).rounded(px(12.0)).flex().items_center().justify_center()
                                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.source_from_menu = false; v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
                         .child(dm(Type::P, c(t.text_dim()), format!("{err} · {last} · tryin' again, slower each time")))
@@ -1580,7 +1580,7 @@ impl LauncherView {
         // 48 dp hit (and node) around the 28 dp ring; negative margins keep the card's layout.
         let slop = (popup::ROW_HIT - 28.0) / 2.0;
         div().id(("feed-more", i)).relative().size(px(popup::ROW_HIT)).m(px(-slop)).flex_none().flex().items_center().justify_center().group("feed-more")
-            .child(div().id("ring").size(px(28.0)).flex().items_center().justify_center().rounded(px(14.0)).group_active("feed-more", |d| d.bg(c(popup::muted(t))))
+            .child(div().id("ring").size(px(24.0)).flex().items_center().justify_center().rounded(px(12.0)).group_active("feed-more", |d| d.bg(c(popup::muted(t))))
                 .child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
             .children(self.a11y.mark(format!("feed-more/{i}"), ax::Role::Button, ax::feed_more(&title), ax::flag::CLICKABLE))
             // The ⋮ owns its tap: the card's own click (open + mark read) must not also fire.
@@ -1649,7 +1649,7 @@ impl LauncherView {
         // D3 (P6): the photo fades in over its placeholder band; the band's
         // height never changes, so nothing below moves.
         let lv = self.tog(160, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
-        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(20.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
         if photo {
             // Until (or unless) the photo arrives the band shows the source's
@@ -1662,7 +1662,7 @@ impl LauncherView {
                 .child(div().h(px(2.0)).flex_none().bg(c(t.text())));
         }
         card = card
-            .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
+            .child(div().p(px(12.0)).flex().flex_col().gap(px(8.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).child(self.feed_more_btn(t, i, cx)))
                 .child(rt(Type::H3, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(HERO_LINES).text_ellipsis()))
             .child(self.feed_long_press(i, cx))
@@ -1679,7 +1679,7 @@ impl LauncherView {
         let kind = self.feed_kind(i);
         let lines = if kind == CardKind::Line { COMPACT_TEXT_LINES } else { COMPACT_LINES };
         div().id(("feed-item", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-            .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
+            .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(12.0)).pr(px(12.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(lv_in < 1.0, |d| d.child(div().opacity(1.0 - lv_in).child(self.feed_more_btn(t, i, cx)))))
                 .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(lines).text_ellipsis()))
@@ -1718,7 +1718,7 @@ impl LauncherView {
         use tang_core::a11y as ax;
         let row = |id: &'static str, label: &str| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
             .child(rt(Type::H4, c(t.text()), label.to_string()));
-        let card = popup::card(t).id("feed-header-menu").absolute().right(px(SIDE)).w(px(220.0)).top(px(56.0)).occlude().flex().flex_col().py_2()
+        let card = popup::card(t).id("feed-header-menu").absolute().right(px(SIDE)).w(px(192.0)).top(px(48.0)).occlude().flex().flex_col().py_2()
             .children(self.a11y.mark("feed-header-menu", ax::Role::Pane, "Feed options", 0))
             .child(row("fh-refresh", tang_core::a11y::FEED_REFRESH).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed_refresh(false, cx); cx.notify(); })))
             .child(row("fh-settings", "Feed settings").on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Settings; cx.notify(); })));
@@ -1822,7 +1822,7 @@ impl LauncherView {
         let gap = rd.size_dp() * lh * 0.75 * tang_ui::font_scale();
         let side = match rd.width { Width::Narrow => 32.0, Width::Normal => SIDE + 4.0, Width::Wide => SIDE };
         use tang_core::a11y as ax;
-        let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(56.0)).flex().items_center().gap_1().flex_none()
+        let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(48.0)).flex().items_center().gap_1().flex_none()
             .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().child(rec_glyph(RecGlyph::Back, c(k.text), 24.0))
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
@@ -1992,7 +1992,7 @@ impl LauncherView {
                             let size = rd.size_dp() * 0.8;
                             let cell = |txt: &str, bold: bool, col: gpui::Rgba| {
                                 let d = div().px(px(10.0)).py(px(8.0)).child(read_text(face, size, 1.35, bold, col, txt.to_string()));
-                                if fit { d.flex_1().min_w_0() } else { d.w(px(150.0)).flex_none() }
+                                if fit { d.flex_1().min_w_0() } else { d.w(px(144.0)).flex_none() }
                             };
                             let row = |cells: &[String], bold: bool, col: gpui::Rgba| {
                                 let mut r = div().flex().flex_row().border_b(px(1.0)).border_color(ca(k.text, 0x26));
@@ -2120,7 +2120,7 @@ impl LauncherView {
         if let Some(at) = bar_at {
             use tang_core::a11y as ax;
             let item = |id: &'static str, label: &'static str| {
-                div().id(id).h(px(48.0)).px(px(14.0)).flex().items_center().relative().ty(Type::P).text_color(c(t.text()))
+                div().id(id).h(px(48.0)).px(px(12.0)).flex().items_center().relative().ty(Type::P).text_color(c(t.text()))
                     .children(self.a11y.mark(id.to_string(), ax::Role::Button, label, ax::flag::CLICKABLE))
                     .active(|d| d.opacity(0.6)).child(label)
             };
@@ -2378,11 +2378,11 @@ impl LauncherView {
             let p = self.tog(172, tk, b).clamp(0.0, 1.0);
             let kind = if matches!(m, RowMarker::Check(_)) { tang_ui::MarkerKind::Check } else { tang_ui::MarkerKind::Radio };
             // Check strokes in / radio dot grows; the outline waves on press.
-            div().size(px(22.0)).flex_none().child(tang_ui::marker(kind, 22.0, 2.0, p, c(t.text()), c(t.accent()), c(t.bg()), wave).size_full())
+            div().size(px(20.0)).flex_none().child(tang_ui::marker(kind, 22.0, 2.0, p, c(t.text()), c(t.accent()), c(t.bg()), wave).size_full())
         });
         let row = div().id(id).relative()
             .children(mark)
-            .px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+            .px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
             .children(indicator)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
@@ -2609,7 +2609,7 @@ impl LauncherView {
                 let name = if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() };
                 let ax_row = self.a11y.mark(format!("fm-feed/{}", s.url), tang_core::a11y::Role::View, format!("{name}, {sub}"), 0);
                 let ax_more = self.a11y.mark(format!("fm-more/{}", s.url), tang_core::a11y::Role::Button, format!("Options for {name}"), tang_core::a11y::flag::CLICKABLE);
-                d = d.child(div().id(("fm-feed", n)).relative().children(ax_row).px_5().min_h(px(52.0)).flex().items_center().gap_3()
+                d = d.child(div().id(("fm-feed", n)).relative().children(ax_row).px_5().min_h(px(48.0)).flex().items_center().gap_3()
                     .child(div().flex_1().min_w_0().flex().flex_col()
                         .child(rt(Type::H4, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
                         .child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
@@ -2668,7 +2668,7 @@ impl LauncherView {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u5, |s| s.open_in = if s.open_in == OpenIn::Reader { OpenIn::Browser } else { OpenIn::Reader }); }
                 cx.notify();
             })))
-            .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+            .child(div().id("ff-remove").px_5().min_h(px(48.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
                 .child(rt(Type::H4, c(t.danger()), "Remove feed")).child(dm(Type::Details, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
                 // From an article's menu: its source is gone, so back to the feed list.
@@ -2765,7 +2765,7 @@ impl LauncherView {
             let ax_slider = self.a11y.mark(format!("fw-track/{i}"), tang_core::a11y::Role::View, format!("{name}, {label}, slider from {lo} to {hi}"), tang_core::a11y::flag::CLICKABLE);
             d = d.child(div().px_5().flex().flex_col().gap_1()
                 .child(div().flex().child(rt(Type::H4, c(t.text()), name).flex_1()).child(dm(Type::Details, c(t.accent()), label)))
-                .child(div().id(("fw-track", i)).h(px(28.0)).relative().children(ax_slider).flex().items_center()
+                .child(div().id(("fw-track", i)).h(px(24.0)).relative().children(ax_slider).flex().items_center()
                     .child(div().h(px(4.0)).w_full().rounded(px(2.0)).bg(c(popup::muted(t))))
                     .child(div().absolute().left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |v, e: &MouseDownEvent, w, cx| {
@@ -2958,7 +2958,7 @@ impl LauncherView {
         // D5 (P10): a tag chip's fill tweens when it is toggled.
         let pill = |id: (&'static str, usize), label: String, filled: bool| {
             let f = self.tog(174, super::tkey(&label), filled).clamp(0.0, 1.0);
-            div().id(id).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if f > 0.5 { t.accent() } else { t.text() }))
+            div().id(id).h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if f > 0.5 { t.accent() } else { t.text() }))
                 .bg(tang_ui::enter::fade(c(t.accent()), f)).flex().items_center().gap_1().child(dm(Type::Details, c(if f > 0.5 { t.bg() } else { t.text() }), label))
         };
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
@@ -2980,9 +2980,9 @@ impl LauncherView {
             let ax_keep = self.a11y.mark(format!("ft-keep/{tg}"), tang_core::a11y::Role::Button, format!("Keep the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             let ax_drop = self.a11y.mark(format!("ft-drop/{tg}"), tang_core::a11y::Role::Button, format!("Drop the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
             sugg = sugg.child(div().flex().items_center().gap_1().child(dm(Type::Details, c(t.text()), tg.clone()))
-                .child(div().id(("ft-keep", k)).relative().children(ax_keep).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
+                .child(div().id(("ft-keep", k)).relative().children(ax_keep).size(px(24.0)).rounded(px(12.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut u = x.user_tags; u.push(a.clone()); v.feed_save_tags(i, u, x.rejected_tags, cx); } cx.notify(); })))
-                .child(div().id(("ft-drop", k)).relative().children(ax_drop).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
+                .child(div().id(("ft-drop", k)).relative().children(ax_drop).size(px(24.0)).rounded(px(12.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut rj = x.rejected_tags; rj.push(b.clone()); v.feed_save_tags(i, x.user_tags, rj, cx); } cx.notify(); }))));
         }
         div().flex().flex_col().gap_2()
@@ -3013,7 +3013,7 @@ impl LauncherView {
             d = d.child(div().px_5().h(px(48.0)).flex().items_center().gap_2()
                 .child(div().flex_1().min_w_0().flex().flex_col().child(rt(Type::H4, c(t.text()), tg.clone())).child(dm(Type::Details, c(t.text_dim()), format!("{} articles", counts.get(&tg).copied().unwrap_or(0)))))
                 .child(step(("fyt-minus", k), "−").relative().children(ax_minus).on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&a, -1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
-                .child(div().w(px(28.0)).flex().justify_center().child(dm(Type::P, c(col), format!("{w:+}"))))
+                .child(div().w(px(24.0)).flex().justify_center().child(dm(Type::P, c(col), format!("{w:+}"))))
                 .child(step(("fyt-plus", k), "+").relative().children(ax_plus).on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&b, 1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); }))));
         }
         d.into_any_element()
@@ -3105,7 +3105,7 @@ impl LauncherView {
         }
         let step = |id: &'static str, glyph: &'static str| div().id(id).relative()
             .children(self.a11y.mark(id, tang_core::a11y::Role::Button, if glyph == "+" { tang_core::a11y::READ_SIZE_UP } else { tang_core::a11y::READ_SIZE_DOWN }, tang_core::a11y::flag::CLICKABLE))
-            .size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
+            .size(px(40.0)).flex_none().rounded(px(20.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
         col = col.child(self.sheet_row(t, "frd-size", "Size".into(), format!("{:.0} dp", rd.size_dp()), false)
             .child(div().flex().gap_2()
                 .child(step("frd-size-down", "−").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = r.size.min(4).saturating_sub(1); v.feed_set_reading(r, cx); cx.notify(); })))

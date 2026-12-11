@@ -492,8 +492,8 @@ impl LauncherView {
             // the TalkBack node and the drag-hover bounds all use the outer box.
             let pill = div()
                 .px_3()
-                .h(px(28.0))
-                .rounded(px(14.0))
+                .h(px(24.0))
+                .rounded(px(12.0))
                 .flex()
                 .items_center()
                 .ty(Type::P)

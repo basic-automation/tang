@@ -139,8 +139,8 @@ impl LauncherView {
         let total = smart::download_bytes();
         let mut d = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Smart topics", "Groups your library by meanin', not just tags. Bang!"));
-        let info = |id: &'static str, k: &str, v: String| div().id(id).px_5().min_h(px(44.0)).py_1().flex().items_center().gap_3()
-            .child(div().w(px(88.0)).flex_none().child(dm(Type::Details, c(t.text_dim()), k.to_uppercase())))
+        let info = |id: &'static str, k: &str, v: String| div().id(id).px_5().min_h(px(40.0)).py_1().flex().items_center().gap_3()
+            .child(div().w(px(80.0)).flex_none().child(dm(Type::Details, c(t.text_dim()), k.to_uppercase())))
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), v)));
         d = d.child(info("fsm-model", "Model", "all-MiniLM-L6-v2 · int8 · ONNX Runtime".into()))
             .child(info("fsm-dl", "Download", format!("Once, {} from the tang-models release only · checksums pinned", mb(total))))
@@ -179,7 +179,7 @@ impl LauncherView {
         for (k, tp) in self.feed.smart.topics.iter().enumerate() {
             let active = self.feed.smart.topic.as_ref().is_some_and(|(l, _)| *l == tp.label);
             let tp2 = tp.clone();
-            chips = chips.child(div().id(("fsm-topic", k)).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if active { t.accent() } else { t.text() }))
+            chips = chips.child(div().id(("fsm-topic", k)).h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if active { t.accent() } else { t.text() }))
                 .when(active, |d| d.bg(c(t.accent()))).flex().items_center()
                 .child(dm(Type::Details, c(if active { t.bg() } else { t.text() }), format!("{} · {}", tp.label, tp.keys.len())))
                 .on_click(cx.listener(move |v, _, _w, cx| {

@@ -270,6 +270,12 @@ pub const PILL_FILTER: &str = pill_filter!();
 pub const COMMAND_BAR: &str = "Command bar";
 
 /// The pill's visible placeholder: the spoken hint plus "…".
+/// The command bar's placeholder as typed on the T9 keypad (in T9 mode):
+/// "Do that thang…" and "Filter apps…" spelled in keypad digits.
+pub fn pill_hint_t9(drawer: bool) -> &'static str {
+    if drawer { "345837 2777…" } else { "36 8428 84264…" }
+}
+
 pub fn pill_hint(drawer: bool) -> &'static str {
     if drawer { concat!(pill_filter!(), "…") } else { concat!(pill_search!(), "…") }
 }
@@ -477,6 +483,7 @@ mod tests {
         // The command bar is named, then its visible hint; the drawer filter is the hint.
         assert!(pill("", false, false, false).ends_with(pill_hint(false).trim_end_matches('…')));
         assert_eq!(pill_hint(false), "Do that thang…");
+        assert_eq!(pill_hint_t9(false), "36 8428 84264…");
         assert_eq!(pill_hint(true).trim_end_matches('…'), pill("", true, false, false));
         assert_eq!(pill("mail", false, false, false), "Command bar, mail");
         assert_eq!(HM_WIDGETS, "Widgets");

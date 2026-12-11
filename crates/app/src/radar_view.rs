@@ -543,7 +543,7 @@ impl LauncherView {
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{help} · {st}")))
                 .child(div().pt_1().flex().gap_2()
                     .child(div().flex_1().flex().flex_col().gap_1().child(small("Requests per month")).child(limit))
-                    .child(div().w(px(112.0)).flex().flex_col().gap_1().child(small("Resets on day")).child(reset)))
+                    .child(div().w(px(96.0)).flex().flex_col().gap_1().child(small("Resets on day")).child(reset)))
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(use_))
         };
         Some(
@@ -739,7 +739,7 @@ impl LauncherView {
             .children(self.radar_labels(&t, vw, vh, top, bottom))
             .children(dot.map(|(x, y)| {
                 // You are here.
-                div().absolute().left(px(x - 7.0)).top(px(y - 7.0)).size(px(14.0)).rounded(px(7.0)).bg(c(t.accent())).border_2().border_color(c(t.bg()))
+                div().absolute().left(px(x - 7.0)).top(px(y - 7.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.accent())).border_2().border_color(c(t.bg()))
             }))
             .child(self.radar_gestures(top, bottom, vw, vh, cx));
         div()
@@ -785,7 +785,7 @@ impl LauncherView {
             let a = ((zf + 0.25 - p.min_zoom as f32) / 0.5).clamp(0.0, 1.0);
             out.push(
                 div().absolute().left(px(x - 2.5)).top(px(y - 8.0)).opacity(a).flex().items_center().gap(px(3.0))
-                    .child(div().size(px(5.0)).rounded(px(2.5)).bg(ca(t.text(), 0xaa)))
+                    .child(div().size(px(5.0)).rounded(px(2.0)).bg(ca(t.text(), 0xaa)))
                     .child(div().px(px(3.0)).rounded(px(4.0)).bg(ca(t.bg(), 0x99)).ty(Type::Details).text_color(c(t.text())).whitespace_nowrap().child(p.name.clone()))
                     .into_any_element(),
             );
@@ -796,7 +796,7 @@ impl LauncherView {
 
     /// One finger pans, two fingers zoom; pages swipe from below the controls; a mouse drags (desktop).
     fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
-        const EDGE: f32 = 28.0;
+        const EDGE: f32 = 24.0;
         let entity = cx.entity().downgrade();
         let (y0, y1) = (top + 84.0, vh - bottom - 112.0);
         let on_map = move |p: gpui::Point<gpui::Pixels>| {
@@ -982,12 +982,12 @@ impl LauncherView {
             .items_start()
             .child(
                 // Shrinks with the row and ellipsizes the place line (it ran off the edge at 2.0×).
-                div().flex_1().min_w_0().px_3().py_2().rounded(px(14.0)).bg(ca(t.surface(), 0xe6)).flex().flex_col()
+                div().flex_1().min_w_0().px_3().py_2().rounded(px(12.0)).bg(ca(t.surface(), 0xe6)).flex().flex_col()
                     .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child(title))
                     .child(div().ty(Type::Details).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text_dim())).child(if sub.is_empty() { place.clone() } else { format!("{sub} · {place}") })),
             )
             .child(
-                div().id("radar-more").size(px(44.0)).rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().justify_center()
+                div().id("radar-more").size(px(40.0)).rounded(px(20.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().justify_center()
                     .active(|d| d.bg(c(t.surface())))
                     .children(self.a11y.mark("radar-more", tang_core::a11y::Role::Button, "More options", tang_core::a11y::flag::CLICKABLE))
                     // Drawn dots: the UI font has no "⋮".
@@ -1026,14 +1026,14 @@ impl LauncherView {
                     cx.notify();
                 }))
         };
-        let scrub = div().flex_1().h(px(44.0)).relative().flex().items_center().gap(px(2.0)).children((0..n).map(seg))
+        let scrub = div().flex_1().h(px(40.0)).relative().flex().items_center().gap(px(2.0)).children((0..n).map(seg))
             .child(self.radar_scrub_drag(n, cx))
             .children(self.a11y.mark("radar-scrub", tang_core::a11y::Role::Button, "Timeline", tang_core::a11y::flag::CLICKABLE));
         // Shown only once the map is panned away; fades (its space is kept).
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
         let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
             .on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)));
-        let zoom_out = div().id("radar-zoom-out").size(px(44.0)).rounded(px(22.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
+        let zoom_out = div().id("radar-zoom-out").size(px(40.0)).rounded(px(20.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
             .children(self.a11y.mark("radar-zoom-out", tang_core::a11y::Role::Button, "Zoom out", tang_core::a11y::flag::CLICKABLE))
             .child(div().ty(Type::H3).child("−"))
             .on_click(cx.listener(|v, _, _w, cx| v.radar_zoom(-1, cx)));
@@ -1055,7 +1055,7 @@ impl LauncherView {
             .flex_col()
             .gap_1()
             .children(credits.map(|s| div().flex().child(div().max_w_full().px_2().rounded(px(8.0)).bg(ca(t.bg(), 0xb3)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(s))))
-            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(zoom_out).child(zoom_in))
+            .child(div().px_2().py_1().rounded(px(20.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(zoom_out).child(zoom_in))
             .into_any_element()
     }
 

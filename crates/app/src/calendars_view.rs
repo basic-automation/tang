@@ -254,7 +254,7 @@ impl LauncherView {
         };
         let row = |id: gpui::ElementId, dot: Option<u32>, title: String, sub: String, trail: String| {
             let ax = self.a11y.mark(format!("cal-row/{id:?}"), tang_core::a11y::Role::Button, format!("{title}, {sub}, {trail}"), tang_core::a11y::flag::CLICKABLE);
-            div().id(id).relative().children(ax).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+            div().id(id).relative().children(ax).px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().size(px(12.0)).flex_none().rounded(px(6.0)).bg(match dot { Some(col) => gpui::rgb(col), None => c(popup::muted(t)) }))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
@@ -269,11 +269,11 @@ impl LauncherView {
         // Detail-page row (design 037): no lead dot; trailing value (+ optional swatch) and ›.
         let drow = |id: &'static str, title: &'static str, sub: &'static str, value: String, swatch: Option<u32>| {
             let ax = self.a11y.mark(id, tang_core::a11y::Role::Button, if value.is_empty() { title.to_string() } else { format!("{title}, {value}") }, tang_core::a11y::flag::CLICKABLE);
-            div().id(id).relative().children(ax).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+            div().id(id).relative().children(ax).px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).child(title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
-                .child(div().flex_none().max_w(px(140.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(value))
+                .child(div().flex_none().max_w(px(136.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(value))
                 .children(swatch.map(|col| div().size(px(16.0)).flex_none().rounded(px(8.0)).bg(gpui::rgb(col))))
                 .child(div().flex_none().ty(Type::H4).text_color(c(t.text_dim())).child("›"))
         };
@@ -288,7 +288,7 @@ impl LauncherView {
                 let links: Vec<&Source> = s.prefs.links().collect();
                 if dev.is_empty() && links.is_empty() {
                     let still = rm || tang_ui::pill::reduce_motion();
-                    let bob = div().size(px(56.0)).flex().items_center().justify_center().child(glyph_px(48.0, popup::Glyph::Calendar, c(t.accent())));
+                    let bob = div().size(px(48.0)).flex().items_center().justify_center().child(glyph_px(48.0, popup::Glyph::Calendar, c(t.accent())));
                     let bob: AnyElement = if still { bob.into_any_element() } else {
                         bob.with_animation("cal-empty-bob", gpui::Animation::new(Duration::from_millis(1800)).repeat().with_easing(gpui::ease_in_out), |d, p| {
                             let y = (p * std::f32::consts::TAU).sin() * 5.0;
@@ -324,7 +324,7 @@ impl LauncherView {
                     body = body.child(div().flex().items_center()
                         .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "On".into() } else { "Off".into() }).flex_1().min_w_0()
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
-                        .child(div().id(("cal-more", i)).relative().children(self.a11y.mark(format!("cal-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
+                        .child(div().id(("cal-more", i)).relative().children(self.a11y.mark(format!("cal-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.0)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
                 body = body.child(row("cal-add".into(), None, "Add a calendar".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
@@ -407,7 +407,7 @@ impl LauncherView {
                 // Show in the Lowdown: the source's `enabled` (merge skips disabled links).
                 let tid = id.clone();
                 let show_ax = self.a11y.mark("cal-show", tang_core::a11y::Role::Toggle, format!("Show in the Lowdown, {}", cal::count_line(n)), tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::CHECKABLE | if x.enabled { tang_core::a11y::flag::CHECKED } else { 0 });
-                body = body.child(div().id("cal-show").relative().children(show_ax).px_5().min_h(px(56.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                body = body.child(div().id("cal-show").relative().children(show_ax).px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                     .child(div().size(px(12.0)).flex_none().rounded(px(6.0)).bg(gpui::rgb(x.colour)))
                     .child(div().flex_1().min_w_0().flex().flex_col()
                         .child(div().ty(Type::H4).text_color(c(t.text())).child("Show in the Lowdown"))
@@ -453,7 +453,7 @@ impl LauncherView {
                         .children(self.a11y.mark(format!("cal-colour/{i}"), tang_core::a11y::Role::Button, LINK_COLOUR_NAMES[i], tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 }))
                         .size(px(48.0)).flex_none().flex().items_center().justify_center()
                         .child(div().size(px(36.0)).rounded(px(18.0)).border_2().border_color(c(if on { t.text() } else { t.surface() })).flex().items_center().justify_center()
-                            .child(div().size(px(28.0)).rounded(px(14.0)).bg(gpui::rgb(col))))
+                            .child(div().size(px(24.0)).rounded(px(12.0)).bg(gpui::rgb(col))))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_recolour(pid.clone(), col); cx.notify(); })));
                 }
                 body = body.child(swatches);
@@ -461,7 +461,7 @@ impl LauncherView {
                 let (a, b) = (id.clone(), id.clone());
                 body = body.child(drow("cal-now", "Refresh now", "One fetch, any network", String::new(), None)
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(48.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
                         .child(div().ty(Type::H4).text_color(c(t.danger())).child("Remove"))
                         .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Link, key and cached events all go bang"))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Remove(b.clone())); cx.notify(); })));

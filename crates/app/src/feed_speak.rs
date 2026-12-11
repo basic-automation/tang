@@ -40,7 +40,7 @@ pub(crate) struct SpeakUi {
 }
 
 /// Mini player height (two rows) and its gap above the nav inset; the reader pads by this.
-pub(super) const PLAYER_H: f32 = 112.0;
+pub(super) const PLAYER_H: f32 = 96.0;
 
 /// Engine commands run in order on one worker thread: Play (a JNI call that copies the
 /// script) stays off the frame, and a quick Stop can never overtake the Play before it.
@@ -390,7 +390,7 @@ impl LauncherView {
                 .child(icon("fsp-prev", "Previous sentence", Glyph::SkipPrev, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
                 .child(div().id("fsp-toggle").relative()
                     .children(self.a11y.mark("fsp-toggle", ax::Role::Button, if shown { "Pause" } else { "Play" }, ax::flag::CLICKABLE))
-                    .size(px(52.0)).rounded(px(26.0)).bg(c(t.text())).flex().items_center().justify_center()
+                    .size(px(48.0)).rounded(px(24.0)).bg(c(t.text())).flex().items_center().justify_center()
                     .active(|d| d.opacity(0.8)).child(toggle)
                     .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
                 .child(icon("fsp-next", "Next sentence", Glyph::SkipNext, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
@@ -458,7 +458,7 @@ impl LauncherView {
                 let hear = div().id(("fra-tang-hear", i)).relative()
                     .children(self.a11y.mark(format!("fra-tang-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {label}"), tang_core::a11y::flag::CLICKABLE))
                     .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
-                    .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                    .child(div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
                     .on_click(cx.listener(move |v, _, _w, cx| { v.feed.speak.sampling = true; eng::sample(&id_hear, SAMPLE_LINE); cx.stop_propagation(); }));
                 d = d.child(self.sheet_row(t, ("fra-tang-voice", i), format!("{} {label}", if on { "\u{3}" } else { "\u{4}" }), String::new(), on)
                     .child(hear)
@@ -480,7 +480,7 @@ impl LauncherView {
             let hear = div().id(("fra-hear", i)).relative()
                 .children(self.a11y.mark(format!("fra-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {}", vo.label), tang_core::a11y::flag::CLICKABLE))
                 .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
-                .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                .child(div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.feed.speak.sampling = true;
                     eng::sample(&id_hear, SAMPLE_LINE);

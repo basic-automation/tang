@@ -5,7 +5,7 @@
 
 use crate::{encode, BBox, Code, Tile, NO_DATA, TILE};
 
-pub const FEATHER_PX: f32 = 28.0;
+pub const FEATHER_PX: f32 = 24.0;
 
 pub fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 

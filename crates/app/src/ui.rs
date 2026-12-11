@@ -595,7 +595,7 @@ const RAIL_W: f32 = 48.0;
 const RECENT_GAP: f32 = 16.0;
 /// Drawer: a section header's band above its first row, and the gap above its letter.
 const SECTION_H: f32 = 72.0;
-const SECTION_GAP: f32 = 14.0;
+const SECTION_GAP: f32 = 12.0;
 
 /// Rail scrub in progress: pan start (pans report their start position) + travel.
 struct Scrub {
@@ -2472,7 +2472,7 @@ impl LauncherView {
     /// FAB (design: FAB · Standard): 56 px in the current icon shape, accent
     /// fill, glyph in bg; press waves the shape's outline (sine ripple).
     pub(super) fn fab(&self, id: &'static str, label: impl Into<String>, glyph: tang_ui::glyph::Glyph, fill: tang_theme::Rgb, fg: tang_theme::Rgb) -> gpui::Stateful<gpui::Div> {
-        const S: f32 = 56.0;
+        const S: f32 = 48.0;
         let name = id.to_string();
         let face = match self.icon_btn_ripple(&name) {
             Some(t) => div().absolute().inset_0().child(tang_ui::icon_wave(c(fill), t).size_full()),
@@ -4627,7 +4627,7 @@ impl LauncherView {
                 .w_full()
                 .px(px(20.0))
                 .py(px(16.0))
-                .pr(px(56.0))
+                .pr(px(48.0))
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
@@ -4768,7 +4768,7 @@ impl LauncherView {
                     div().flex().items_center().gap_3()
                         .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(label))
                         .child(
-                            div().max_w(px(180.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
+                            div().max_w(px(192.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
                                 .overflow_hidden().whitespace_nowrap().text_ellipsis()
                                 .ty(Type::P).text_color(c(t.text())).child(value),
                         ),
@@ -4924,7 +4924,7 @@ impl LauncherView {
                 .child(div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(self.rolled(101, i as u64, &wx::deg(h.temp))))
         }));
         let link = |id: &'static str, title: &'static str, sub: String| {
-            div().id(id).px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+            div().id(id).px_5().h(px(48.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().flex_1().flex().flex_col().child(h4(title.into())).child(dm(Type::Details, t.text_dim(), sub)))
                 .child(div().text_color(c(t.text_dim())).child("›"))
         };
@@ -5063,7 +5063,7 @@ impl LauncherView {
             div().flex().gap_2().children(home_ids.iter().map(|id| {
                 let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
                 match self.icons.get(id).filter(|_| selected) {
-                    Some((_, im)) => img(im.clone()).size(px(28.0)).into_any_element(),
+                    Some((_, im)) => img(im.clone()).size(px(24.0)).into_any_element(),
                     None => tang_ui::letter_face(t, 28.0, &label).into_any_element(),
                 }
             }))
@@ -5082,7 +5082,7 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(div().w(px(104.0)).flex_none().child(preview(sel)))
+                .child(div().w(px(96.0)).flex_none().child(preview(sel)))
                 .child(
                     div().flex_1().min_w_0().flex().flex_col().gap_1()
                         .child(div().ty(Type::H4).text_color(c(t.text())).child(name.clone()))
@@ -5153,7 +5153,7 @@ impl LauncherView {
         let (x, y) = (f32::from(at.x), f32::from(at.y) + 18.0);
         let row = |id: &'static str, g: popup::Glyph, label: &'static str, accent: bool| {
             let col = if accent { t.accent() } else { t.text() };
-            div().id(id).h(px(36.0)).px(px(14.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
+            div().id(id).h(px(36.0)).px(px(12.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
                 .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().child(glyph_px(20.0, g, c(col))))
                 .child(div().text_color(c(col)).child(label))
         };
@@ -5180,7 +5180,7 @@ impl LauncherView {
                 .occlude()
                 .flex()
                 .flex_col()
-                .child(div().px(px(14.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("The Lowdown"))
+                .child(div().px(px(12.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("The Lowdown"))
                 .child(row("gm-settings", popup::Glyph::Calendar, "Settings", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.lowdown_menu = None;
                     v.open_settings(Some(tang_core::tang_settings::Section::Lowdown));
@@ -6103,7 +6103,7 @@ impl LauncherView {
                 // could overlap neighbours); it stays for the stack fallback.
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(!placed, |d| d.child(
-                    div().h(px(56.0)).px_4().flex().items_center().gap_3()
+                    div().h(px(48.0)).px_4().flex().items_center().gap_3()
                         .child(div().flex_1().min_w_0().text_color(c(t.text())).child("Size (rows)"))
                         .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                             range.map(|n| {
@@ -7493,7 +7493,7 @@ impl LauncherView {
         let flash = self.settings_flash_lv(id);
         let trailing = match trail {
             SetTrail::Switch(on) => self.settings_switch(t, id, on).into_any_element(),
-            SetTrail::Value(v) => div().flex_none().max_w(px(140.0)).text_color(c(t.text_dim())).child(v).into_any_element(),
+            SetTrail::Value(v) => div().flex_none().max_w(px(136.0)).text_color(c(t.text_dim())).child(v).into_any_element(),
             SetTrail::Chevron => div().flex_none().ty(Type::H3).text_color(c(t.text_dim())).child("›").into_any_element(),
         };
         div()
@@ -7909,7 +7909,7 @@ impl LauncherView {
             .track_scroll(&self.settings_sub_scroll)
             .children(kids.into_iter().map(|(_, e)| e))
             .child(div().h(px(24.0 + bottom)).flex_none());
-        let bar = div().min_h(px(56.0)).py_1().px_2().flex().items_center().gap_2().flex_none()
+        let bar = div().min_h(px(48.0)).py_1().px_2().flex().items_center().gap_2().flex_none()
             .child(
                 div().id("settings-sub-back").flex_none().relative().children(ex.then(|| self.a11y.mark("settings-sub-back", Role::Button, "Back to settings", flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                     .on_click(cx.listener(|v, _, _w, cx| {
@@ -8180,10 +8180,10 @@ impl LauncherView {
                         .absolute()
                         .inset_0()
                     })
-                    .child(div().absolute().top(px(22.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
-                    .child(div().absolute().top(px(22.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
+                    .child(div().absolute().top(px(20.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
+                    .child(div().absolute().top(px(20.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
                     .children(ticks)
-                    .child(div().absolute().top(px(14.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
+                    .child(div().absolute().top(px(12.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
                         let val = v.slider_value_at(key, e.position.x.into(), min, max);
                         v.slider_pending = None;
@@ -8257,10 +8257,10 @@ impl LauncherView {
                 let initial = drw::section(&label).to_string();
                 shell(("safe", i).into())
                     .children(self.a11y.mark(format!("safe/{}", id.0), tang_core::a11y::Role::Button, label.to_string(), tang_core::a11y::flag::CLICKABLE))
-                    .px(px(26.0))
+                    .px(px(24.0))
                     .flex()
                     .items_center()
-                    .gap(px(14.0))
+                    .gap(px(12.0))
                     .text_color(c(t.text()))
                     .active(|d| d.bg(c(t.surface())))
                     .child(div().flex_none().size(px(36.0)).rounded(px(18.0)).bg(c(tang_theme::Rgb(0xDDDDDD))).flex().items_center().justify_center().ty(Type::P).font_weight(gpui::FontWeight::BOLD).child(initial))
@@ -8869,7 +8869,7 @@ impl LauncherView {
                             let [lx, ly] = if real_glass { emboss_proto::light_toward() } else { [0.0, -1.0] };
                             div().h(px(4.0)).rounded(px(2.0)).bg(paper_c).shadow(vec![
                                 gpui::BoxShadow { color: hi, offset: gpui::point(px(1.5 * lx), px(1.5 * ly)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
-                                gpui::BoxShadow { color: lo, offset: gpui::point(px(-1.5 * lx), px(-1.5 * ly)), blur_radius: px(2.5), spread_radius: px(0.0), inset: false },
+                                gpui::BoxShadow { color: lo, offset: gpui::point(px(-1.5 * lx), px(-1.5 * ly)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
                             ])
                         }),
                 );
@@ -9085,7 +9085,7 @@ impl LauncherView {
                             .flex_col()
                             .ty(Type::Details)
                             // The glass pill behind the letters.
-                            .child(glass(div().absolute().top_0().bottom_0().left(px((RAIL_W - 28.0) * 0.5)).w(px(28.0)).rounded(px(14.0)), 0.0, 28.0))
+                            .child(glass(div().absolute().top_0().bottom_0().left(px((RAIL_W - 28.0) * 0.5)).w(px(24.0)).rounded(px(12.0)), 0.0, 24.0))
                             // Equal cells (as `rail_letter` divides the rail), each a
                             // TalkBack button spanning the full 48 dp column: its
                             // synthesized tap lands on the cell centre, i.e. that letter.
@@ -12128,7 +12128,7 @@ impl Render for LauncherView {
             // v2 paper look: the bar is pressed into the paper, so its text is ink.
             let ink = if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { tang_ui::wall_text_pair(t.text(), t.bg()).0 } else { t.bg() };
             let style = tang_ui::text_field::TextFieldStyle::on(&t, ink, ink).noodle(ink);
-            div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, tang_core::a11y::pill_hint(filtering), cx)).into_any_element()
+            div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, if self.kb_mode == KeyboardMode::T9 { tang_core::a11y::pill_hint_t9(filtering) } else { tang_core::a11y::pill_hint(filtering) }, cx)).into_any_element()
         };
         // Long-press popup: animate, and drop it once the close finishes.
         let vw: f32 = window.viewport_size().width.into();
@@ -12533,7 +12533,7 @@ impl Render for LauncherView {
                             .min_w(px(48.0))
                             .mr(px(-3.0))
                             .pl_3()
-                            .pr(px(15.0))
+                            .pr(px(16.0))
                             .h(px(SEARCH_H))
                             .flex()
                             .items_center()

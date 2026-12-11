@@ -26,7 +26,7 @@ use tang_theme::{Rgb, Theme};
 pub use gesture::{GestureState, Handle};
 
 /// Teardrop handle size (dp).
-pub const HANDLE: f32 = 22.0;
+pub const HANDLE: f32 = 20.0;
 /// Touch target around a handle (dp).
 pub const HANDLE_HIT: f32 = 48.0;
 /// Movement before a press becomes a drag (dp).
