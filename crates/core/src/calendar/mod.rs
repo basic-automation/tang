@@ -184,6 +184,11 @@ impl CalendarPrefs {
             let _ = std::fs::remove_file(&inbox);
             return Some(Err("That file isn't a calendar (.ics)."));
         }
+        // Same bytes as a file already imported: keep the one we have.
+        if self.files().any(|f| std::fs::read_to_string(dir.join(format!("{}.ics", f.id))).is_ok_and(|t| t == text)) {
+            let _ = std::fs::remove_file(&inbox);
+            return Some(Err(DUPLICATE));
+        }
         let id = self.new_file_id();
         if std::fs::rename(&inbox, dir.join(format!("{id}.ics"))).is_err() {
             let _ = std::fs::remove_file(&inbox);
@@ -201,6 +206,8 @@ impl CalendarPrefs {
 /// Import inbox in `files/calendars/`: the copied file, and its display name.
 pub const INBOX: &str = "inbox.ics";
 pub const INBOX_NAME: &str = "inbox.name";
+/// Message when the imported file matches one already in the gang, byte for byte.
+pub const DUPLICATE: &str = "Already in the gang — that exact file's imported.";
 
 impl CalendarPrefs {
 
@@ -277,6 +284,11 @@ mod pick_tests {
         std::fs::write(dir.join(INBOX), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").unwrap();
         assert_eq!(p.adopt_inbox(&dir, "Holidays 2027.ics"), Some(Ok(("file-2".into(), 0))));
         assert_eq!(p.sources[1].name, "Holidays 2027");
+        // The same file again: skipped, nothing added, inbox cleaned up.
+        std::fs::write(dir.join(INBOX), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").unwrap();
+        assert_eq!(p.adopt_inbox(&dir, "Holidays 2027.ics"), Some(Err(DUPLICATE)));
+        assert!(!dir.join(INBOX).exists() && !dir.join("file-3.ics").exists());
+        assert_eq!(p.files().count(), 2);
         // Not a calendar: refused and cleaned up.
         std::fs::write(dir.join(INBOX), "hello").unwrap();
         assert_eq!(p.adopt_inbox(&dir, "notes.txt"), Some(Err("That file isn't a calendar (.ics).")));

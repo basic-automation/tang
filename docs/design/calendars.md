@@ -95,7 +95,8 @@ cap) to `files/calendars/inbox.ics`, plus its display name in `inbox.name`, and 
 Rust. On the next theme or resume pass, `CalendarPrefs::adopt_inbox` checks for
 `BEGIN:VCALENDAR`, renames it to `file-N.ics`, and adds a File source. It is named after
 `X-WR-CALNAME`, else the file name. The Calendars sheet then opens on it with "Imported.
-N events in the gang now." From there it is read, merged and ranked exactly like a link
+N events in the gang now." A file byte-identical to one already imported is skipped
+("Already in the gang — that exact file's imported."); an edited copy imports as new. From there it is read, merged and ranked exactly like a link
 (`CalendarPrefs::cached()`); it is never fetched (`links()` excludes it). Remove deletes
 Tang's copy only.
 
