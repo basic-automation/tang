@@ -101,7 +101,7 @@ fn height(p: vec2<f32>) -> f32 {
     let d = key_d(p);
     if (d > 5.0e4) { return 0.0; }
     if (d > 0.0) {
-        let m = clamp(1.0 - d / (u.shadow * 1.5), 0.0, 1.0);
+        let m = clamp(1.0 - d / (u.shadow * 3.0), 0.0, 1.0); // ~24 dp of bend round every raised item
         return m * m * (3.0 - 2.0 * m);
     }
     // A flat ridge (~3 dp, the design) before the cup starts dipping.
