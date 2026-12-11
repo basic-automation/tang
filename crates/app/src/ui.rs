@@ -4711,14 +4711,20 @@ impl LauncherView {
                 *memo = (rem, HashMap::new());
             }
             // v1 draws the headline on one line at every size.
-            tang_core::lowdown::fit_measured_lines(g, cols, rows, slot_w - if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 48.0 } else { 20.0 }, 1, |s| {
+            let paper = tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
+            let mut out = tang_core::lowdown::fit_measured_lines(g, cols, rows, slot_w - if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 48.0 } else { 20.0 }, 1, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
                 let w = tang_ui::measure_cx(&ts, s, Type::H2);
                 memo.1.insert(s.to_owned(), w);
                 w
-            })
+            });
+            // v2 (user 2026-12-11): the weather always shows; the headline gives way (ellipsis).
+            if paper && out.weather.is_none() {
+                out.weather = tang_core::lowdown::fit(g, cols, rows).weather;
+            }
+            out
         }) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
