@@ -1968,6 +1968,76 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[test]
+    fn brief_count_of_three_events_after_5am() {
+        // ROADMAP: "3 events after 05:00 → right brief count" — at 06:00 three
+        // future events outside the 60-min "soon" window produce DayBrief
+        // with "3 thangs today, first at 08:00".
+        let mut f = base();
+        f.now = at(6, 0);
+        f.day = vec![
+            Event { title: "Morning run".into(), start: at(8, 0), time_range: "08:00 – 09:00".into(), location: None, end: Some(at(9, 0)), id: 1, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+            Event { title: "Standup".into(), start: at(9, 0), time_range: "09:00 – 09:30".into(), location: None, end: Some(at(9, 30)), id: 2, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+            Event { title: "Design review".into(), start: at(10, 0), time_range: "10:00 – 11:00".into(), location: None, end: Some(at(11, 0)), id: 3, colour: None, all_day: false, calendar_id: "dev-1".into(), self_status: SelfStatus::Accepted },
+        ];
+        let c = rank(&f, &Signals::default());
+        assert!(c.iter().any(|c| c.kind == CandidateKind::DayBrief), "expected DayBrief: {:?}", c.iter().map(|c| c.kind).collect::<Vec<_>>());
+        let g = compose(&f);
+        assert!(g.headline.text.contains("3 thangs today"), "headline: {:?}", g.headline.text);
+        assert!(g.headline.text.contains("first at 08:00"), "headline: {:?}", g.headline.text);
+    }
+
+    #[test]
+    fn leave_by_text_includes_time_and_location() {
+        // Event in 10 min with location, leave_buffer_min=10 → LeaveBy.
+        let mut f = base();
+        f.now = at(12, 50);
+        f.day = vec![Event {
+            title: "Lunch meeting".into(),
+            start: at(13, 0),
+            time_range: "13:00 – 14:00".into(),
+            location: Some("Room 3B".into()),
+            id: 1,
+            colour: None,
+            end: Some(at(14, 0)),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }];
+        let s = Signals { leave_buffer_min: 10, ..Default::default() };
+        let c = rank(&f, &s);
+        let lb = c.iter().find(|c| c.kind == CandidateKind::LeaveBy).expect("should have LeaveBy candidate");
+        assert_eq!(lb.headline, "Lunch meeting in 10 min");
+        assert!(lb.line2.contains("Leave by"), "line2: {:?}", lb.line2);
+        assert!(lb.line2.contains("12:50"), "line2: {:?}", lb.line2);
+        assert!(lb.line2.contains("Room 3B"), "line2: {:?}", lb.line2);
+    }
+
+    #[test]
+    fn tomorrow_headline_and_line2_asserted() {
+        // At 20:30 with no today events → "Day's done — no more thangs"
+        // and "Tomorrow: Morning standup at 09:00".
+        let mut f = base();
+        f.now = at(20, 30);
+        let tomorrow_start = Instant { secs: at(9, 0).secs + 86400 };
+        f.day = vec![Event {
+            title: "Morning standup".into(),
+            start: tomorrow_start,
+            time_range: "09:00 – 09:30".into(),
+            location: None,
+            id: 1,
+            colour: None,
+            end: Some(Instant { secs: tomorrow_start.secs + 1800 }),
+            all_day: false,
+            calendar_id: "dev-1".into(),
+            self_status: SelfStatus::Accepted,
+        }];
+        let c = rank(&f, &Signals::default());
+        let tom = c.iter().find(|c| c.kind == CandidateKind::Tomorrow).expect("should have Tomorrow candidate");
+        assert_eq!(tom.headline, "Day's done — no more thangs");
+        assert_eq!(tom.line2, "Tomorrow: Morning standup at 09:00");
+    }
+
     fn sim_bonus_zero_when_smart_off() {
         let mut f = base();
         f.day = vec![ev(13, 0)];

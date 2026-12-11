@@ -930,6 +930,45 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
 8. **Desktop check** (scripts/desktop.sh --headless, home-contract layout, `lowdown.txt` with four
    `event` lines incl. a declined one in 10 min and an all-day one): home shows "Standup in 23 min".
 
+## 2026-12-11 — Lowdown regression-suite coverage audit (roadmap/lowdown-regress-suite)
+
+1. **Core unit tests for three formerly-unasserted cases.** The ROADMAP case list at line 178
+   includes items that are 100 % host-testable through pure ranking logic but had no assertion on
+   the exact output string (LeaveBy line2, Tomorrow headline + line2, DayBrief count at boundary).
+   All three are now covered by unit tests in `crates/core/src/lowdown.rs` (the `tests` module):
+   `brief_count_of_three_events_after_5am`, `leave_by_text_includes_time_and_location`,
+   `tomorrow_headline_and_line2_asserted`. These tests run under `cargo test -p tang-core -j 4`.
+
+2. **Three new desktop fixtures for the remaining host-testable UI cases.** Fixtures follow the
+   existing `regress-lowdown-*.toml` + `lowdown-*-fixture.sh` pattern:
+   - `regress-lowdown-fiveam.toml` — 3 events after 06:00, expect_text "3 thangs today"
+   - `regress-lowdown-leaveby.toml` — event in 10 min with location, expect_text "Leave by"
+   - `regress-lowdown-eve.toml` — 20:30 nothing left, expect_text "Day's done"
+   All use `TANG_ANIMATOR_SCALE=0` for deterministic render, asserting only on a11y text labels
+   (not pixel shots).
+
+3. **Gaps covered by existing tests, not re-added.** The audit confirmed adequate coverage for:
+   - "same event in two calendars → counted once": dedupe unit test in
+     `crates/feed/tests/lowdown_smart.rs:81` (`dedupe_needs_two_calendars_close_starts_and_same_text`)
+     plus `smart::run` integration test proving drop_dupes works with the cache.
+   - "declined event → leaves animated": core `rejected_events_filtered` + fixture
+     `regress-lowdown-day.toml` expect_no_text "Skipped sync"; animation is device/video leg.
+   - "Not this thang → stays gone": `regress-lowdown-mute.toml` + core
+     `not_this_thang_mutes_the_event_and_kind` test.
+   - "smart off → no chip, lowdown.db gone": `no_cache_is_exactly_template_only` + `forget` test
+     in `lowdown_smart.rs`.
+
+4. **Device-leg pending — not faked.** These four cases are genuinely device-only and MUST NOT be
+   faked: real revoked READ_CALENDAR triggers `lowdown_smart_resume` at line 12979 of ui.rs
+   (off-limits); real reduce-motion on 10a produces different roll/animation end states; "no chip"
+   is a UI element in the Between sheet (layout.ts chip rendering); the declining animation frames
+   need gfxinfo. The PR body lists these as "device-leg pending" with what the 10a run should check.
+
+5. **ROADMAP box left unticked.** Case 7 (smart off ⇒ no chip) and case 8 (READ_CALENDAR revoked
+   ⇒ Allow state) have their data-layer logic tested but the UI-side (chip rendering, permission
+   gate) lives entirely in crates/app/src/ui.rs which is off-limits; case 9 (reduce motion ⇒ end
+   states only) is fully device-leg. After this branch, 6 of 9 are covered host-side.
+
 ## 2026-12-11 — Widget-id reconciliation check added to the Phase 8 suite (roadmap/leaked-id-regress-check)
 
 1. **The check is equality + restart stability, not leak injection.** ROADMAP Robustness
