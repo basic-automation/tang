@@ -6,7 +6,8 @@
 #
 # Order: back up → pull the Feed memory soaks → install → cold start (Tang-only,
 # 10 runs) → memory (idle, Feed) → a11y dumps at font 1.0 / 1.3 / 2.0 →
-# device-regress.sh → crash scan → restore font scale / night mode.
+# widget-id reconciliation → device-regress.sh → crash scan → restore font
+# scale / night mode.
 # Prints PASS/FAIL per check and writes OUT_DIR/report.txt.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -102,6 +103,35 @@ for fs in 1.0 1.3 2.0; do
   adb shell input keyevent KEYCODE_BACK; sleep 1
 done
 adb shell settings put system font_scale "$FONT0"
+
+# ---------- widget-id reconciliation (Phase 11 leaked-id regression) ----------
+# Tang's AppWidget host must not hold more bound ids than layout.toml has real
+# widget cells: start-up reconciliation frees the leaks (58dbd84 + e4ceafe).
+# Negative ids are Tang-drawn widgets and never bind, so they don't count.
+tang_bound_ids() {
+  adb shell dumpsys appwidget 2>/dev/null | awk -v pkg="$PKG" '
+    /hostId=/ { inhost = (index($0, "packageName=" pkg "]") > 0) }
+    inhost && /widgets\.size=/ { split($0, a, "widgets.size="); split(a[2], b, " "); n += b[1] }
+    END { print n+0 }'
+}
+layout_real_ids() {
+  adb exec-out run-as $PKG sh -c 'cat files/layout.toml' 2>/dev/null |
+    awk '/^\[\[widget\]\]$/{w=1; next} w && /^id[ ]*=/{v=$3+0; if (v >= 0) print v; w=0}' | wc -l
+}
+b1=$(tang_bound_ids); l1=$(layout_real_ids)
+if [[ -z $b1 || -z $l1 ]]; then
+  log "SKIP  widget-id reconciliation: dumpsys/layout unreadable"
+else
+  freed=$(adb logcat -d 2>/dev/null | grep -c "freeing leaked widget id" || true)
+  adb shell am force-stop $PKG; adb shell input keyevent KEYCODE_HOME; sleep 8
+  b2=$(tang_bound_ids); l2=$(layout_real_ids)
+  log "widget ids: bound $b1→$b2, layout $l1→$l2 (freed-at-start lines seen: ${freed:-0})"
+  if [[ $b1 == "$l1" && $b2 == "$l2" ]]; then
+    ok "widget-id reconciliation: bound == layout across a restart"
+  else
+    bad "widget-id reconciliation: bound($b1/$b2) != layout($l1/$l2); finish any pending bind dialog, then re-run"
+  fi
+fi
 
 # ---------- regression suite ----------
 scripts/device-regress.sh "$OUT/regress" | tee "$OUT/regress.txt" | grep -E "^(PASS|FAIL)" | sed 's/^/  /'

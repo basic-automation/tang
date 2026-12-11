@@ -4,7 +4,7 @@
 2. Build the APK if anything changed since `f7392a5`: `scripts/run.sh --no-install`.
 3. Run everything automated: `scripts/phase8-morning.sh`
    (backup → Feed soak results → install → Tang-only cold start ×10 → memory
-   idle/Feed → a11y dumps at font 1.0/1.3/2.0 → device-regress → crash scan →
+   idle/Feed → a11y dumps at font 1.0/1.3/2.0 → widget-id reconciliation → device-regress → crash scan →
    font scale and night mode restored). Report: `~/tang-backups/phase8-*/report.txt`.
 4. Expected FAILs, needing a decision, not a fix:
    - idle memory ≈ 143–178 MB vs 120 MB, Feed ≈ 177 MB vs 160 MB (Tang-only,
