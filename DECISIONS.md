@@ -3,6 +3,23 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-11 — Roadmap loop process calls (Strata coordination)
+1. **Fresh clones for merges, never reuse a possibly-dirty worker worktree.** `/tmp/tang-wt-notifcounts`
+   carried ~27k lines of uncommitted changes from an unknown actor when PR #63 needed a rebase; those
+   changes were left untouched (shared-machine rule) and the merge was done from a clean clone instead.
+2. **Reviewer briefs now carry hard rules** after the #61 review run rm -rf'd its own worktree and died:
+   no cargo builds, diff via `gh pr diff`, never delete/re-clone review directories, ~20-min time-box.
+3. **A few-line reviewer P0 is fixed by the coordinator directly** (#64: a lost `#[test]` attribute meant
+   `sim_bonus_zero_when_smart_off` was never discovered; plus a duplicate attribute). Fixed in `/tmp/tang-wt-lowfix`,
+   full `cargo test -p tang-core -j 4` re-run green (b58b1f9dd), merged without a second review round.
+4. **ROADMAP L262 was ticked at merge time** of #63 (rebase commit): goldfish confirmed both halves
+   (count chips ≥2 capped "9+", folder dot on any notified child) are genuinely done; the worker had left it unticked.
+5. **Worker slots stay idle when no slice is unblocked**, and builds are staggered under external load
+   (load avg ~44 from a `mummu` test build on this machine, RAM 102/124 GB): at most one new cargo gate
+   runs at a time until the next merge wave. The L261 dot-colour slice waits for the #64 gate to finish first.
+6. **`.briefs/` stays untracked.** PR #63 accidentally committed its brief; stripped in the rebase before merge.
+
+
 ## 2026-12-11 — Lowdown v2 logic in the v1 UI (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
 1. **v1 look on main; v2 visuals on v2.0-design** (user, relayed by Design: "the v2 ui stays in
    v2"). Main keeps v1's text-on-wallpaper Lowdown. Glass chips, ridge/cup and the tall day bar
