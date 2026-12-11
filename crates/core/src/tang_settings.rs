@@ -162,6 +162,7 @@ pub const ROWS: &[Row] = &[
     r("set-cols", Section::Home, "Grid columns", "Icons per row on home and in the drawer", &["columns", "grid", "size", "icons per row"]),
     r("set-labels", Section::Home, "App labels on home", "Show app names under home screen icons", &["labels", "names", "home labels"]),
     r("set-newapps", Section::Home, "Add new apps to home screen", "Put newly installed apps on the home screen", &["new apps", "add to home", "install"]),
+    r("set-clock24", Section::Home, "24-hour time", "Show times as 13:00 instead of 1:00 PM", &["24 hour", "military time", "clock", "time format", "am pm"]),
     r("set-rotate", Section::Home, "Allow home screen rotation", "Turn the home screen when the phone turns", &["rotation", "rotate", "landscape"]),
     r("set-dock-icons", Section::Dock, "Icons per row", "Lowering moves the rightmost dock apps to home", &["dock", "dock icons"]),
     r("set-dock-rows", Section::Dock, "Rows", "Number of dock rows", &["dock rows", "dock"]),

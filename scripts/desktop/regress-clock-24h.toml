@@ -1,0 +1,32 @@
+# Lowdown v2 clock (desktop): times are 12-hour by default ("… PM · Room 4" on Standup's chip);
+# Settings › Home screen › "24-hour time" switches every Lowdown time to 24-hour at once.
+# Data dir: scripts/desktop/lowdown-day-fixture.sh DIR and `rows = 2` on the tang:lowdown widget
+# (chips show), then ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-clock-24h.toml
+[[step]]
+wait = 4000
+expect_text = "M · Room 4"
+shot = "clock-12h"
+
+[[step]]
+long_press = [205, 420]
+wait = 900
+
+[[step]]
+tap = "Settings"
+wait = 1000
+
+[[step]]
+tap = "Home screen, "
+wait = 1000
+expect_text = "24-hour time"
+
+[[step]]
+tap = "24-hour time"
+wait = 800
+
+[[step]]
+key = "home"
+wait = 1500
+expect_text = " · Room 4"
+expect_no_text = "M · Room 4"
+shot = "clock-24h"

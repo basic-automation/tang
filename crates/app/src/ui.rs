@@ -1183,6 +1183,7 @@ impl LauncherView {
         let paths = Paths::new();
         let fresh_install = !paths.config.exists();
         let config = persist::load_config(&paths);
+        tang_core::clock::set_24h(config.clock_24h);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
         reschedule_jobs(&layout);
@@ -2017,6 +2018,7 @@ impl LauncherView {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
+                tang_core::clock::set_24h(self.config.clock_24h);
                 // Search may have gone inert: close the keyboard, drop focus.
                 if !self.pill_state().accepts_input() {
                     self.blur_field();
@@ -4584,12 +4586,7 @@ impl LauncherView {
                 Tap::None => None,
             }
         };
-        let glyph_of = |g: G| match g {
-            G::Calendar | G::AllDay => popup::Glyph::Calendar,
-            G::Alarm => popup::Glyph::Alarm,
-            G::Battery => popup::Glyph::Battery,
-            G::Weather(w) => popup::weather_glyph(w),
-        };
+        let glyph_of = |g: G| lead_glyph(g).unwrap_or(popup::Glyph::Calendar);
         // Legibility on any wallpaper region: a 2 dp halo in the theme's
         // `bg` around the `text` fill (tang_ui::wall_text_pair).
         let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
@@ -4619,7 +4616,8 @@ impl LauncherView {
             if memo.0 != rem || memo.1.len() > 64 {
                 *memo = (rem, HashMap::new());
             }
-            tang_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+            // v1 draws the headline on one line at every size.
+            tang_core::lowdown::fit_measured_lines(g, cols, rows, slot_w - 20.0, 1, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
@@ -4638,7 +4636,10 @@ impl LauncherView {
         // The date line is ~40 dp of H2 text: a 4 dp slop each side (pulled back
         // by negative margins, so nothing moves) gives it a 48 dp hit and node
         // that stops short of line 2's hit (10a audit, 2026-11-30).
-        let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
+        let mut head = div().id("lowdown-head-hit").relative().flex().items_center().gap_2().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
+            // Headline glyph rule (Lowdown v2 logic): none for event kinds; calendar / feed otherwise.
+            // motion: static (the glyph follows the headline kind; the text rolls)
+            .when_some(h.glyph.and_then(lead_glyph), |d, gl| d.child(div().size(px(18.0)).flex_none().flex().items_center().justify_center().child(glyph_px(18.0, gl, c(t.text())))))
             .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
             .children(self.a11y.mark("lowdown/head", ax_role(true), tang_core::a11y::lowdown(&h.text, false), ax_flags(true)));
         // Phase 9: the brief opens the Day sheet; its rows carry the platform taps.
@@ -4664,21 +4665,38 @@ impl LauncherView {
                 );
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
-        for (i, sp) in g.details.iter().enumerate() {
+        // Fit or drop (tang_core::lowdown::pack_chips, one row in v1): the first detail ends in
+        // "…" when it is too long; every later one shows whole or not at all — never cut.
+        let shown: Vec<usize> = {
+            let ts = cx.text_system().clone();
+            let mut memo = self.lowdown_widths.borrow_mut();
+            let widths: Vec<f32> = g.details.iter().map(|sp| {
+                let tw = *memo.1.entry(format!("p\u{1}{}", sp.text)).or_insert_with(|| tang_ui::measure_cx(&ts, &sp.text, Type::P));
+                tw.ceil() + 2.0 + if sp.glyph.is_some() { 20.0 } else { 0.0 }
+            }).collect();
+            tang_core::lowdown::pack_chips(&widths, (slot_w - 20.0).max(0.0), 1, 16.0).into_iter().map(|(i, _)| i).collect()
+        };
+        for (i, sp) in g.details.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
             // A full 48 dp row: the chip's hit area (spec J), text centred in it.
-            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0).h(px(48.0))
+            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().h(px(48.0))
+                .when(Some(&i) == shown.first(), |d| d.flex_shrink(1.0)).when(Some(&i) != shown.first(), |d| d.flex_none())
                 .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| {
                     // The event's calendar colour rolls with the event (sequenced: old fades out, new fades in).
-                    let (col, a) = match (gl, matches!(sp.tap, Tap::Event(_))) {
-                        (G::Calendar, true) => {
-                            let r = self.roll(82, i as u64, self.lowdown_colour.map(|c| format!("{c:06x}")).unwrap_or_default());
+                    // v1 look: an event detail's calendar glyph wears its calendar's colour; a clash
+                    // adds the other calendar's colour as a small dot on the glyph's corner.
+                    let (main, second) = match gl { G::Dot(a) => (a, None), G::Dots(a, b) => (a, Some(b)), _ => (None, None) };
+                    let (col, a) = match (gl, main) {
+                        (G::Dot(_) | G::Dots(..), m) => {
+                            let r = self.roll(82, i as u64, m.map(|c| format!("{c:06x}")).unwrap_or_default());
                             (u32::from_str_radix(&r.text, 16).map(gpui::rgb).unwrap_or(c(t.text())), r.alpha)
                         }
                         _ => (c(t.text()), 1.0),
                     };
-                    d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col)))
+                    d.child(div().relative().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col))
+                        // motion: static (the clash dot rides the glyph, which fades with the detail)
+                        .when_some(second, |d, b| d.child(div().absolute().right(px(-3.0)).bottom(px(-2.0)).size(px(8.0)).rounded(px(4.0)).border_1().border_color(c(t.bg())).bg(b.map(gpui::rgb).unwrap_or(c(t.accent()))))))
                 })
                 .child(text_el(("lowdown-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
@@ -4723,7 +4741,8 @@ impl LauncherView {
             .child(press)
             .child(line1)
             // C19: line 2 grows in / closes (P4), its text fades with it.
-            .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
+            // v1: one row holds only the headline (core's fit keeps details for v2's taller cells).
+            .when(lv_l2 > 0.0 && rows >= 2, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
             // Phase 9 4×2: today's timeline under the lines (fades in with the lowdown).
             .children(strip.map(|st| st.opacity(first)))
             .into_any_element()
@@ -5010,7 +5029,7 @@ impl LauncherView {
         let reads = |id: i64| self.lowdown_cache.as_ref().filter(|_| self.layout.lowdown.smart).and_then(|c| c.related.iter().find(|(e, _)| *e == id).map(|(_, v)| v.len()));
         let row = |i: usize, e: &tang_core::lowdown::Event| {
             let id = e.id;
-            let when = if e.all_day { "All day".to_owned() } else { e.time_range.clone() };
+            let when = e.range();
             let sub = match &e.location { Some(l) if !l.is_empty() => format!("{when} · {l}"), _ => when };
             let dot = e.colour.map_or(c(t.text_dim()), gpui::rgb);
             div().id(("day-ev", i)).px_5().min_h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
@@ -5059,12 +5078,13 @@ impl LauncherView {
         for (i, e) in rows.iter().enumerate() {
             sheet = sheet.child(row(i, e));
         }
-        if let Some((_, at)) = &f.alarm {
+        if let Some((at_i, at)) = &f.alarm {
+            let at = tang_core::lowdown::alarm_text(*at_i, at);
             sheet = sheet.child(
                 div().id("day-alarm").px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
-                    .children(self.a11y.mark("day/alarm", tang_core::a11y::Role::Button, format!("Alarm {at}"), tang_core::a11y::flag::CLICKABLE))
+                    .children(self.a11y.mark("day/alarm", tang_core::a11y::Role::Button, at.clone(), tang_core::a11y::flag::CLICKABLE))
                     .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, popup::Glyph::Alarm, c(t.text()))))
-                    .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(format!("Alarm {at}")))
+                    .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(at.clone()))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.day_sheet = false;
                         tang_android_bridge::lowdown::open(3, 0);
@@ -7926,6 +7946,17 @@ impl LauncherView {
                 kids.push((Some("set-newapps"), self.settings_row(t, "set-newapps", desc("set-newapps"), SetTrail::Switch(prefs.add_new_apps), ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
                     v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-clock24"), self.settings_row(t, "set-clock24", desc("set-clock24"), SetTrail::Switch(self.config.clock_24h), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.config.clock_24h = !v.config.clock_24h;
+                    tang_core::clock::set_24h(v.config.clock_24h);
+                    if let Err(e) = v.config.save(&v.paths.config) {
+                        log::error!("config.toml: {e}");
+                    }
+                    v.config_mtime = persist::mtime(&v.paths.config);
+                    // Every shown time is formatted at compose: recompose now.
+                    v.refresh_lowdown();
                     cx.notify();
                 })).into_any_element()));
                 kids.push((Some("set-rotate"), self.settings_row(t, "set-rotate", desc("set-rotate"), SetTrail::Switch(prefs.allow_rotation), ex).on_click(cx.listener(|v, _, _w, cx| {
@@ -11433,6 +11464,19 @@ enum SetTrail {
     Chevron,
 }
 
+/// A Lowdown glyph's stroke icon (None for the calendar dots, which are drawn as dots).
+fn lead_glyph(g: tang_core::lowdown::Glyph) -> Option<popup::Glyph> {
+    use tang_core::lowdown::Glyph as G;
+    Some(match g {
+        G::Calendar | G::AllDay => popup::Glyph::Calendar,
+        G::Alarm => popup::Glyph::Alarm,
+        G::Battery => popup::Glyph::Battery,
+        G::Weather(w) => popup::weather_glyph(w),
+        G::Feed => popup::Glyph::Feed,
+        G::Dot(_) | G::Dots(..) => return None,
+    })
+}
+
 fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
     popup::glyph_at(g, color, size)
 }
@@ -13165,9 +13209,9 @@ mod lowdown_mute_tests {
         let now = 20_000 * 86_400 + 9 * 3600;
         let mut f = Facts { now: Instant { secs: now }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![ev(1, now + 3600, Some("Cafe"))], alarm: None, battery: None, weather: None };
         let (_, text) = super::next_reminder(&f, 15).unwrap();
-        assert_eq!(text, "Leave for E1 at 09:45");
+        assert_eq!(text, "Leave for E1 at 9:45 AM");
         f.day = vec![ev(2, now + 3600, None)];
-        assert_eq!(super::next_reminder(&f, 15).unwrap().1, "E2 at 10:00");
+        assert_eq!(super::next_reminder(&f, 15).unwrap().1, "E2 at 10:00 AM");
         f.day = vec![ev(3, now + 300, None)];
         assert!(super::next_reminder(&f, 15).is_none(), "already inside the lead time");
     }

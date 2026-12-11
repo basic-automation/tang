@@ -191,6 +191,9 @@ pub struct Config {
     pub display_gamut: DisplayGamut,
     /// Open the keyboard on the search field when Home is shown.
     pub search_on_home: bool,
+    /// Show times as 24-hour ("13:00") instead of 12-hour ("1:00 PM"), app-wide
+    /// (Settings › Home screen › "24-hour time"; [`crate::clock`]).
+    pub clock_24h: bool,
     /// Dock apps, left to right.
     pub dock: Vec<AppId>,
     pub workspaces: Vec<Workspace>,
@@ -347,6 +350,7 @@ impl Default for Config {
             palette_mode: PaletteMode::Wallpaper,
             display_gamut: DisplayGamut::Auto,
             search_on_home: false,
+            clock_24h: false,
             dock: vec![],
             workspaces: vec![Workspace { name: "main".into(), apps: vec![] }],
             search: SearchConfig::default(),
