@@ -8855,7 +8855,7 @@ impl LauncherView {
         let paper_c = c(if emboss_proto::on() { t.bg() } else { t.surface() });
         for (r, chunk) in drawn.chunks(cols as usize).enumerate() {
             let head = if filtering { None } else { first_of.get(&(r * cols as usize)).copied() };
-            let mut row = div().relative().flex().flex_none().pb_2();
+            let mut row = div().relative().flex().flex_none().pb_5();
             if let Some(l) = head {
                 // Section header: the letter, a raised paper bump under it.
                 let (hi, lo) = if dark { (gpui::hsla(0.08, 0.3, 0.3, 0.55), gpui::hsla(0.0, 0.0, 0.0, 0.8)) } else { (gpui::hsla(0.0, 0.0, 1.0, 1.0), gpui::hsla(0.06, 0.25, 0.45, 0.45)) };
