@@ -108,18 +108,24 @@ adb shell settings put system font_scale "$FONT0"
 # Tang's AppWidget host must not hold more bound ids than layout.toml has real
 # widget cells: start-up reconciliation frees the leaks (58dbd84 + e4ceafe).
 # Negative ids are Tang-drawn widgets and never bind, so they don't count.
+# Both return "" when their source is unreadable (no device, dumpsys format
+# drift, missing layout.toml) so the SKIP branch below is actually reachable;
+# a number means the source was parsed.
 tang_bound_ids() {
   adb shell dumpsys appwidget 2>/dev/null | awk -v pkg="$PKG" '
-    /hostId=/ { inhost = (index($0, "packageName=" pkg "]") > 0) }
+    /[Hh]ost[Ii]d=/ { inhost = (index($0, "packageName=" pkg "]") > 0); if (inhost) seen=1 }
     inhost && /widgets\.size=/ { split($0, a, "widgets.size="); split(a[2], b, " "); n += b[1] }
-    END { print n+0 }'
+    END { if (seen) print n+0; else print "" }'
 }
 layout_real_ids() {
-  adb exec-out run-as $PKG sh -c 'cat files/layout.toml' 2>/dev/null |
+  local t
+  t=$(adb exec-out run-as $PKG sh -c 'cat files/layout.toml' 2>/dev/null) || { echo ""; return; }
+  [[ -n $t ]] || { echo ""; return; }
+  printf '%s\n' "$t" |
     awk '/^\[\[widget\]\]$/{w=1; next} w && /^id[ ]*=/{v=$3+0; if (v >= 0) print v; w=0}' | wc -l
 }
 b1=$(tang_bound_ids); l1=$(layout_real_ids)
-if [[ -z $b1 || -z $l1 ]]; then
+if [[ -z $b1 || -z $l1 ]]; then  # also covers b2/l2 after the restart below
   log "SKIP  widget-id reconciliation: dumpsys/layout unreadable"
 else
   freed=$(adb logcat -d 2>/dev/null | grep -c "freeing leaked widget id" || true)
