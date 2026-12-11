@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/motion", "crates/app", "crates/spike", "crates/core", "crates/theme", "crates/palette", "crates/preview", "crates/android-bridge", "crates/ui", "crates/feed", "crates/radar", "crates/desktop", "crates/desktop/shim"]
+members = ["crates/motion", "crates/app", "crates/spike", "crates/core", "crates/theme", "crates/palette", "crates/preview", "crates/android-bridge", "crates/ui", "crates/feed", "crates/smart", "crates/radar", "crates/desktop", "crates/desktop/shim"]
 exclude = ["vendor"]
 
 [profile.release]

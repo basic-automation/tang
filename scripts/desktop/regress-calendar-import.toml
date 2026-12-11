@@ -1,0 +1,24 @@
+# Calendar file import (docs/design/calendars.md): a .ics waiting in
+# calendars/inbox.ics (the picker / "Open with Tang" copy) is adopted on resume,
+# and the Calendars sheet opens on it. Seed the inbox first:
+#   mkdir -p DIR/files/calendars && cp some.ics DIR/files/calendars/inbox.ics
+[[step]]
+wait = 1500
+shot = "adopted"
+dump = true
+[[step]]
+expect_text = "Soccer season, Imported file"
+[[step]]
+tap = "Options for Soccer season"
+wait = 900
+shot = "detail"
+[[step]]
+expect_text = "Show in the Lowdown"
+[[step]]
+tap = "Remove"
+wait = 900
+[[step]]
+tap = "Remove calendar"
+wait = 900
+shot = "removed"
+dump = true

@@ -6283,6 +6283,7 @@ name = "tang-core"
 version = "0.1.0"
 dependencies = [
  "nucleo-matcher",
+ "rhai",
  "serde",
  "serde_json",
  "tang-motion",
@@ -6331,6 +6332,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tang-core",
+ "tang-smart",
  "tempfile",
  "thiserror 2.0.21",
  "tokenizers",
@@ -6373,6 +6376,19 @@ version = "0.1.0"
 dependencies = [
  "image",
  "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "tang-smart"
+version = "0.1.0"
+dependencies = [
+ "ort",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokenizers",
+ "unicode-normalization",
  "ureq",
 ]
 

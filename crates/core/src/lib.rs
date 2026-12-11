@@ -7,6 +7,7 @@ pub mod app;
 pub mod config;
 pub mod drawer;
 pub mod lowdown;
+pub mod lowdown_script;
 pub mod guard;
 pub mod icon_pack;
 pub mod motion;

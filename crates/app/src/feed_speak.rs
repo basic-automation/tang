@@ -155,7 +155,7 @@ impl LauncherView {
                 let chunks: Vec<String> = s.chunks.iter().map(|c| c.text.clone()).collect();
                 let name = self.feed.speak.key.as_ref().map(|(f, _)| self.feed_subs().iter().find(|s| s.url == *f).map(|s| s.title.clone()).unwrap_or_else(|| host_of(f))).unwrap_or_default();
                 let (rate, mut voice, title) = (self.feed.prefs.read_rate.min(3.0), self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
-                if voice.starts_with(sp::TANG_PREFIX) && !sp::voice_installed(&feed_dir()) { voice.clear() }
+                if sp::effective_voice(&voice, sp::voice_installed(&feed_dir())).is_none() { voice.clear() }
                 send(move || { eng::start(&chunks, i, rate, &voice, &title, &name); });
             }
             Cmd::Pause => { send(eng::pause); self.feed_speak_save(); }

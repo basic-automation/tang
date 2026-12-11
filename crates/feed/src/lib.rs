@@ -17,6 +17,7 @@ pub mod rules;
 pub mod script;
 pub mod signals;
 pub mod smart;
+pub mod lowdown_smart;
 pub mod speak;
 pub mod mathspeak;
 pub mod numspeak;

@@ -22,6 +22,7 @@ except the ICS download itself.
 | Nextcloud / any CalDAV | **Device via DAVx⁵** or **ICS** (`?export` link) | same | |
 | **Proton Calendar** | **ICS** "Share via link" URL | encrypted URL | No public API, no CalDAV, and the Proton app does not write to `CalendarContract`. The share link makes Proton decrypt the calendar for anyone with the link; the copy says so plainly. |
 | Anything else (webcal://, school, sports, holidays) | **ICS** | encrypted URL | `webcal://` is rewritten to `https://`. Plain `http://` is refused. |
+| **A .ics file** (a season schedule, an exported calendar, a mail attachment) | **Import** — "Import a file" in the sheet, or "Open with" / "Share to" Tang | a copy in the cache | One-time snapshot: never refreshed, no URL, nothing in the Keystore. Re-import to update. |
 
 ### Decision: no direct CalDAV in Tang
 
@@ -83,6 +84,21 @@ Instance { source: String, uid: String, title, location: Option<String>,
    enabled source in user order; `also_in` lists the others for the Day sheet.
 
 Phase 9's planned cosine dedup (≥ 0.92) layers on top of (b) for smart-on phones.
+
+### Imported files (`SourceKind::File`)
+
+An imported `.ics` is a one-time copy. "Import a file" opens the system picker
+(`ACTION_OPEN_DOCUMENT`, any type, since many file managers call `.ics` octet-stream);
+"Open with" / "Share to" Tang from Files, mail or a browser goes to
+`CalendarImportActivity` (no UI, `text/calendar` VIEW/SEND). Both copy the file (2 MB
+cap) to `files/calendars/inbox.ics`, plus its display name in `inbox.name`, and nudge
+Rust. On the next theme or resume pass, `CalendarPrefs::adopt_inbox` checks for
+`BEGIN:VCALENDAR`, renames it to `file-N.ics`, and adds a File source. It is named after
+`X-WR-CALNAME`, else the file name. The Calendars sheet then opens on it with "Imported.
+N events in the gang now." A file byte-identical to one already imported is skipped
+("Already in the gang — that exact file's imported."); an edited copy imports as new. From there it is read, merged and ranked exactly like a link
+(`CalendarPrefs::cached()`); it is never fetched (`links()` excludes it). Remove deletes
+Tang's copy only.
 
 ## Sync and refresh
 

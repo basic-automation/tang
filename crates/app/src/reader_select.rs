@@ -130,6 +130,8 @@ fn floor_char(s: &str, mut i: usize) -> usize {
 pub(super) fn word_at(s: &str, i: usize) -> Range<usize> {
     let wordy = |c: char| c.is_alphanumeric() || c == '\'' || c == '’' || c == '-' || c == '_';
     let i = floor_char(s, i.min(s.len()));
+    // Pressing a punctuation mark selects just that mark; whitespace still falls back to the word before it.
+    if let Some(c) = s[i..].chars().next().filter(|&c| !wordy(c) && !c.is_whitespace()) { return i..i + c.len_utf8() }
     let mut a = i;
     while let Some(c) = s[..a].chars().next_back() { if wordy(c) { a -= c.len_utf8() } else { break } }
     let mut b = i;

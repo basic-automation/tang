@@ -131,7 +131,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     @Override protected void onStart() { super.onStart(); WidgetHost.start(); }
     @Override protected void onStop() { WidgetHost.stop(); super.onStop(); }
     @Override protected void onActivityResult(int req, int res, Intent data) {
-        if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data) && !ThemeImport.onActivityResult(req, res, data) && !LauncherBridge.feedOnActivityResult(req, res, data)) super.onActivityResult(req, res, data);
+        if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data) && !ThemeImport.onActivityResult(req, res, data) && !CalendarImport.onActivityResult(this, req, res, data) && !LauncherBridge.feedOnActivityResult(req, res, data)) super.onActivityResult(req, res, data);
     }
     @Override protected void onResume() { super.onResume(); nativeResumed(); tiltOn(true); }
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -340,6 +340,16 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     }
 
     /** Ask for READ_CALENDAR once (lowdown's first enable); the answer re-arms the lowdown. */
+    /** Screen-off reminders were turned on: ask for POST_NOTIFICATIONS (no-op once granted). */
+    static void requestNotify() {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            a.requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 62);
+        });
+    }
+
     static void requestCalendar() {
         LauncherActivity a = current;
         if (a == null) return;

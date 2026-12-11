@@ -1,0 +1,49 @@
+# Phase 9 opt-in event notes (desktop): with "Event notes" off, Standup's line 2 has no note; on,
+# it ends "· Grab the deck". The Lowdown settings list the opt-in rows. (Fixture adds a `note` line.)
+# Data dir: scripts/desktop/lowdown-day-fixture.sh DIR and `rows = 2` on the tang:lowdown widget (line 2 shows), then
+# ./scripts/desktop.sh --headless --data DIR --script scripts/desktop/regress-lowdown-notes.toml
+[[step]]
+wait = 4000
+shot = "notes-home"
+
+[[step]]
+wait = 500
+expect_text = "Standup in 25 min"
+expect_no_text = "Grab the deck"
+
+[[step]]
+long_press = [205, 420]
+wait = 900
+
+[[step]]
+tap = "Settings"
+wait = 1000
+
+[[step]]
+tap = "The Lowdown, "
+wait = 1000
+expect_text = "Event notes"
+
+[[step]]
+wait = 100
+expect_text = "Notification text"
+
+[[step]]
+wait = 100
+expect_text = "Screen-off reminders"
+
+[[step]]
+wait = 100
+expect_text = "Ranking script"
+a11y_audit = true
+shot = "notes-settings"
+
+[[step]]
+tap = "Event notes"
+wait = 600
+
+[[step]]
+key = "home"
+wait = 1500
+expect_text = "Grab the deck"
+shot = "notes-on"

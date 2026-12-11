@@ -957,6 +957,9 @@ pub struct Layout {
     /// Lowdown weather (Phase 6): opt-in, off by default.
     #[serde(default)]
     pub weather: crate::weather::WeatherPrefs,
+    /// The Lowdown's Phase 9 settings (your day, briefs, leave-by buffer, smart picks).
+    #[serde(default)]
+    pub lowdown: crate::lowdown::LowdownPrefs,
     /// The one-time move of stacked (`at: None`) widgets onto the grid ran.
     #[serde(default)]
     pub stack_placed: bool,
@@ -1034,6 +1037,7 @@ impl Layout {
             widgets: vec![],
             icon_style: String::new(),
             weather: Default::default(),
+            lowdown: Default::default(),
             stack_placed: false,
             bottom_fitted: false,
             top_anchored: true,
