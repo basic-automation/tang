@@ -259,7 +259,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 
 **Dots**
 - [ ] Dot colour from the app icon's dominant colour (Pixel-style), contrast-checked against the wallpaper theme
-- [ ] Optional count ("3") for apps with several notifications; a folder shows a dot when any app inside has one
+- [x] Optional count ("3") for apps with several notifications; a folder shows a dot when any app inside has one — 2026-12-11: count chips on app tiles, plain dot on folders with any notified child (PR #63); dominant-colour dots remain open.
 - [ ] Respect the per-app "Allow notification dot" system setting and conversation priority; silent notifications never dot
 
 **Popup and actions**
