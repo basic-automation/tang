@@ -1016,6 +1016,8 @@ struct LauncherView {
     drawer_pitch: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     /// The drawer's glass this frame (x, y, w, h, corner radius), for the paper shader.
     drawer_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
+    /// Home glass (the Lowdown's chips), collected at paint like the drawer's.
+    home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
     /// hash of everything `drawer_entries` reads, so a quiet frame skips the
     /// per-app lowercase + sort (it only re-hashes, allocation-free).
@@ -1361,6 +1363,7 @@ impl LauncherView {
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
             drawer_glass: Default::default(),
+            home_glass: Default::default(),
             drawer_entries_memo: Default::default(),
             label_memo: Default::default(),
             home_cells: Default::default(),
@@ -4714,38 +4717,153 @@ impl LauncherView {
             bar.child(div().absolute().top(px(-3.0)).h(px(16.0)).w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(c(t.text())))
         })).flatten();
         if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
-            // v2 design: a compact raised card hugging its content — a small
-            // LOWDOWN label, the lines, an accent dot on the right.
+            // v2 design (Figma "Lowdown card"): a raised ridge filling the widget's
+            // grid cells, the content in a cup inset inside it. Line 1: headline
+            // (one line at 4×1, up to two at 4×2) + weather. Line 2: glass chips that
+            // wrap (one row at 4×1, two at 4×2): the first chip ends in … when too
+            // long, any other fits whole or drops. 4×2: the day bar fills the rest.
+            let _ = (&line1, &line2, lv_l2);
             let seen = self.lowdown_painted.clone();
-            let ink = tang_ui::wall_text_pair(t.text(), t.bg()).0;
-            let card = div()
-                .relative()
-                .w_full()
-                .px(px(20.0))
-                .py(px(16.0))
-                .pr(px(48.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
+            let ink = c(tang_ui::wall_text_pair(t.text(), t.bg()).0);
+            let tall = rows >= 2;
+            let dark = t.palette.mode == tang_theme::Mode::Dark;
+            let real_glass = emboss_proto::on();
+            let avail = (slot_w - 48.0).max(0.0);
+            let facts = self.lowdown_facts.as_ref();
+            let ev_of = |id: i64| facts.and_then(|f| f.day_events().iter().find(|e| e.id == id));
+            // Line 1: a glyph only for a non-event winner (Phase 9 rule).
+            let head_glyph = (!matches!(h.tap, Tap::Event(_))).then_some(popup::Glyph::Calendar);
+            let mut head = div().id("lowdown-head-hit").relative().flex_1().min_w_0()
+                .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
+            head = if tall {
+                head.child(div().w_full().ty(Type::H2).text_color(ink).max_h(px(64.0)).overflow_hidden().child(h.text.clone()))
+            } else {
+                head.child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
+            };
+            if let Some(k) = tap(&h.tap) {
+                head = head.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
+            }
+            let mut l1 = div().flex().items_center().gap(px(8.0)).min_w_0()
+                .children(head_glyph.map(|gl| div().size(px(20.0)).flex_none().child(glyph_px(20.0, gl, ink))))
+                .child(head);
+            if let Some(w) = &g.weather {
+                l1 = l1.child(div().id("lowdown-wx").flex().items_center().gap(px(4.0)).flex_none().opacity(wx)
+                    .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
+                    .children(wx_glyph.map(|gl| glyph_px(20.0, gl, c(t.accent()))))
+                    .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
+                    .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))));
+            }
+            // Line 2: lay the chips out by measured width.
+            let ts = cx.text_system().clone();
+            let max_rows = if tall { 2 } else { 1 };
+            let mut layout: Vec<Vec<usize>> = vec![Vec::new()];
+            let mut used = 0.0f32;
+            for (i, sp) in g.details.iter().enumerate() {
+                let w = tang_ui::measure_cx(&ts, &sp.text, Type::P) + 24.0 + if sp.glyph.is_some() { 24.0 } else { 0.0 };
+                let row = layout.last_mut().unwrap();
+                if row.is_empty() && (i == 0 || w <= avail) {
+                    row.push(i);
+                    used = w.min(avail);
+                } else if !row.is_empty() && used + 8.0 + w <= avail {
+                    row.push(i);
+                    used += 8.0 + w;
+                } else if layout.len() < max_rows && w <= avail {
+                    layout.push(vec![i]);
+                    used = w;
+                }
+            }
+            let (tint, rim) = if dark { (gpui::hsla(0.08, 0.6, 0.94, 0.12), gpui::hsla(0.08, 0.6, 0.94, 0.28)) } else { (gpui::hsla(0.0, 0.0, 1.0, 0.45), gpui::hsla(0.0, 0.0, 1.0, 0.75)) };
+            let mut chips = div().flex().flex_col().gap(px(8.0)).min_w_0();
+            for row in layout.iter().filter(|r| !r.is_empty()) {
+                let mut r = div().flex().items_center().gap(px(8.0)).min_w_0();
+                for &i in row {
+                    let sp = &g.details[i];
+                    let out = self.home_glass.clone();
+                    let mut chip = div().id(("lowdown-d", i)).relative().flex().items_center().gap(px(8.0)).h(px(32.0)).px(px(12.0)).rounded(px(16.0)).min_w_0()
+                        .when(i == row[0], |d| d.flex_shrink(1.0)).when(i != row[0], |d| d.flex_none())
+                        .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
+                        .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                            if !real_glass { return }
+                            let m = b.intersect(&window.content_mask().bounds);
+                            let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+                            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, 16.0, 0.0]) }
+                        }).absolute().inset_0());
+                    if !real_glass {
+                        chip = chip.bg(tint).border(px(1.5)).border_color(rim);
+                    }
+                    match sp.tap {
+                        // Event chips lead with the calendar's colour; a clash shows both.
+                        Tap::Event(id) => {
+                            let e = ev_of(id);
+                            let own = e.and_then(|e| e.colour).or(self.lowdown_colour).map_or(c(t.accent()), |v| gpui::rgb(v));
+                            let other = e.and_then(|e| {
+                                let end = e.end.map_or(e.start.secs + 1800, |x| x.secs);
+                                facts?.day_events().iter().find(|o| o.id != e.id && !o.all_day && o.start.secs < end && o.end.map_or(o.start.secs + 1800, |x| x.secs) > e.start.secs).and_then(|o| o.colour)
+                            });
+                            let mut dots = div().flex().flex_none().items_center().child(div().size(px(8.0)).rounded_full().bg(own));
+                            if let Some(o) = other {
+                                dots = dots.child(div().ml(px(-3.0)).size(px(8.0)).rounded_full().bg(gpui::rgb(o)));
+                            }
+                            chip = chip.child(dots);
+                        }
+                        _ => {
+                            if let Some(gl) = sp.glyph {
+                                chip = chip.child(div().size(px(16.0)).flex_none().child(glyph_px(16.0, glyph_of(gl), ink)));
+                            }
+                        }
+                    }
+                    chip = chip.child(text_el(("lowdown-dt", i), sp.text.clone(), Type::P));
+                    if let Some(k) = tap(&sp.tap) {
+                        chip = chip.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
+                    }
+                    r = r.child(chip);
+                }
+                chips = chips.child(r);
+            }
+            // 4×2: the day bar (07:00–22:00) fills what's left, hour labels under it.
+            let bar = tall.then(|| facts.map(|f| {
+                let (t0, t1) = (7 * 60, 22 * 60);
+                let day0 = f.now.secs.div_euclid(86_400) * 86_400;
+                let x = |secs: i64| (((secs - day0) / 60).clamp(t0, t1) - t0) as f32 / (t1 - t0) as f32 * avail;
+                let xm = |min: i64| (min - t0) as f32 / (t1 - t0) as f32 * avail;
+                let evs: Vec<_> = day_sheet_rows(f).into_iter().filter(|e| !e.all_day).collect();
+                let mut track = div().id("lowdown-strip").relative().flex_1().min_h(px(16.0)).w(px(avail)).rounded(px(8.0)).bg(ca(t.text(), 0x14)).overflow_hidden()
+                    .children(self.a11y.mark("lowdown/strip", tang_core::a11y::Role::View, format!("Today's timeline, {} events", evs.len()), 0));
+                for (i, e) in evs.iter().enumerate() {
+                    let (a, b) = (x(e.start.secs), x(e.end.map_or(e.start.secs + 1800, |v| v.secs)));
+                    if b - a < 1.0 { continue }
+                    track = track.child(div().id(("lowdown-strip-b", i)).absolute().top_0().bottom_0().left(px(a)).w(px((b - a).max(4.0))).rounded(px(6.0)).bg(c(t.accent())));
+                }
+                if evs.is_empty() {
+                    for hh in [9i64, 12, 15, 18, 21] {
+                        track = track.child(div().absolute().top_0().bottom_0().left(px(xm(hh * 60))).flex().items_center().child(div().w(px(1.0)).h(px(4.0)).bg(ca(t.text(), 0x40))));
+                    }
+                }
+                track = track.child(div().absolute().top_0().bottom_0().w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(ink));
+                let mut labels = div().relative().flex_none().w(px(avail)).h(px(16.0));
+                for (hh, s) in [(9i64, "9 AM"), (12, "12 PM"), (15, "3 PM"), (18, "6 PM"), (21, "9 PM")] {
+                    labels = labels.child(div().absolute().top_0().left(px(xm(hh * 60) - 16.0)).w(px(32.0)).flex().justify_center().ty(Type::Label).text_color(ca(t.text(), 0x99)).child(s));
+                }
+                div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track).child(labels)
+                    .when(evs.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
+            })).flatten();
+            let cup = div().size_full().p(px(16.0)).flex().flex_col().gap(px(12.0)).overflow_hidden()
+                .child(l1)
+                .when(!g.details.is_empty(), |d| d.child(chips))
+                .children(bar);
+            let card = div().relative().size_full().p(px(4.0)).rounded(px(24.0))
                 .child(canvas(|_, _, _| {}, move |b, _, _, _| seen.set(Some(b))).absolute().inset_0())
-                .child(div().ty(Type::Label).text_color(ca(ink, 0xa0)).child("L O W D O W N"))
-                .child(line1)
-                .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2 * 0.75)))
-                .children(wx_glyph.map(|gl| div().id("lowdown-wx-icon").absolute().right(px(20.0)).top_0().bottom_0().flex().items_center().opacity(wx).child(glyph_px(32.0, gl, c(t.accent()))).on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx)))));
+                .child(cup);
             return div()
                 .relative()
                 .top(px(8.0 * (1.0 - first)))
                 .opacity(first)
                 .flex_none()
                 .w(px(slot_w))
-                .px(px(4.0))
                 .h(px(slot_h))
+                .p(px(4.0))
                 .overflow_hidden()
-                .flex()
-                .flex_col()
-                .justify_start()
-                .pt(px(4.0))
-                .when(on, |d| d.rounded(px(20.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
+                .when(on, |d| d.rounded(px(24.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
                 .child(press)
                 .child(card)
                 .into_any_element();
@@ -11626,7 +11744,7 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     let paper = tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
     let layers: Vec<(f32, tang_theme::Rgb)> = if paper {
         // v2 design: one flat layer in the ink colour; the shadow is drawn below.
-        vec![(0.0, fill)]
+        vec![(0.0, t.bg())]
     } else {
         vec![(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)]
     };
@@ -11646,16 +11764,29 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     // Legibility on any wallpaper region: one halo (theme `bg`) behind the
     // whole layered stack, so the outline of the wordmark always meets 4.5:1.
     if paper {
-        // Soft drop shadow: a few faint copies down-right (no blur in GPUI).
-        // ~4 dp down, ~4 dp blur (the design): faint copies on two rings round the offset.
-        // Cast by the room light, like the raised shadows (follows the tilt).
+        // v2 design: the letters are a Key in the shape of the text. A 4 dp
+        // paper ridge round each letter carries the raised pair (shadow away
+        // from the room light, highlight toward it); inside, the letter is a
+        // cup: darker under its lit wall, paper across the floor.
+        let paper_c = t.bg();
         let (sx, sy) = emboss_proto::shadow_offset(4.0);
         for i in 0..16 {
-            let (r, a) = if i < 8 { (2.0f32, 0x0cu8) } else { (4.0, 0x06) };
-            let th = (i % 8) as f32 * std::f32::consts::TAU / 8.0 + if i < 8 { 0.0 } else { 0.39 };
-            stack = stack.child(layer(0.0, sx + r * th.cos(), sy + r * th.sin(), fill).text_color(ca(fill, a)).child(text.to_string()));
+            let th = i as f32 * std::f32::consts::TAU / 16.0;
+            for (r, a) in [(6.0f32, 0x07u8), (4.0, 0x0a)] {
+                stack = stack.child(layer(0.0, sx + r * th.cos(), sy + r * th.sin(), fill).text_color(ca(t.text(), a)).child(text.to_string()));
+            }
+            stack = stack.child(layer(0.0, -sx + 4.0 * th.cos(), -sy + 4.0 * th.sin(), fill).text_color(gpui::rgba(0xffffff50)).child(text.to_string()));
         }
-    } else {
+        for i in 0..16 {
+            let th = i as f32 * std::f32::consts::TAU / 16.0;
+            for r in [4.0f32, 2.0] {
+                stack = stack.child(layer(0.0, r * th.cos(), r * th.sin(), paper_c).child(text.to_string()));
+            }
+        }
+        // The cup: the letter shaded, then paper shifted 2 dp away from the light.
+        stack = stack.child(layer(0.0, 0.0, 0.0, paper_c).child(text.to_string()));
+        stack = stack.child(layer(0.0, 0.0, 0.0, fill).text_color(ca(t.text(), 0x30)).child(text.to_string()));
+        } else {
         for &(off, _) in &layers {
             for (dx, dy) in tang_ui::HALO_OFFSETS {
                 stack = stack.child(layer(off, dx, dy, halo).child(text.to_string()));
@@ -11663,13 +11794,14 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
         }
     }
     let mut field = field;
+    let cup = if paper { emboss_proto::shadow_offset(2.0) } else { (0.0, 0.0) };
     for (off, col) in layers {
         stack = match (off == 0.0, field.take()) {
             // Editing: the top layer is the field (same font, size, wrap).
-            (true, Some(f)) => stack.child(layer(off, 0.0, 0.0, col).child(f)),
+            (true, Some(f)) => stack.child(layer(off, cup.0, cup.1, col).child(f)),
             (_, f) => {
                 field = f;
-                stack.child(layer(off, 0.0, 0.0, col).child(text.to_string()))
+                stack.child(layer(off, cup.0, cup.1, col).child(text.to_string()))
             }
         };
     }
@@ -12103,7 +12235,7 @@ impl Render for LauncherView {
                 Some(arcs)
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
-            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); if self.drawer_open() { g } else { Vec::new() } };
+            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered { hg } else { Vec::new() } };
             if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());

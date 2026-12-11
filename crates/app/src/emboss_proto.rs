@@ -363,7 +363,7 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     }
     // The lowdown: a raised paper card (the design), flat on top.
     if let Some([x, y, w, h]) = card {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(20.0), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(24.0), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
     }
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
     // A negative radius: floating glass over the UI (the scrub bubble), which
