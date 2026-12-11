@@ -148,6 +148,9 @@ pub(crate) struct Gpu {
     /// edge), so `gloss` lights what the UI drew and `lustre` the paper; then
     /// `fix` sets alpha back to 1 when the sheet is opaque.
     gloss: wgpu::RenderPipeline,
+    /// The wordmark's grain: dark specks subtracted, light ones added.
+    grain_dark: wgpu::RenderPipeline,
+    grain_light: wgpu::RenderPipeline,
     lustre: wgpu::RenderPipeline,
     lustre_opaque: wgpu::RenderPipeline,
     #[allow(dead_code)]
@@ -227,6 +230,11 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
         let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
+        let grain_light = mk("emboss-grain-light", "fs_grain_light", add(wgpu::BlendFactor::One), wgpu::ColorWrites::COLOR);
+        let grain_dark = mk("emboss-grain-dark", "fs_grain_dark", Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::ReverseSubtract },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        }), wgpu::ColorWrites::COLOR);
         let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
         // Opaque sheets: the lustre also sets alpha to 1 (no separate fix pass).
         let lustre_opaque = mk("emboss-lustre-opaque", "fs_lustre", Some(wgpu::BlendState {
@@ -300,7 +308,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: shapes.as_entire_binding() },
             ],
         });
-        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+        Gpu { pipeline, sheet, gloss, grain_dark, grain_light, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
             field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_bg }
     }
 
@@ -432,6 +440,10 @@ impl Gpu {
     pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_bind_group(0, bg, &[]);
+        pass.set_pipeline(&self.grain_dark);
+        pass.draw(0..3, 0..1);
+        pass.set_pipeline(&self.grain_light);
+        pass.draw(0..3, 0..1);
         pass.set_pipeline(&self.gloss);
         pass.draw(0..3, 0..1);
         pass.set_pipeline(if self.opaque { &self.lustre_opaque } else { &self.lustre });

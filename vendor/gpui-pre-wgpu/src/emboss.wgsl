@@ -30,7 +30,7 @@ struct U {
 @group(0) @binding(2) var wall: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
 // Distance fields, recomputed only when the shapes change (fs_field):
-// fa = (key_d, key_hard, dock_d, panel_d), fb = (command bar, card, card+lit, -).
+// fa = (key_d, key_hard, dock_d, panel_d), fb = (command bar, card, card+lit, lit).
 @group(0) @binding(4) var fa: texture_2d<f32>;
 @group(0) @binding(5) var fb: texture_2d<f32>;
 
@@ -55,7 +55,7 @@ struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
     let p = v.pos.xy * 2.0;
     let c = vec4(FAR);
     let a = min(vec4(key_d_slow(p), key_hard_slow(p), dock_d_slow(p).x, panel_d_slow(p)), c);
-    let b = min(vec4(finish_d_slow(p, 1.5, 2.5), finish_d_slow(p, 5.5, 6.5), finish_d_slow(p, 5.5, 7.5), 0.0), c);
+    let b = min(vec4(finish_d_slow(p, 1.5, 2.5), finish_d_slow(p, 5.5, 6.5), finish_d_slow(p, 5.5, 7.5), finish_d_slow(p, 6.5, 7.5)), c);
     return FieldOut(a, b);
 }
 
@@ -276,6 +276,11 @@ fn vnoise(p: vec2<f32>) -> f32 {
 // `lift` strengthens the light specks where the room light falls (the tooth
 // catching it).
 fn paper(p: vec2<f32>, lift: f32) -> vec3<f32> {
+    // The wordmark's box: its grain goes on over the letters (fs_grain_*).
+    if (lit_d(p) < 0.0) { return u.paper.rgb; }
+    return specks(p, lift);
+}
+fn specks(p: vec2<f32>, lift: f32) -> vec3<f32> {
     var c = u.paper.rgb;
     if (hash(floor(p / u.cells.x)) < u.dark.a) { c = u.dark.rgb; }
     if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = mix(u.paper.rgb, u.light.rgb, lift); }
@@ -286,6 +291,7 @@ fn paper(p: vec2<f32>, lift: f32) -> vec3<f32> {
 // `lift` scales only the light specks (the sheen catching the paper's tooth).
 fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
     var c = vec4(0.0);
+    if (lit_d(p) < 0.0) { return c; }
     if (hash(floor(p / u.cells.x)) < u.dark.a) { c = vec4(0.0, 0.0, 0.0, u.a_dark); }
     let al = min(u.a_light * lift, 0.6);
     if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = vec4(al, al, al, al); }
@@ -675,4 +681,29 @@ fn float_d(p: vec2<f32>) -> f32 {
     let s = 1.0 / (1.0 + exp(so * 1.7 / (10.0 * sc)));
     if (s < 0.004) { discard; }
     return vec4(0.0, 0.0, 0.0, s * 0.22);
+}
+
+// ---- The wordmark's paper grain: its letters are paper too. ----
+// Text leaves no coverage in the frame's alpha, so the paper pass skips the
+// wordmark's box and these passes grain all of it, paper and letters alike:
+// dark specks subtracted, light ones added, each the paper pass's step from
+// the paper colour (the letters' face is that colour too).
+fn lit_d(p: vec2<f32>) -> f32 { return fld_b(p).w; }
+@fragment fn fs_grain_dark(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    if (lit_d(p) > 0.0 || u.paper.a < 0.5) { discard; }
+    if (u.paper.a > 1.5) {
+        if (hash(floor(p / u.cells.x)) >= u.dark.a) { discard; }
+        return vec4(u.paper.rgb * u.a_dark, 0.0);
+    }
+    return vec4(max(u.paper.rgb - specks(p, wall_k(p).x), vec3(0.0)), 0.0);
+}
+@fragment fn fs_grain_light(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    if (lit_d(p) > 0.0 || u.paper.a < 0.5) { discard; }
+    if (u.paper.a > 1.5) {
+        if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) >= u.light.a) { discard; }
+        return vec4((vec3(1.0) - u.paper.rgb) * min(u.a_light * tooth_lift(p), 0.6), 0.0);
+    }
+    return vec4(max(specks(p, wall_k(p).x) - u.paper.rgb, vec3(0.0)), 0.0);
 }

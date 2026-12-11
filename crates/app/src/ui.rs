@@ -4939,7 +4939,7 @@ impl LauncherView {
                 div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track).when(roomy, |d| d.child(labels))
                     .when(roomy && evs.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
             })).flatten();
-            let cup = div().size_full().px(px(16.0)).py(px(if tall { 16.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
+            let cup = div().size_full().px(px(16.0)).pt(px(if tall { 16.0 } else { 12.0 })).pb(px(if tall { 24.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
                 .child(l1)
                 .when(max_rows > 0 && !g.details.is_empty(), |d| d.child(chips))
                 .children(bar);
@@ -11893,7 +11893,10 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
             for (r, a) in [(6.0f32, 0x07u8), (4.0, 0x0a)] {
                 stack = stack.child(layer(0.0, sx + r * th.cos(), sy + r * th.sin(), fill).text_color(ca(t.text(), a)).child(text.to_string()));
             }
-            stack = stack.child(layer(0.0, -sx + 4.0 * th.cos(), -sy + 4.0 * th.sin(), fill).text_color(gpui::rgba(0xffffff50)).child(text.to_string()));
+            // Highlight as soft as the shadow (same two faint rings), like the other bumps.
+            for (r, a) in [(6.0f32, 0x0cu32), (4.0, 0x12)] {
+                stack = stack.child(layer(0.0, -sx + r * th.cos(), -sy + r * th.sin(), fill).text_color(gpui::rgba(0xffffff00 | a)).child(text.to_string()));
+            }
         }
         for i in 0..16 {
             let th = i as f32 * std::f32::consts::TAU / 16.0;
