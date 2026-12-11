@@ -241,7 +241,7 @@ fn light_up() -> [f32; 3] {
     [m * a.sin(), m * a.cos(), z]
 }
 
-pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, card: Option<[f32; 4]>, lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
@@ -368,9 +368,12 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 5]], dock: Option<[f
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
     // A negative radius: floating glass over the UI (the scrub bubble), which
     // bends the icons and bumps under it.
-    for &[x, y, w, h, r] in glass {
+    // A shape size > 0: the corners follow the icon shape (scaled to that
+    // size) plus r of padding, like the dock.
+    for &[x, y, w, h, r, shape] in glass {
         let fin = if r < 0.0 && gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock };
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: 0.0, finish: fin, corners: [1.0; 4] });
+        let (rad, corners) = if shape > 0.0 { key_corners(shape, r, w.min(h) * 0.5) } else { (r.abs().min(h * 0.5), [1.0; 4]) };
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(rad), height: 0.0, finish: fin, corners });
     }
     if let Some([x, y, w, h]) = lit {
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4] });
