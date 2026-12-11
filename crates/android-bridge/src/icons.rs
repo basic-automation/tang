@@ -68,6 +68,7 @@ impl IconKey {
     }
 }
 
+#[derive(Clone)]
 pub struct IconRgba {
     pub w: u32,
     pub h: u32,

@@ -26,6 +26,7 @@ pub mod refs;
 pub mod theme;
 #[cfg_attr(not(target_os = "android"), path = "host/widgets.rs")]
 pub mod widgets;
+pub mod widget_preview_cache;
 
 pub mod calendar;
 pub mod contacts;

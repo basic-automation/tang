@@ -25,6 +25,25 @@ what was chosen, and why.
    "Share to Tang" (SEND) passed on a second 10a turn: Files → Share lists "Add to Tang
    calendars", and the sheet opens on the new row with its count. (`am start --eu STREAM`
    can't test this: adb's URI grant doesn't cover extras; real share sheets use ClipData.)
+
+## 2026-12-11 — Widget preview cache (`roadmap/widget-preview-cache`)
+
+1. **Version in cache key: no.** A widget version is not cheaply available without
+   touching LauncherBridge.java (the JNI payload inside `widgets.rs` carries `provider`,
+   `serial` but no version field). The brief says to skip it and note the decision rather
+   than add Java-side changes. Cache key is `(provider, serial, w, h)`. Staleness is
+   acceptable: previews refresh on widget update / app restart.
+2. **Invalidation policy: clear all on `remove()`, `free()`, `retain()`.** Per-provider
+   clear would require tracking which widgets are from which provider; the JNI calls don't
+   reveal the mapping efficiently. A full clear is simple, correct, and the cache is hot
+   (64 entries max) so the miss cost is negligible.
+3. **Capacity: 64 entries, LRU eviction.** 64 covers a picker with many providers at
+   multiple sizes without unbounded memory growth.
+4. **Clone added to `IconRgba`.** The cache stores and returns clones of the rendered
+   preview. Adding `#[derive(Clone)]` to the existing struct is the minimal change.
+
+---
+
 ## 2026-12-10 — Phase 9 Lowdown UI (`claude/phase-9-lowdown-ui`)
 
 1. **The brief opens the Day sheet.** Tapping the headline no longer opens the calendar directly;

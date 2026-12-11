@@ -236,7 +236,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Page swipes and the home ↔ search swap: widgets already ride the page offset and fade (C23); check they never lag a frame behind GPUI at 120 Hz (Perfetto trace)
 
 **Picker and setup**
-- [ ] Widget previews load lazily and show blank for a moment the first time; cache rendered previews per provider + version
+- [x] Widget previews load lazily and show blank for a moment the first time; cache rendered previews per provider + version
 - [ ] A configure activity that won't finish (AccuWeather "Create Widget" with no location) leaves the user stuck there; Back must cancel cleanly (it does) and Tang should say what happened in the -ang voice
 - [ ] TalkBack: hide home's nodes from the accessibility tree while the full-screen picker is open (home was still reachable behind it, 2026-11-30)
 - [ ] Android 12+ sizing: honour `targetCellWidth/Height`, `maxResizeWidth/Height` and `reconfigurable`; offer "Reconfigure" in the widget menu where supported
