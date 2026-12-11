@@ -13,6 +13,7 @@ use tang_android_bridge::events::{self, BridgeEvent};
 use tang_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
 use tang_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
 use tang_core::menu::{menu_items, MenuFacts, MenuItem};
+use tang_core::dot_colour::{dominant_icon_colour, ensure_contrast};
 use tang_core::notif_model::NotifBadge;
 use tang_core::layout::{self as lay, Cell, Item, Label, Layout};
 use tang_core::drawer as drw;
@@ -280,13 +281,19 @@ const NOTIF_COUNT_H: f32 = 14.0;
 /// The notification badge at rest, anchored to the icon's top-right corner:
 /// the plain dot for one notification, the count for several. `None` for no
 /// notification.
-fn notif_badge_rest(t: &tang_theme::Theme, badge: NotifBadge, icon: f32) -> Option<gpui::Div> {
+///
+/// `dot_colour` is the app-icon-derived colour (Pixel-style); when `None`
+/// the theme accent is used (original behaviour).
+fn notif_badge_rest(t: &tang_theme::Theme, badge: NotifBadge, icon: f32, dot_colour: Option<tang_theme::Rgb>) -> Option<gpui::Div> {
     match badge {
         NotifBadge::None => None,
         NotifBadge::Dot => {
             // motion: static (the live tile's dot, carried into its fade-out)
             let dot = notif_dot_size(icon);
-            Some(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+            let dot_c = dot_colour.unwrap_or_else(|| t.accent());
+            // Contrast-guard: ensure the dot is visible against the wallpaper backdrop.
+            let safe_c = ensure_contrast(dot_c, t.bg(), t.accent());
+            Some(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(safe_c)).border_2().border_color(c(t.surface())))
         }
         NotifBadge::Count(label) => Some(notif_count_chip(t, label, NOTIF_COUNT_H, 1.0).top(px(-1.0)).right(px(-1.0))),
     }
@@ -294,7 +301,10 @@ fn notif_badge_rest(t: &tang_theme::Theme, badge: NotifBadge, icon: f32) -> Opti
 
 /// The notification badge scaled by `s` (0 → gone, 1 → at rest), popping from
 /// its own centre like the dot always has.
-fn notif_badge(t: &tang_theme::Theme, badge: NotifBadge, icon: f32, s: f32) -> Option<gpui::Div> {
+///
+/// `dot_colour` is the app-icon-derived colour (Pixel-style); when `None`
+/// the theme accent is used.
+fn notif_badge(t: &tang_theme::Theme, badge: NotifBadge, icon: f32, s: f32, dot_colour: Option<tang_theme::Rgb>) -> Option<gpui::Div> {
     let s = s.clamp(0.0, 1.0);
     if s <= 0.0 {
         return None;
@@ -305,7 +315,9 @@ fn notif_badge(t: &tang_theme::Theme, badge: NotifBadge, icon: f32, s: f32) -> O
             let dot = notif_dot_size(icon);
             let ds = dot * s;
             let o = -1.0 + (dot - ds) / 2.0;
-            Some(div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).opacity(s).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+            let dot_c = dot_colour.unwrap_or_else(|| t.accent());
+            let safe_c = ensure_contrast(dot_c, t.bg(), t.accent());
+            Some(div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).opacity(s).bg(c(safe_c)).border_2().border_color(c(t.surface())))
         }
         NotifBadge::Count(label) => {
             let h = NOTIF_COUNT_H * s;
@@ -1017,6 +1029,9 @@ struct LauncherView {
     icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
     /// C14 (P6): when each real icon arrived, so it fades in over its letter face.
     icon_arrived: HashMap<AppId, Instant>,
+    /// Dominant colour of each app's icon (computed when the icon arrives),
+    /// used by the notification dot for a Pixel-style per-app colour.
+    dot_colours: HashMap<AppId, tang_theme::Rgb>,
     /// C8: drawer grid FLIP, and the cell bounds its prepaint recorded.
     drawer_flip: tang_ui::flip::Flip<AppId>,
     /// C15: home grid cells (install / remove / move).
@@ -1395,6 +1410,7 @@ impl LauncherView {
             by_id: HashMap::new(),
             icons: HashMap::new(),
             icon_arrived: HashMap::new(),
+            dot_colours: HashMap::new(),
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
             drawer_entries_memo: Default::default(),
@@ -1557,6 +1573,9 @@ impl LauncherView {
                         if current.is_some_and(|c| c != stamp) {
                             continue;
                         }
+                        // Extract dominant colour from the raw icon pixels
+                        // before the icon is consumed by to_render_image.
+                        let dot_col = dominant_icon_colour(&icon.bgra, icon.w, icon.h);
                         if let Some(shape) = icon.shape {
                             if let Some(img) = to_render_image(icon) {
                                 v.card_icons.borrow_mut().insert((id, shape), Some(img));
@@ -1564,6 +1583,8 @@ impl LauncherView {
                             continue;
                         }
                         if let Some(img) = to_render_image(icon) {
+                            // Store the computed dot colour.
+                            v.dot_colours.insert(id.clone(), dot_col);
                             match v.theme_stage.as_mut() {
                                 Some(st) => {
                                     st.wait.remove(&id);
@@ -2724,7 +2745,7 @@ impl LauncherView {
         extras.extend(
             {
                 let s = self.tog(220, tkey(&id), dotted);
-                notif_badge(t, badge, icon, s).map(|d| d.into_any_element())
+                notif_badge(t, badge, icon, s, self.dot_colours.get(id).copied()).map(|d| d.into_any_element())
             }
         );
         extras.extend(
@@ -2877,7 +2898,7 @@ impl LauncherView {
             // motion: static (the live tile's badge, carried into its fade-out)
             .when(self.notif_for(&app.id).is_some(), |d| {
                 let badge = self.notif_for(&app.id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
-                match notif_badge_rest(t, badge, icon) {
+                match notif_badge_rest(t, badge, icon, self.dot_colours.get(&app.id).copied()) {
                     Some(el) => d.child(el),
                     None => d,
                 }
@@ -2920,7 +2941,9 @@ impl LauncherView {
         }
         let text: Option<SharedString> = text.map(Into::into);
         let dot = badge == NotifBadge::Dot;
-        let (shadow_c, accent, surface, text_c, bg) = (c(t.text()), c(t.accent()), c(t.surface()), t.text(), t.bg());
+        let dot_col = dot.then(|| self.dot_colours.get(&app.id).copied()).flatten().unwrap_or_else(|| t.accent());
+        let safe_dot = ensure_contrast(dot_col, t.bg(), t.accent());
+        let (shadow_c, accent, surface, text_c, bg) = (c(t.text()), c(safe_dot), c(t.surface()), t.text(), t.bg());
         let sh = tang_ui::icon::motion::SHADOW;
         let paint = move |b: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, cx: &mut App| {
             let face = icon + sh;
@@ -3273,7 +3296,7 @@ impl LauncherView {
                         // the icon's corner shape, the face inset inside it.
                         folder_face_box(icon + 2.0 * grow, c(t.text()), c(t.surface()), face).absolute().top(px(dip - grow)).left(px(dip - grow)),
                     )
-                    .children(notif_badge(t, badge, icon, bs))
+                    .children(notif_badge(t, badge, icon, bs, None))
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
@@ -11212,7 +11235,7 @@ impl LauncherView {
                     // C16: the anchor icon's badge follows the same pop in / out.
                     let badge = self.notif_for(&m.id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
                     let s = self.tog(223, tkey(&m.id), badge != NotifBadge::None);
-                    notif_badge(t, badge, size, s)
+                    notif_badge(t, badge, size, s, self.dot_colours.get(&m.id).copied())
                 })
                 .into_any_element(),
         )
