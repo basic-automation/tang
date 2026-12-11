@@ -594,7 +594,7 @@ const RAIL_W: f32 = 48.0;
 /// Drawer: space under the recent apps' glass.
 const RECENT_GAP: f32 = 16.0;
 /// Drawer: a section header's band above its first row, and the gap above its letter.
-const SECTION_H: f32 = 58.0;
+const SECTION_H: f32 = 72.0;
 const SECTION_GAP: f32 = 14.0;
 
 /// Rail scrub in progress: pan start (pans report their start position) + travel.
