@@ -929,3 +929,25 @@ Note: PR #38 also appends a short section to DECISIONS.md; whichever PR merges s
    didn't). All-day uses the calendar glyph; `Tap::None` taps nothing.
 8. **Desktop check** (scripts/desktop.sh --headless, home-contract layout, `lowdown.txt` with four
    `event` lines incl. a declined one in 10 min and an all-day one): home shows "Standup in 23 min".
+
+## 2026-12-11 — Widget-id reconciliation check added to the Phase 8 suite (roadmap/leaked-id-regress-check)
+
+1. **The check is equality + restart stability, not leak injection.** ROADMAP Robustness
+   "Leaked AppWidget ids are freed on start … add the regression check to the Phase 8 suite":
+   the new section of `scripts/phase8-morning.sh` compares the ids bound to Tang's AppWidget
+   host (`dumpsys appwidget`, `widgets.size` under Tang's `hostId`) against the real widget
+   cells in `files/layout.toml` (`[[widget]]` with `id >= 0`; negative ids are Tang-drawn
+   widgets and never bind, mirroring `Layout::leaked_widget_ids`'s `id >= 0` filter), then
+   force-stops + relaunches once and re-counts. Start-up reconciliation frees leaks, so equal
+   counts before and after a restart is exactly the no-leak invariant; injecting a real leak
+   on-device was judged too invasive for an automated suite run.
+2. **Unreadable dumpsys/logcat → SKIP, not FAIL** (Android-version drift in `dumpsys`
+   formatting shouldn't fail the suite), matching the soak section's convention. A pending
+   bind dialog can legitimately make bound > layout transiently; the FAIL message says to
+   finish the dialog and re-run.
+3. **Validated on the 10a** (5B291JEA304193) at merge time: bound=0/layout=0 before and after
+   one force-stop+HOME restart, Tang foregrounded, no "freeing leaked widget id" lines;
+   `bash -n` clean. The full suite run stays with the next Phase 8 morning session — the box
+   is ticked because the check exists and its parse/count logic is proven against the live
+   device; a fresh leak-detection demo on real hardware remains possible via the host unit
+   tests (`leaked_widget_ids_regression`).

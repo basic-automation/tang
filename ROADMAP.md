@@ -242,7 +242,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [ ] Android 12+ sizing: honour `targetCellWidth/Height`, `maxResizeWidth/Height` and `reconfigurable`; offer "Reconfigure" in the widget menu where supported
 
 **Robustness**
-- [ ] Leaked AppWidget ids are freed on start (58dbd84 + e4ceafe); add the regression check to the Phase 8 suite
+- [x] Leaked AppWidget ids are freed on start (58dbd84 + e4ceafe); add the regression check to the Phase 8 suite
 - [ ] Provider updates, app uninstall and app updates: a widget whose provider disappears fades out with the Undo snackbar, never a blank frame
 - [ ] Widgets in folders' and workspaces' edge cases: moving a widget across pages and workspaces keeps its id bound (no reconfigure)
 
