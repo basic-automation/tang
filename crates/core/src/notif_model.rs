@@ -63,6 +63,55 @@ pub enum NotifEvent {
     },
 }
 
+/// What a home tile draws over its icon's top-right corner for a count.
+///
+/// One notification keeps the plain dot the launcher has always drawn; two or
+/// more show the number, capped as `"9+"` so the badge stays one or two glyphs
+/// wide and legible on the smallest tiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifBadge {
+    /// No live notification: nothing is drawn.
+    None,
+    /// One notification: the plain dot.
+    Dot,
+    /// Two or more: the count, already capped (`"2"` … `"9"`, `"9+"`).
+    Count(&'static str),
+}
+
+/// Counts at or above this show as `"9+"` (the label is static, so drawing a
+/// tile allocates nothing).
+pub const COUNT_CAP: u32 = 9;
+
+/// Labels `"2"` … `"9"`, indexed by `count - 2`.
+const COUNT_LABELS: [&str; 8] = ["2", "3", "4", "5", "6", "7", "8", "9"];
+
+impl NotifBadge {
+    /// Badge for `count` live notifications: 0 → none, 1 → dot, 2+ → count.
+    pub fn for_count(count: u32) -> Self {
+        match count {
+            0 => NotifBadge::None,
+            1 => NotifBadge::Dot,
+            2..=COUNT_CAP => NotifBadge::Count(COUNT_LABELS[(count - 2) as usize]),
+            _ => NotifBadge::Count("9+"),
+        }
+    }
+
+    /// The chip label for a count badge (`"3"`, `"9+"`); none for the dot and
+    /// for no badge.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            NotifBadge::Count(label) => Some(label),
+            NotifBadge::None | NotifBadge::Dot => None,
+        }
+    }
+
+    /// Folder aggregation: a folder shows the plain dot when any app inside has
+    /// a notification. Folders never sum their children's counts.
+    pub fn folder(has_notification: impl IntoIterator<Item = bool>) -> Self {
+        if has_notification.into_iter().any(|on| on) { NotifBadge::Dot } else { NotifBadge::None }
+    }
+}
+
 /// Per-package summary the model tracks.
 ///
 /// Only the fields needed for dot/count decisions are stored.
@@ -402,6 +451,41 @@ mod tests {
         m.handle(&post_simple("com.example.foo", 1));
         assert!(m.dot_for("com.example.foo"));
         assert_eq!(m.count_for("com.example.foo"), 1);
+    }
+
+    #[test]
+    fn badge_none_without_notifications() {
+        assert_eq!(NotifBadge::for_count(0), NotifBadge::None);
+        assert_eq!(NotifBadge::None.label(), None);
+    }
+
+    #[test]
+    fn badge_dot_for_one_notification() {
+        assert_eq!(NotifBadge::for_count(1), NotifBadge::Dot);
+        assert_eq!(NotifBadge::Dot.label(), None);
+    }
+
+    #[test]
+    fn badge_shows_count_for_several() {
+        assert_eq!(NotifBadge::for_count(2), NotifBadge::Count("2"));
+        assert_eq!(NotifBadge::for_count(7), NotifBadge::Count("7"));
+        assert_eq!(NotifBadge::for_count(9), NotifBadge::Count("9"));
+        assert_eq!(NotifBadge::for_count(9).label(), Some("9"));
+    }
+
+    #[test]
+    fn badge_caps_past_nine() {
+        assert_eq!(NotifBadge::for_count(10), NotifBadge::Count("9+"));
+        assert_eq!(NotifBadge::for_count(1_000), NotifBadge::Count("9+"));
+        assert_eq!(NotifBadge::for_count(10).label(), Some("9+"));
+    }
+
+    #[test]
+    fn folder_badge_is_a_dot_not_a_sum() {
+        assert_eq!(NotifBadge::folder([false, false]), NotifBadge::None);
+        assert_eq!(NotifBadge::folder([false, true]), NotifBadge::Dot);
+        assert_eq!(NotifBadge::folder([true, true]), NotifBadge::Dot);
+        assert_eq!(NotifBadge::folder([] as [bool; 0]), NotifBadge::None);
     }
 
     #[test]

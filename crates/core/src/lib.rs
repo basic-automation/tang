@@ -3,6 +3,7 @@
 
 pub mod a11y;
 pub mod calendar;
+pub mod clock;
 pub mod app;
 pub mod config;
 pub mod drawer;

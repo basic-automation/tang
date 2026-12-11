@@ -13,6 +13,7 @@ use tang_android_bridge::events::{self, BridgeEvent};
 use tang_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
 use tang_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
 use tang_core::menu::{menu_items, MenuFacts, MenuItem};
+use tang_core::notif_model::NotifBadge;
 use tang_core::layout::{self as lay, Cell, Item, Label, Layout};
 use tang_core::drawer as drw;
 use tang_core::motion::{self, Spring};
@@ -268,6 +269,78 @@ fn label_h() -> f32 {
     LABEL_H * tang_ui::font_scale()
 }
 const DOCK_GAP: f32 = 8.0;
+
+/// Dot diameter for an icon `icon` dp across (the pre-count badge size).
+fn notif_dot_size(icon: f32) -> f32 {
+    (icon * 0.25).clamp(8.0, 12.0)
+}
+
+/// Height of a count badge. Larger than the dot so one line of `Type::Label`
+/// digits fits legibly (ROADMAP Phase 12: counts stay legible at small tiles).
+const NOTIF_COUNT_H: f32 = 14.0;
+
+/// The notification badge at rest, anchored to the icon's top-right corner:
+/// the plain dot for one notification, the count for several. `None` for no
+/// notification.
+fn notif_badge_rest(t: &tang_theme::Theme, badge: NotifBadge, icon: f32) -> Option<gpui::Div> {
+    match badge {
+        NotifBadge::None => None,
+        NotifBadge::Dot => {
+            // motion: static (the live tile's dot, carried into its fade-out)
+            let dot = notif_dot_size(icon);
+            Some(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+        }
+        NotifBadge::Count(label) => Some(notif_count_chip(t, label, NOTIF_COUNT_H, 1.0).top(px(-1.0)).right(px(-1.0))),
+    }
+}
+
+/// The notification badge scaled by `s` (0 → gone, 1 → at rest), popping from
+/// its own centre like the dot always has.
+fn notif_badge(t: &tang_theme::Theme, badge: NotifBadge, icon: f32, s: f32) -> Option<gpui::Div> {
+    let s = s.clamp(0.0, 1.0);
+    if s <= 0.0 {
+        return None;
+    }
+    match badge {
+        NotifBadge::None => None,
+        NotifBadge::Dot => {
+            let dot = notif_dot_size(icon);
+            let ds = dot * s;
+            let o = -1.0 + (dot - ds) / 2.0;
+            Some(div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).opacity(s).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+        }
+        NotifBadge::Count(label) => {
+            let h = NOTIF_COUNT_H * s;
+            let o = -1.0 + (NOTIF_COUNT_H - h) / 2.0;
+            Some(notif_count_chip(t, label, h, s).opacity(s).top(px(o)).right(px(o)))
+        }
+    }
+}
+
+/// Minimum width of the count chip: tall-enough circle for one glyph, 4 dp
+/// wider per extra glyph. DM Mono is monospace, so this needs no measurement.
+fn notif_count_w(label: &str, h: f32) -> f32 {
+    h + 4.0 * label.chars().count().saturating_sub(1) as f32
+}
+
+/// Accent pill `h` dp tall with `label` in the surface colour, scaled by `s`.
+fn notif_count_chip(t: &tang_theme::Theme, label: &str, h: f32, s: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .h(px(h))
+        .min_w(px(notif_count_w(label, h)))
+        .px(px(2.0 * s))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(h / 2.0))
+        .bg(c(t.accent()))
+        .text_color(c(t.bg()))
+        .text_size(tang_ui::rem(Type::Label.size() * s))
+        .font_family(Type::Label.family())
+        .font_weight(Type::Label.weight())
+        .child(label.to_string())
+}
 
 /// Height of one dock row: an unlabelled tile (icon box + its hard shadow).
 /// Fixed, so an empty or emptying row never collapses.
@@ -1142,6 +1215,7 @@ impl LauncherView {
         let paths = Paths::new();
         let fresh_install = !paths.config.exists();
         let config = persist::load_config(&paths);
+        tang_core::clock::set_24h(config.clock_24h);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
         reschedule_jobs(&layout);
@@ -2001,6 +2075,7 @@ impl LauncherView {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
+                tang_core::clock::set_24h(self.config.clock_24h);
                 // Search may have gone inert: close the keyboard, drop focus.
                 if !self.pill_state().accepts_input() {
                     self.blur_field();
@@ -2660,8 +2735,11 @@ impl LauncherView {
             // Drawer icons pop in, staggered, when the drawer opens.
             appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1.min(tang_motion::Stagger::ENTER.cap as usize))),
         };
-        // Notification dot (top-right), Pixel-style.
-        let dotted = self.notif_for(id).is_some();
+        // Notification badge (top-right), Pixel-style: one notification is the
+        // dot, two or more the count (ROADMAP Phase 12, line 262). The bridge's
+        // count is ≥ 1; a 0 from a parse fallback keeps today's dot.
+        let badge = self.notif_for(id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
+        let dotted = badge != NotifBadge::None;
         // Icon pack in use but this app is not in it (tinted fallback):
         // 8 dp highlight dot, 2 dp surface ring, bottom-left (top-right is notifications).
         let uncovered = !self.pack_covers.is_empty() && {
@@ -2703,13 +2781,8 @@ impl LauncherView {
         extras.extend(
             {
                 let s = self.tog(220, tkey(&id), dotted);
-                (s > 0.0).then(|| {
-                    let dot = (icon * 0.25).clamp(8.0, 12.0);
-                    let ds = dot * s.max(0.0);
-                    let o = -1.0 + (dot - ds) / 2.0;
-                    div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).opacity(s.clamp(0.0, 1.0)).bg(c(t.accent())).border_2().border_color(c(t.surface()))
-                })
-            }.map(|d| d.into_any_element())
+                notif_badge(t, badge, icon, s).map(|d| d.into_any_element())
+            }
         );
         extras.extend(
             {
@@ -2857,11 +2930,14 @@ impl LauncherView {
             .h(px(icon + sh))
             .child(tang_ui::icon_fill_at(sh, sh, icon, c(t.text())))
             .child(div().absolute().top_0().left_0().child(self.icon_face(&app.id, icon, &app.label)))
-            // Keep the notification dot it had, so nothing pops as it leaves.
-            // motion: static (the live tile's dot, carried into its fade-out)
+            // Keep the notification badge it had, so nothing pops as it leaves.
+            // motion: static (the live tile's badge, carried into its fade-out)
             .when(self.notif_for(&app.id).is_some(), |d| {
-                let dot = (icon * 0.25).clamp(8.0, 12.0);
-                d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+                let badge = self.notif_for(&app.id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
+                match notif_badge_rest(t, badge, icon) {
+                    Some(el) => d.child(el),
+                    None => d,
+                }
             });
         // Paused work profile stays greyed (the live tile's dim).
         let dim = 1.0 - 0.55 * self.tog(120, tkey(&app.id), app.paused).clamp(0.0, 1.0);
@@ -2893,8 +2969,14 @@ impl LauncherView {
         let t = self.themes.active();
         let dim = 1.0 - 0.55 * self.tog(120, tkey(&app.id), app.paused).clamp(0.0, 1.0);
         let text = if label { self.grid_label_memo(&app.label, cell_w, cx) } else { None };
+        let badge = self.notif_for(&app.id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
+        // A count is shaped text; the painted path can't draw it, so those
+        // cells keep the element tile (dots stay painted).
+        if badge.label().is_some() {
+            return self.leaving_tile(i, icon, cell_w, label, cell, cx);
+        }
         let text: Option<SharedString> = text.map(Into::into);
-        let dot = self.notif_for(&app.id).is_some();
+        let dot = badge == NotifBadge::Dot;
         let (shadow_c, accent, surface, text_c, bg) = (c(t.text()), c(t.accent()), c(t.surface()), t.text(), t.bg());
         let sh = tang_ui::icon::motion::SHADOW;
         let paint = move |b: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, cx: &mut App| {
@@ -3237,6 +3319,10 @@ impl LauncherView {
                 // Grid folders are raised like icons; dock folders sit on the glass.
                 let in_dock = matches!(from, lay::Source::Dock(_));
                 let faces = (self.folder_faces.clone(), fid.to_string(), self.folder_faces_painted.clone());
+                // A folder aggregates: any app inside with a notification draws
+                // the plain dot, never a sum (ROADMAP Phase 12, line 262).
+                let badge = NotifBadge::folder(f.apps.iter().map(|a| self.notif_for(a).is_some_and(|n| n.count > 0)));
+                let bs = self.tog(224, tkey(fid), badge != NotifBadge::None);
                 div().relative().size(px(icon)).flex_none()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
                         faces.0.borrow_mut().insert(faces.1.clone(), b);
@@ -3249,6 +3335,7 @@ impl LauncherView {
                         { let clear = in_dock && tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed);
                           folder_face_box(icon + 2.0 * grow, if clear { gpui::transparent_black().into() } else { c(t.text()) }, if clear { gpui::transparent_black().into() } else { c(t.surface()) }, face) }.absolute().top(px(dip - grow)).left(px(dip - grow)),
                     )
+                    .children(notif_badge(t, badge, icon, bs))
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
@@ -4592,12 +4679,7 @@ impl LauncherView {
                 Tap::None => None,
             }
         };
-        let glyph_of = |g: G| match g {
-            G::Calendar | G::AllDay => popup::Glyph::Calendar,
-            G::Alarm => popup::Glyph::Alarm,
-            G::Battery => popup::Glyph::Battery,
-            G::Weather(w) => popup::weather_glyph(w),
-        };
+        let glyph_of = |g: G| lead_glyph(g).unwrap_or(popup::Glyph::Calendar);
         // Legibility on any wallpaper region: a 2 dp halo in the theme's
         // `bg` around the `text` fill (tang_ui::wall_text_pair).
         let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
@@ -4628,7 +4710,8 @@ impl LauncherView {
             if memo.0 != rem || memo.1.len() > 64 {
                 *memo = (rem, HashMap::new());
             }
-            tang_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+            // v1 draws the headline on one line at every size.
+            tang_core::lowdown::fit_measured_lines(g, cols, rows, slot_w - if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) { 48.0 } else { 20.0 }, 1, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
@@ -4647,7 +4730,10 @@ impl LauncherView {
         // The date line is ~40 dp of H2 text: a 4 dp slop each side (pulled back
         // by negative margins, so nothing moves) gives it a 48 dp hit and node
         // that stops short of line 2's hit (10a audit, 2026-11-30).
-        let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
+        let mut head = div().id("lowdown-head-hit").relative().flex().items_center().gap_2().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
+            // Headline glyph rule (Lowdown v2 logic): none for event kinds; calendar / feed otherwise.
+            // motion: static (the glyph follows the headline kind; the text rolls)
+            .when_some(h.glyph.and_then(lead_glyph), |d, gl| d.child(div().size(px(18.0)).flex_none().flex().items_center().justify_center().child(glyph_px(18.0, gl, c(t.text())))))
             .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
             .children(self.a11y.mark("lowdown/head", ax_role(true), tang_core::a11y::lowdown(&h.text, false), ax_flags(true)));
         // Phase 9: the brief opens the Day sheet; its rows carry the platform taps.
@@ -4675,21 +4761,38 @@ impl LauncherView {
                 );
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
-        for (i, sp) in g.details.iter().enumerate() {
+        // Fit or drop (tang_core::lowdown::pack_chips, one row in v1): the first detail ends in
+        // "…" when it is too long; every later one shows whole or not at all — never cut.
+        let shown: Vec<usize> = {
+            let ts = cx.text_system().clone();
+            let mut memo = self.lowdown_widths.borrow_mut();
+            let widths: Vec<f32> = g.details.iter().map(|sp| {
+                let tw = *memo.1.entry(format!("p\u{1}{}", sp.text)).or_insert_with(|| tang_ui::measure_cx(&ts, &sp.text, Type::P));
+                tw.ceil() + 2.0 + if sp.glyph.is_some() { 20.0 } else { 0.0 }
+            }).collect();
+            tang_core::lowdown::pack_chips(&widths, (slot_w - 20.0).max(0.0), 1, 16.0).into_iter().map(|(i, _)| i).collect()
+        };
+        for (i, sp) in g.details.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
             // A full 48 dp row: the chip's hit area (spec J), text centred in it.
-            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0).h(px(48.0))
+            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().h(px(48.0))
+                .when(Some(&i) == shown.first(), |d| d.flex_shrink(1.0)).when(Some(&i) != shown.first(), |d| d.flex_none())
                 .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| {
                     // The event's calendar colour rolls with the event (sequenced: old fades out, new fades in).
-                    let (col, a) = match (gl, matches!(sp.tap, Tap::Event(_))) {
-                        (G::Calendar, true) => {
-                            let r = self.roll(82, i as u64, self.lowdown_colour.map(|c| format!("{c:06x}")).unwrap_or_default());
+                    // v1 look: an event detail's calendar glyph wears its calendar's colour; a clash
+                    // adds the other calendar's colour as a small dot on the glyph's corner.
+                    let (main, second) = match gl { G::Dot(a) => (a, None), G::Dots(a, b) => (a, Some(b)), _ => (None, None) };
+                    let (col, a) = match (gl, main) {
+                        (G::Dot(_) | G::Dots(..), m) => {
+                            let r = self.roll(82, i as u64, m.map(|c| format!("{c:06x}")).unwrap_or_default());
                             (u32::from_str_radix(&r.text, 16).map(gpui::rgb).unwrap_or(c(t.text())), r.alpha)
                         }
                         _ => (c(t.text()), 1.0),
                     };
-                    d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col)))
+                    d.child(div().relative().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col))
+                        // motion: static (the clash dot rides the glyph, which fades with the detail)
+                        .when_some(second, |d, b| d.child(div().absolute().right(px(-3.0)).bottom(px(-2.0)).size(px(8.0)).rounded(px(4.0)).border_1().border_color(c(t.bg())).bg(b.map(gpui::rgb).unwrap_or(c(t.accent()))))))
                 })
                 .child(text_el(("lowdown-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
@@ -4732,7 +4835,8 @@ impl LauncherView {
             let facts = self.lowdown_facts.as_ref();
             let ev_of = |id: i64| facts.and_then(|f| f.day_events().iter().find(|e| e.id == id));
             // Line 1: a glyph only for a non-event winner (Phase 9 rule).
-            let head_glyph = (!matches!(h.tap, Tap::Event(_))).then_some(popup::Glyph::Calendar);
+            // The glyph rule lives in tang_core (headline_glyph): none for event winners.
+            let head_glyph = h.glyph.and_then(lead_glyph);
             let mut head = div().id("lowdown-head-hit").relative().flex_1().min_w_0()
                 .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
             head = head.child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2));
@@ -4755,21 +4859,10 @@ impl LauncherView {
             // row and the day bar; taller cards get a second row and the hour labels.
             let roomy = slot_h >= 192.0;
             let max_rows = if !tall { 0 } else if roomy { 2 } else { 1 };
-            let mut layout: Vec<Vec<usize>> = vec![Vec::new()];
-            let mut used = 0.0f32;
-            for (i, sp) in g.details.iter().enumerate().filter(|_| max_rows > 0) {
-                let w = tang_ui::measure_cx(&ts, &sp.text, Type::P) + 24.0 + if sp.glyph.is_some() { 24.0 } else { 0.0 };
-                let row = layout.last_mut().unwrap();
-                if row.is_empty() && (i == 0 || w <= avail) {
-                    row.push(i);
-                    used = w.min(avail);
-                } else if !row.is_empty() && used + 8.0 + w <= avail {
-                    row.push(i);
-                    used += 8.0 + w;
-                } else if layout.len() < max_rows && w <= avail {
-                    layout.push(vec![i]);
-                    used = w;
-                }
+            let widths: Vec<f32> = g.details.iter().map(|sp| tang_ui::measure_cx(&ts, &sp.text, Type::P) + 24.0 + if sp.glyph.is_some() { 24.0 } else { 0.0 }).collect();
+            let mut layout: Vec<Vec<usize>> = vec![Vec::new(); max_rows];
+            for (i, r) in tang_core::lowdown::pack_chips(&widths, avail, max_rows, 8.0) {
+                layout[r].push(i);
             }
             let (tint, rim) = if dark { (gpui::hsla(0.08, 0.6, 0.94, 0.12), gpui::hsla(0.08, 0.6, 0.94, 0.28)) } else { (gpui::hsla(0.0, 0.0, 1.0, 0.45), gpui::hsla(0.0, 0.0, 1.0, 0.75)) };
             let mut chips = div().flex().flex_col().gap(px(8.0)).min_w_0();
@@ -4885,7 +4978,8 @@ impl LauncherView {
             .child(press)
             .child(line1)
             // C19: line 2 grows in / closes (P4), its text fades with it.
-            .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
+            // v1: one row holds only the headline (core's fit keeps details for v2's taller cells).
+            .when(lv_l2 > 0.0 && rows >= 2, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
             // Phase 9 4×2: today's timeline under the lines (fades in with the lowdown).
             .children(strip.map(|st| st.opacity(first)))
             .into_any_element()
@@ -5172,7 +5266,7 @@ impl LauncherView {
         let reads = |id: i64| self.lowdown_cache.as_ref().filter(|_| self.layout.lowdown.smart).and_then(|c| c.related.iter().find(|(e, _)| *e == id).map(|(_, v)| v.len()));
         let row = |i: usize, e: &tang_core::lowdown::Event| {
             let id = e.id;
-            let when = if e.all_day { "All day".to_owned() } else { e.time_range.clone() };
+            let when = e.range();
             let sub = match &e.location { Some(l) if !l.is_empty() => format!("{when} · {l}"), _ => when };
             let dot = e.colour.map_or(c(t.text_dim()), gpui::rgb);
             div().id(("day-ev", i)).px_5().min_h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
@@ -5221,12 +5315,13 @@ impl LauncherView {
         for (i, e) in rows.iter().enumerate() {
             sheet = sheet.child(row(i, e));
         }
-        if let Some((_, at)) = &f.alarm {
+        if let Some((at_i, at)) = &f.alarm {
+            let at = tang_core::lowdown::alarm_text(*at_i, at);
             sheet = sheet.child(
                 div().id("day-alarm").px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
-                    .children(self.a11y.mark("day/alarm", tang_core::a11y::Role::Button, format!("Alarm {at}"), tang_core::a11y::flag::CLICKABLE))
+                    .children(self.a11y.mark("day/alarm", tang_core::a11y::Role::Button, at.clone(), tang_core::a11y::flag::CLICKABLE))
                     .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, popup::Glyph::Alarm, c(t.text()))))
-                    .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(format!("Alarm {at}")))
+                    .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(at.clone()))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.day_sheet = false;
                         tang_android_bridge::lowdown::open(3, 0);
@@ -8088,6 +8183,17 @@ impl LauncherView {
                 kids.push((Some("set-newapps"), self.settings_row(t, "set-newapps", desc("set-newapps"), SetTrail::Switch(prefs.add_new_apps), ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
                     v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-clock24"), self.settings_row(t, "set-clock24", desc("set-clock24"), SetTrail::Switch(self.config.clock_24h), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.config.clock_24h = !v.config.clock_24h;
+                    tang_core::clock::set_24h(v.config.clock_24h);
+                    if let Err(e) = v.config.save(&v.paths.config) {
+                        log::error!("config.toml: {e}");
+                    }
+                    v.config_mtime = persist::mtime(&v.paths.config);
+                    // Every shown time is formatted at compose: recompose now.
+                    v.refresh_lowdown();
                     cx.notify();
                 })).into_any_element()));
                 kids.push((Some("set-rotate"), self.settings_row(t, "set-rotate", desc("set-rotate"), SetTrail::Switch(prefs.allow_rotation), ex).on_click(cx.listener(|v, _, _w, cx| {
@@ -11422,7 +11528,6 @@ impl LauncherView {
         if moving {
             self.icons_moving.set(true);
         }
-        let dot = (size * 0.25).clamp(8.0, 12.0);
         Some(
             div()
                 .absolute()
@@ -11431,9 +11536,10 @@ impl LauncherView {
                 .size(px(size))
                 .child(el)
                 .children({
-                    // C16: the anchor icon's dot follows the same pop in / out.
-                    let s = self.tog(223, tkey(&m.id), self.notif_for(&m.id).is_some());
-                    (s > 0.0).then(|| div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot * s.max(0.0))).rounded(px(dot)).opacity(s.clamp(0.0, 1.0)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+                    // C16: the anchor icon's badge follows the same pop in / out.
+                    let badge = self.notif_for(&m.id).map_or(NotifBadge::None, |n| NotifBadge::for_count(n.count.max(1)));
+                    let s = self.tog(223, tkey(&m.id), badge != NotifBadge::None);
+                    notif_badge(t, badge, size, s)
                 })
                 .into_any_element(),
         )
@@ -11683,6 +11789,19 @@ enum SetTrail {
     Switch(bool),
     Value(String),
     Chevron,
+}
+
+/// A Lowdown glyph's stroke icon (None for the calendar dots, which are drawn as dots).
+fn lead_glyph(g: tang_core::lowdown::Glyph) -> Option<popup::Glyph> {
+    use tang_core::lowdown::Glyph as G;
+    Some(match g {
+        G::Calendar | G::AllDay => popup::Glyph::Calendar,
+        G::Alarm => popup::Glyph::Alarm,
+        G::Battery => popup::Glyph::Battery,
+        G::Weather(w) => popup::weather_glyph(w),
+        G::Feed => popup::Glyph::Feed,
+        G::Dot(_) | G::Dots(..) => return None,
+    })
 }
 
 fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
@@ -13234,6 +13353,43 @@ mod motion_k_tests {
 }
 
 #[cfg(test)]
+mod notif_badge_layout_tests {
+    use super::*;
+
+    /// The badge text a tile draws for the bridge's count: nothing, the dot,
+    /// or the capped number (ui.rs draws a chip for the label).
+    fn drawn_label(count: u32) -> Option<&'static str> {
+        NotifBadge::for_count(count.max(1)).label()
+    }
+
+    #[test]
+    fn one_notification_keeps_the_dot() {
+        assert_eq!(drawn_label(1), None);
+    }
+
+    #[test]
+    fn several_notifications_show_a_count() {
+        assert_eq!(drawn_label(3), Some("3"));
+        assert_eq!(drawn_label(9), Some("9"));
+        assert_eq!(drawn_label(12), Some("9+"));
+    }
+
+    #[test]
+    fn count_chip_widens_one_glyph_at_a_time() {
+        // A single glyph is a circle `h` wide; "9+" is two glyphs, 4 dp wider.
+        assert_eq!(notif_count_w("3", 14.0), 14.0);
+        assert_eq!(notif_count_w("9+", 14.0), 18.0);
+    }
+
+    #[test]
+    fn dot_size_follows_the_icon_and_stays_legible() {
+        assert_eq!(notif_dot_size(24.0), 8.0);
+        assert_eq!(notif_dot_size(32.0), 8.0);
+        assert_eq!(notif_dot_size(48.0), 12.0);
+    }
+}
+
+#[cfg(test)]
 mod overlay_rule_tests {
     /// Minimal flag struct mirroring the overlay flags that
     /// `overlays_cover_home` consults. Full `LauncherView` is not
@@ -13492,9 +13648,9 @@ mod lowdown_mute_tests {
         let now = 20_000 * 86_400 + 9 * 3600;
         let mut f = Facts { now: Instant { secs: now }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, day: vec![ev(1, now + 3600, Some("Cafe"))], alarm: None, battery: None, weather: None };
         let (_, text) = super::next_reminder(&f, 15).unwrap();
-        assert_eq!(text, "Leave for E1 at 09:45");
+        assert_eq!(text, "Leave for E1 at 9:45 AM");
         f.day = vec![ev(2, now + 3600, None)];
-        assert_eq!(super::next_reminder(&f, 15).unwrap().1, "E2 at 10:00");
+        assert_eq!(super::next_reminder(&f, 15).unwrap().1, "E2 at 10:00 AM");
         f.day = vec![ev(3, now + 300, None)];
         assert!(super::next_reminder(&f, 15).is_none(), "already inside the lead time");
     }
