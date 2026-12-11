@@ -20,6 +20,10 @@ what was chosen, and why.
 6. **`.briefs/` stays untracked.** PR #63 accidentally committed its brief; stripped in the rebase before merge.
 
 
+## 2026-12-11 — The Lowdown always shows the weather (`claude/lowdown-weather`)
+
+User (relayed by Design): "the lowdown should show the weather". `fit_room` no longer drops the weather for a long headline (it still hides below 4 cells wide). The headline makes room instead: a date takes its short form; a day brief takes shorter wordings that keep the time whole ("4 thangs today, first at 6:30 AM" → "4 thangs, first at 6:30 AM" → "First at 6:30 AM"); only then does the UI ellipsize. Found on the 10a, where the 12-hour clock cut the brief to "first at 6:3…". Design's app-side override on v2.0-design can go once it merges main.
+
 ## 2026-12-11 — Lowdown v2 logic in the v1 UI (`claude/lowdown-v2`, Figma "Lowdown v2" 85:1732)
 1. **v1 look on main; v2 visuals on v2.0-design** (user, relayed by Design: "the v2 ui stays in
    v2"). Main keeps v1's text-on-wallpaper Lowdown. Glass chips, ridge/cup and the tall day bar
