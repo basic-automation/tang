@@ -1,9 +1,19 @@
 //! Android app widgets hosted by `WidgetHost.java` (AppWidgetHost) as real
 //! Views over the GPUI surface. Rust owns placement and visibility.
+//!
+//! A process-local [`PreviewCache`] prevents repeated JNI/RemoteViews round
+//! trips when the widget picker re-opens within the same process lifetime.
+//! Staleness is acceptable: previews refresh on widget update / app restart.
 
+use std::sync::LazyLock;
 use jni::objects::JValue;
 
 use crate::refs::{call_bridge, jstring};
+use crate::widget_preview_cache::PreviewCache;
+
+/// Preview cache shared by all calls to [`preview`].
+/// Entries are evicted when a widget is removed or retained away.
+static PREVIEW_CACHE: LazyLock<PreviewCache> = LazyLock::new(PreviewCache::new);
 
 pub use crate::widget_providers::{parse_providers, Provider};
 
@@ -47,6 +57,7 @@ pub fn place(id: i32, rect: [i32; 4], dp: (i32, i32)) {
 }
 
 /// Keep only these widget views (others are taken off screen, ids stay bound).
+/// Clears the preview cache since retained ids may change whose widget is shown.
 pub fn retain(ids: &[i32]) {
     let _ = call_bridge("widgetRetain", |env, cls| {
         let arr = env.new_int_array(ids.len()).map_err(|e| e.to_string())?;
@@ -55,10 +66,21 @@ pub fn retain(ids: &[i32]) {
             .map(|_| ())
             .map_err(|e| e.to_string())
     });
+    // Invalidate cache: the retained set changed, previews may be stale.
+    PREVIEW_CACHE.clear();
 }
 
 /// Preview image of a provider (falls back to its icon), w×h straight BGRA.
+///
+/// Results are cached in [`PREVIEW_CACHE`] so the same key re-renders from
+/// memory instead of a JNI/RemoteViews round trip.
 pub fn preview(provider: &str, serial: u64, w: u32, h: u32) -> Option<crate::icons::IconRgba> {
+    // Fast path: return cached entry.
+    if let Some(cached) = PREVIEW_CACHE.get(provider, serial, w, h) {
+        return Some(cached);
+    }
+
+    // Miss: JNI round trip.
     let len = (w * h * 4) as usize;
     let mut buf = vec![0u8; len];
     let ok = call_bridge("widgetPreview", |env, cls| {
@@ -79,7 +101,11 @@ pub fn preview(provider: &str, serial: u64, w: u32, h: u32) -> Option<crate::ico
         return None;
     }
     crate::icons::rgba_premul_to_bgra(&mut buf);
-    Some(crate::icons::IconRgba { w, h, bgra: buf, stamp: (0, 0), shape: None })
+    let icon = crate::icons::IconRgba { w, h, bgra: buf, stamp: (0, 0), shape: None };
+
+    // Cache the freshly rendered preview.
+    PREVIEW_CACHE.insert(provider, serial, w, h, icon.clone());
+    Some(icon)
 }
 
 /// Allocate an id without binding (pin requests bind on accept).
@@ -115,15 +141,20 @@ pub fn free(id: i32) {
     let _ = call_bridge("widgetFree", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("widgetFree"), jni::jni_sig!("(I)V"), &[JValue::Int(id)]).map(|_| ()).map_err(|e| e.to_string())
     });
+    // Invalidate cache since a freed widget may belong to a changed provider.
+    PREVIEW_CACHE.clear();
 }
 
-/// Remove the widget and free its id.
+/// Remove the widget and free its id. Clears the preview cache so stale
+/// entries for the removed widget are not returned.
 pub fn remove(id: i32) {
     let _ = call_bridge("widgetRemove", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("widgetRemove"), jni::jni_sig!("(I)V"), &[JValue::Int(id)])
             .map(|_| ())
             .map_err(|e| e.to_string())
     });
+    // Invalidate cache: a removed widget's preview is now stale.
+    PREVIEW_CACHE.clear();
 }
 
 /// Translate (px) and fade every widget frame; render-thread properties only
