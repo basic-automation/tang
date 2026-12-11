@@ -116,6 +116,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("decodeArgb", "([B)[I"),
     ("setSystemWallpaper", "(Ljava/nio/ByteBuffer;III)Z"),
     ("themeImportPick", "()Z"),
+    ("calImportPick", "()Z"),
     ("setLightBars", "(Z)V"),
     ("setArticleAwake", "(Z)V"),
     ("imeSync", "(Ljava/lang/String;IIIIIZZ)V"),

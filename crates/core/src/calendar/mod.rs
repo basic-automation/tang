@@ -94,6 +94,9 @@ pub enum SourceKind {
     Device { calendar_id: i64, #[serde(default)] account: String },
     /// An ICS link; the URL itself lives encrypted in the Android Keystore box.
     Ics { provider: Provider },
+    /// An imported .ics file: a snapshot copied into the cache once, never
+    /// refreshed (no URL, nothing in the Keystore).
+    File,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +160,50 @@ impl CalendarPrefs {
 
     pub fn links(&self) -> impl Iterator<Item = &Source> { self.sources.iter().filter(|s| matches!(s.kind, SourceKind::Ics { .. })) }
 
+    /// Imported files.
+    pub fn files(&self) -> impl Iterator<Item = &Source> { self.sources.iter().filter(|s| matches!(s.kind, SourceKind::File)) }
+
+    /// Everything read from `calendars/<id>.ics`: links and imported files.
+    pub fn cached(&self) -> impl Iterator<Item = &Source> { self.sources.iter().filter(|s| matches!(s.kind, SourceKind::Ics { .. } | SourceKind::File)) }
+
+    /// Fresh id for an imported file ("file-1", "file-2", …).
+    pub fn new_file_id(&self) -> String {
+        (1..).map(|n| format!("file-{n}")).find(|id| !self.sources.iter().any(|s| &s.id == id)).unwrap()
+    }
+
+    /// Adopt the import inbox (`calendars/inbox.ics`, written by the picker or
+    /// "Open with Tang"): check it is a calendar, move it to `<id>.ics` and add
+    /// a File source named after the calendar (else the file name). The inbox
+    /// is gone afterwards either way. Ok((id, events)) or a literal reason.
+    pub fn adopt_inbox(&mut self, dir: &std::path::Path, file_name: &str) -> Option<Result<(String, usize), &'static str>> {
+        let inbox = dir.join(INBOX);
+        let text = std::fs::read_to_string(&inbox).ok()?;
+        let _ = std::fs::remove_file(dir.join(INBOX_NAME));
+        let cal = ics::parse(&text);
+        if !text.contains("BEGIN:VCALENDAR") {
+            let _ = std::fs::remove_file(&inbox);
+            return Some(Err("That file isn't a calendar (.ics)."));
+        }
+        let id = self.new_file_id();
+        if std::fs::rename(&inbox, dir.join(format!("{id}.ics"))).is_err() {
+            let _ = std::fs::remove_file(&inbox);
+            return Some(Err("Couldn't save the file."));
+        }
+        let stem = file_name.trim().trim_end_matches(".ics").trim_end_matches(".ICS").trim();
+        let name = cal.name.clone().filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| if stem.is_empty() { "Imported calendar".into() } else { stem.to_string() });
+        let colour = LINK_COLOURS[self.cached().count() % LINK_COLOURS.len()];
+        self.sources.push(Source { id: id.clone(), name, colour, enabled: true, kind: SourceKind::File });
+        Some(Ok((id, cal.events.len())))
+    }
+}
+
+/// Import inbox in `files/calendars/`: the copied file, and its display name.
+pub const INBOX: &str = "inbox.ics";
+pub const INBOX_NAME: &str = "inbox.name";
+
+impl CalendarPrefs {
+
     /// Fresh id for a new link ("ics-1", "ics-2", …).
     pub fn new_link_id(&self) -> String {
         (1..).map(|n| format!("ics-{n}")).find(|id| !self.sources.iter().any(|s| &s.id == id)).unwrap()
@@ -213,6 +260,34 @@ pub fn count_line(n: usize) -> String {
 #[cfg(test)]
 mod pick_tests {
     use super::*;
+
+    #[test]
+    fn inbox_is_adopted_once_as_a_file_source() {
+        let dir = std::env::temp_dir().join(format!("tang-inbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = CalendarPrefs::default();
+        assert_eq!(p.adopt_inbox(&dir, "x.ics"), None, "no inbox, nothing to do");
+        std::fs::write(dir.join(INBOX), "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Soccer\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Game\r\nDTSTART:20261212T150000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap();
+        assert_eq!(p.adopt_inbox(&dir, "season.ics"), Some(Ok(("file-1".into(), 1))));
+        assert!(dir.join("file-1.ics").is_file() && !dir.join(INBOX).exists());
+        assert_eq!(p.sources[0].name, "Soccer");
+        assert_eq!(p.sources[0].kind, SourceKind::File);
+        // Named after the file when the calendar has no name; ids don't collide.
+        std::fs::write(dir.join(INBOX), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").unwrap();
+        assert_eq!(p.adopt_inbox(&dir, "Holidays 2027.ics"), Some(Ok(("file-2".into(), 0))));
+        assert_eq!(p.sources[1].name, "Holidays 2027");
+        // Not a calendar: refused and cleaned up.
+        std::fs::write(dir.join(INBOX), "hello").unwrap();
+        assert_eq!(p.adopt_inbox(&dir, "notes.txt"), Some(Err("That file isn't a calendar (.ics).")));
+        assert!(!dir.join(INBOX).exists());
+        assert_eq!(p.cached().count(), 2);
+        assert_eq!(p.links().count(), 0, "files are never fetched");
+        // Round-trips through calendars.toml.
+        let back: CalendarPrefs = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn account_types_map() {
         assert_eq!(Provider::from_account_type("com.google"), Some(Provider::Google));

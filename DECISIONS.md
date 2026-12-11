@@ -3,6 +3,28 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-10 — Calendar file import (`claude/ics-file-import`)
+
+1. **Snapshot, not a subscription.** An imported `.ics` is copied once and never refreshed:
+   a file has no URL to fetch again. The sheet says so ("a one-time copy, it won't refresh"),
+   and re-importing is the update path. Feeds that change belong on the link path.
+2. **One inbox, adopted by Rust.** The picker and "Open with Tang" both write
+   `calendars/inbox.ics` and reuse the theme-import nudge (`themeImportReady`). Rust adopts the
+   file on the next theme/resume pass, so there is no new JNI callback and no id handshake.
+   A second import before adoption replaces the first; that's acceptable for a manual action.
+3. **Separate no-UI activity for Open with / Share.** LauncherActivity is the singleTask HOME
+   activity, so VIEW/SEND filters there would fight the launcher's task rules. A Theme.NoDisplay
+   `CalendarImportActivity` copies the file and sends the user home, where the sheet opens.
+4. **Picker accepts any type; the content decides.** Many file managers label `.ics` as
+   application/octet-stream, so the picker allows it and text/plain, and anything without
+   `BEGIN:VCALENDAR` is refused with a literal message. The cap is 2 MB, the same as links.
+5. **10a check (same day).** Picker import, "Open with Tang" (VIEW intent) and Remove pass
+   on the 10a. Two bugs found and fixed there: the import activity used Theme.NoDisplay,
+   which must finish() before onResume, so every Open with crashed (now translucent). And
+   a row imported while the sheet was open kept a blank count (adoption now reloads).
+   "Share to Tang" (SEND) passed on a second 10a turn: Files → Share lists "Add to Tang
+   calendars", and the sheet opens on the new row with its count. (`am start --eu STREAM`
+   can't test this: adb's URI grant doesn't cover extras; real share sheets use ClipData.)
 ## 2026-12-10 — Phase 9 Lowdown UI (`claude/phase-9-lowdown-ui`)
 
 1. **The brief opens the Day sheet.** Tapping the headline no longer opens the calendar directly;
