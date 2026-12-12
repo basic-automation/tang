@@ -164,7 +164,7 @@ impl LauncherView {
         {
             {
                 let content: AnyElement = match provider {
-                    lay::TANG_WORDMARK => super::wordmark_ex(&t, r[3], &self.wordmark_label(), r[2], self.wordmark_field_el(cx)),
+                    lay::TANG_WORDMARK => super::wordmark_ex(&t, r[3], &self.wordmark_label(), r[2], self.wordmark_field_el(cx), true),
                     lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
                     lay::TANG_LOWDOWN => self.lowdown_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),

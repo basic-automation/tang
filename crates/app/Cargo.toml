@@ -27,6 +27,8 @@ gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "5fd
 android-activity = { version = "0.6", features = ["native-activity"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 smallvec = "1.6"
+# Rasterises the home wordmark for its distance field (wordmark_field).
+swash = "0.2"
 # Theme bundle SVG wallpapers (no text: the design SVGs are shapes only).
 resvg = { version = "0.46", default-features = false }
 log = "0.4"

@@ -88,6 +88,9 @@ struct State {
     wall: Option<(u32, u32, Arc<Vec<u8>>, u64)>,
     shapes: Vec<Shape>,
     look: Look,
+    /// The wordmark's letters as a signed distance field (device px, negative
+    /// inside): (x, y, w, h, f16 bits, generation). Raised like a card.
+    word: Option<(f32, f32, u32, u32, Arc<Vec<u16>>, u64)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -98,6 +101,25 @@ pub fn set_wallpaper(img: Option<(u32, u32, Vec<u8>)>) {
     let mut s = STATE.lock().unwrap();
     let st = s.get_or_insert_with(State::default);
     st.wall = img.map(|(w, h, px)| (w, h, Arc::new(px), GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+}
+
+/// The wordmark's letters, raised like a card: a `w`×`h` signed distance field
+/// (device px, negative inside) placed at (`x`, `y`). `None` removes them.
+/// Call only when it changes: each call re-uploads.
+pub fn set_word(word: Option<(f32, f32, u32, u32, Vec<f32>)>) {
+    let mut s = STATE.lock().unwrap();
+    let st = s.get_or_insert_with(State::default);
+    st.word = word.map(|(x, y, w, h, d)| (x, y, w, h, Arc::new(d.iter().map(|&v| f16_bits(v)).collect()), GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+}
+
+/// f32 → IEEE half bits (round toward zero; fine for distances in px).
+fn f16_bits(v: f32) -> u16 {
+    let b = v.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    if e <= 0 { return sign; }
+    if e >= 31 { return sign | 0x7bff; }
+    sign | ((e as u16) << 10) | ((b >> 13) & 0x3ff) as u16
 }
 
 /// The shapes to raise this frame. Returns `true` if they changed.
@@ -148,9 +170,6 @@ pub(crate) struct Gpu {
     /// edge), so `gloss` lights what the UI drew and `lustre` the paper; then
     /// `fix` sets alpha back to 1 when the sheet is opaque.
     gloss: wgpu::RenderPipeline,
-    /// The wordmark's grain: dark specks subtracted, light ones added.
-    grain_dark: wgpu::RenderPipeline,
-    grain_light: wgpu::RenderPipeline,
     lustre: wgpu::RenderPipeline,
     lustre_opaque: wgpu::RenderPipeline,
     #[allow(dead_code)]
@@ -161,12 +180,15 @@ pub(crate) struct Gpu {
     shapes: wgpu::Buffer,
     sampler: wgpu::Sampler,
     tex: Option<(u64, wgpu::Texture, wgpu::BindGroup)>,
+    /// The wordmark's distance field and the generation it holds (0: blank).
+    word_tex: Option<(u64, wgpu::Texture)>,
     /// Distance fields (fa, fb) at the viewport size, and what they were drawn from.
     field: Option<((u32, u32), wgpu::Texture, wgpu::Texture)>,
     field_key: Vec<f32>,
     field_dirty: bool,
     field_pipe: wgpu::RenderPipeline,
-    field_bg: wgpu::BindGroup,
+    field_layout: wgpu::BindGroupLayout,
+    field_bg: Option<wgpu::BindGroup>,
     float: wgpu::RenderPipeline,
     float_shadow: wgpu::RenderPipeline,
     snap_layout: wgpu::BindGroupLayout,
@@ -189,6 +211,7 @@ impl Gpu {
                 entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                 entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -230,11 +253,6 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
         let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
-        let grain_light = mk("emboss-grain-light", "fs_grain_light", add(wgpu::BlendFactor::One), wgpu::ColorWrites::COLOR);
-        let grain_dark = mk("emboss-grain-dark", "fs_grain_dark", Some(wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::ReverseSubtract },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
-        }), wgpu::ColorWrites::COLOR);
         let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
         // Opaque sheets: the lustre also sets alpha to 1 (no separate fix pass).
         let lustre_opaque = mk("emboss-lustre-opaque", "fs_lustre", Some(wgpu::BlendState {
@@ -281,6 +299,8 @@ impl Gpu {
             entries: &[
                 entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
                 entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
+                entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let fpl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss-field"), bind_group_layouts: &[Some(&field_layout)], immediate_size: 0 });
@@ -296,20 +316,13 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 176, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 192, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        let field_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("emboss-field"), layout: &field_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: shapes.as_entire_binding() },
-            ],
-        });
-        Gpu { pipeline, sheet, gloss, grain_dark, grain_light, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
-            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_bg }
+        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_layout, field_bg: None, word_tex: None }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -331,6 +344,37 @@ impl Gpu {
             self.field_dirty = true;
             rebind = true;
         }
+        // The wordmark's field (a 1×1 far-away stand-in when there is none).
+        let wg = st.word.as_ref().map_or(0, |w| w.5);
+        if self.word_tex.as_ref().map(|t| t.0) != Some(wg) {
+            static FAR1: std::sync::OnceLock<Arc<Vec<u16>>> = std::sync::OnceLock::new();
+            let far = FAR1.get_or_init(|| Arc::new(vec![f16_bits(6.0e4)]));
+            let (ww, wh, wd) = st.word.as_ref().map_or((1, 1, far), |w| (w.2, w.3, &w.4));
+            let size = wgpu::Extent3d { width: ww, height: wh, depth_or_array_layers: 1 };
+            let t = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("emboss-word"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R16Float, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+            });
+            let bytes: Vec<u8> = wd.iter().flat_map(|v| v.to_le_bytes()).collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &bytes, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * ww), rows_per_image: Some(wh) }, size);
+            self.word_tex = Some((wg, t));
+            self.field_dirty = true;
+            rebind = true;
+        }
+        if rebind || self.field_bg.is_none() {
+            let wv = self.word_tex.as_ref().unwrap().1.create_view(&Default::default());
+            self.field_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("emboss-field"), layout: &self.field_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.shapes.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&wv) },
+                ],
+            }));
+        }
         if rebind || self.tex.as_ref().map(|t| t.0) != Some(*g0) {
             let size = wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 };
             let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -343,6 +387,7 @@ impl Gpu {
             let view = tex.create_view(&Default::default());
             let f = self.field.as_ref().unwrap();
             let (fav, fbv) = (f.1.create_view(&Default::default()), f.2.create_view(&Default::default()));
+            let wv = self.word_tex.as_ref().unwrap().1.create_view(&Default::default());
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("emboss"), layout: &self.layout,
                 entries: &[
@@ -352,6 +397,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&fav) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&fbv) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&wv) },
                 ],
             });
             self.tex = Some((*g0, tex, bg));
@@ -368,11 +414,12 @@ impl Gpu {
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
-        let u: [f32; 44] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0, w.1, w.2 as f32, w.3 as f32]);
+        let u: [f32; 48] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0, wr[0], wr[1], wr[2], wr[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
@@ -385,7 +432,8 @@ impl Gpu {
         let att = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, depth_slice: None });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("emboss-field"), color_attachments: &[att(&av), att(&bv)], ..Default::default() });
         pass.set_pipeline(&self.field_pipe);
-        pass.set_bind_group(0, &self.field_bg, &[]);
+        let Some(fbg) = self.field_bg.as_ref() else { return };
+        pass.set_bind_group(0, fbg, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
         self.field_dirty = false;
@@ -440,10 +488,6 @@ impl Gpu {
     pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_bind_group(0, bg, &[]);
-        pass.set_pipeline(&self.grain_dark);
-        pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.grain_light);
-        pass.draw(0..3, 0..1);
         pass.set_pipeline(&self.gloss);
         pass.draw(0..3, 0..1);
         pass.set_pipeline(if self.opaque { &self.lustre_opaque } else { &self.lustre });

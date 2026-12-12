@@ -24,6 +24,8 @@ struct U {
     wash: vec4<f32>,
     // x: no shapes below this y (px); y: top of the app drawer's sheet (less wallpaper below it).
     clip: vec4<f32>,
+    // The wordmark's distance field: x, y, w, h in device px (w = 0: none).
+    word: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -33,6 +35,14 @@ struct U {
 // fa = (key_d, key_hard, dock_d, panel_d), fb = (command bar, card, card+lit, lit).
 @group(0) @binding(4) var fa: texture_2d<f32>;
 @group(0) @binding(5) var fb: texture_2d<f32>;
+@group(0) @binding(6) var wordf: texture_2d<f32>;
+// The wordmark's letters: signed distance (px, negative inside), far outside its box.
+fn word_d(p: vec2<f32>) -> f32 {
+    if (u.word.z < 1.0) { return 1e9; }
+    let uv = (p - u.word.xy) / u.word.zw;
+    if (any(uv < vec2(0.0)) || any(uv > vec2(1.0))) { return 1e9; }
+    return textureSampleLevel(wordf, smp, uv, 0.0).r;
+}
 
 fn fld_a(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
 fn fld_b(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
@@ -122,7 +132,7 @@ fn key_hard_slow(p: vec2<f32>) -> f32 {
         if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; }
         d = min(d, sd_shape(p, a, b));
     }
-    return d;
+    return min(d, word_d(p));
 }
 
 fn key_d_slow(p: vec2<f32>) -> f32 {
@@ -142,7 +152,8 @@ fn key_d_slow(p: vec2<f32>) -> f32 {
         let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
         d = mix(d, di, hh) - kk * hh * (1.0 - hh);
     }
-    return d;
+    // The wordmark's letters are raised like a card (on their own: no fusing).
+    return min(d, word_d(p));
 }
 
 // The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
@@ -193,6 +204,7 @@ fn finish_d_slow(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
         if (b.z < lo || b.z > hi) { continue; }
         d = min(d, sd_shape(p, a, b));
     }
+    if (lo < 6.0 && hi > 6.0) { d = min(d, word_d(p)); }   // the wordmark is a card
     return d;
 }
 
@@ -276,8 +288,6 @@ fn vnoise(p: vec2<f32>) -> f32 {
 // `lift` strengthens the light specks where the room light falls (the tooth
 // catching it).
 fn paper(p: vec2<f32>, lift: f32) -> vec3<f32> {
-    // The wordmark's box: its grain goes on over the letters (fs_grain_*).
-    if (lit_d(p) < 0.0) { return u.paper.rgb; }
     return specks(p, lift);
 }
 fn specks(p: vec2<f32>, lift: f32) -> vec3<f32> {
@@ -291,7 +301,6 @@ fn specks(p: vec2<f32>, lift: f32) -> vec3<f32> {
 // `lift` scales only the light specks (the sheen catching the paper's tooth).
 fn film(p: vec2<f32>, lift: f32) -> vec4<f32> {
     var c = vec4(0.0);
-    if (lit_d(p) < 0.0) { return c; }
     if (hash(floor(p / u.cells.x)) < u.dark.a) { c = vec4(0.0, 0.0, 0.0, u.a_dark); }
     let al = min(u.a_light * lift, 0.6);
     if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) < u.light.a) { c = vec4(al, al, al, al); }
@@ -681,29 +690,4 @@ fn float_d(p: vec2<f32>) -> f32 {
     let s = 1.0 / (1.0 + exp(so * 1.7 / (10.0 * sc)));
     if (s < 0.004) { discard; }
     return vec4(0.0, 0.0, 0.0, s * 0.22);
-}
-
-// ---- The wordmark's paper grain: its letters are paper too. ----
-// Text leaves no coverage in the frame's alpha, so the paper pass skips the
-// wordmark's box and these passes grain all of it, paper and letters alike:
-// dark specks subtracted, light ones added, each the paper pass's step from
-// the paper colour (the letters' face is that colour too).
-fn lit_d(p: vec2<f32>) -> f32 { return fld_b(p).w; }
-@fragment fn fs_grain_dark(v: VO) -> @location(0) vec4<f32> {
-    let p = v.pos.xy;
-    if (lit_d(p) > 0.0 || u.paper.a < 0.5) { discard; }
-    if (u.paper.a > 1.5) {
-        if (hash(floor(p / u.cells.x)) >= u.dark.a) { discard; }
-        return vec4(u.paper.rgb * u.a_dark, 0.0);
-    }
-    return vec4(max(u.paper.rgb - specks(p, wall_k(p).x), vec3(0.0)), 0.0);
-}
-@fragment fn fs_grain_light(v: VO) -> @location(0) vec4<f32> {
-    let p = v.pos.xy;
-    if (lit_d(p) > 0.0 || u.paper.a < 0.5) { discard; }
-    if (u.paper.a > 1.5) {
-        if (hash(floor(p / u.cells.y) + vec2(17.0, 41.0)) >= u.light.a) { discard; }
-        return vec4((vec3(1.0) - u.paper.rgb) * min(u.a_light * tooth_lift(p), 0.6), 0.0);
-    }
-    return vec4(max(specks(p, wall_k(p).x) - u.paper.rgb, vec3(0.0)), 0.0);
 }

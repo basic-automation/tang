@@ -27,6 +27,7 @@ gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.6" }
 gpui_mobile = { package = "tang-mobile-shim", path = "shim" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 smallvec = "1.6"
+swash = "0.2"
 resvg = { version = "0.46", default-features = false }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

@@ -30,6 +30,7 @@ mod rec_view;
 mod mem_soak;
 #[path = "emboss_proto.rs"]
 mod emboss_proto;
+mod wordmark_field;
 #[path = "feed_view.rs"]
 #[allow(dead_code)] // page entry points are called by the Phase 5 pager
 mod feed_view;
@@ -11817,11 +11818,13 @@ const WM_INK_TOP_EM: f32 = 0.231;
 const WM_INK_EM: f32 = 1.097 - WM_INK_TOP_EM;
 
 pub(crate) fn wordmark(t: &tang_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
-    wordmark_ex(t, h, text, width, None)
+    wordmark_ex(t, h, text, width, None, false)
 }
 
 /// The wordmark, with `field` (the live edit field) as its top layer.
-pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32, field: Option<AnyElement>) -> AnyElement {
+/// `raised`: the home wordmark, whose letters the renderer raises from a
+/// distance field (wordmark_field) instead of the stacked text layers.
+pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32, field: Option<AnyElement>, raised: bool) -> AnyElement {
     // The widget's size (1, 2, 3 rows) picks the font size; the text never
     // shrinks to fit. It wraps at the width and whole lines that don't fit
     // the height are hidden (user decision 2026-11-26: "fixed size, clip").
@@ -11881,6 +11884,14 @@ pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32,
     };
     // Legibility on any wallpaper region: one halo (theme `bg`) behind the
     // whole layered stack, so the outline of the wordmark always meets 4.5:1.
+    if paper && raised {
+        *wordmark_field::SPEC.lock().unwrap() = Some(wordmark_field::Spec { text: text.to_string(), size, left: 24.0, line_top, line_h, wrap_w, lines });
+        // Editing: the field's text sits on the raised letters.
+        if let Some(f) = field {
+            stack = stack.child(layer(0.0, 0.0, 0.0, fill).text_color(ca(t.text(), 0x60)).child(f));
+        }
+        return stack.into_any_element();
+    }
     if paper {
         // v2 design: the letters are a Key in the shape of the text. A 4 dp
         // paper ridge round each letter carries the raised pair (shadow away
@@ -12357,7 +12368,9 @@ impl Render for LauncherView {
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
             let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered { hg } else { Vec::new() } };
-            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), (!covered).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            // The home wordmark's letters: a distance field the paper pass raises like a card.
+            wordmark_field::update((!covered && emboss_proto::on()).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor());
+            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
