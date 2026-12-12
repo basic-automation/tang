@@ -5625,13 +5625,14 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(t.bg(), 0x8c))
+                .when(!self.glass_menus(), |d| d.bg(ca(t.bg(), 0x8c)))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.lowdown_menu = None;
                     cx.notify();
                 }))
                 .into_any_element(),
-            tang_ui::card(t)
+        ].into_iter().chain(self.float_marker()).chain([
+            self.menu_card(t)
                 .id("lowdown-menu")
                 .absolute()
                 .left(px(x))
@@ -5672,7 +5673,7 @@ impl LauncherView {
                     cx.notify();
                 })))
                 .into_any_element(),
-        ]
+        ]).collect()
     }
 
     fn wordmark_label(&self) -> String {
@@ -7611,6 +7612,35 @@ impl LauncherView {
         }
     }
 
+    /// Paper look with floating glass: menus are glass the renderer draws over
+    /// home (bumps and all), not opaque cards.
+    fn glass_menus(&self) -> bool {
+        emboss_proto::on() && gpui_wgpu::emboss::float_ok()
+    }
+
+    /// A menu's card: floating glass in the paper look (its shape goes to the
+    /// renderer at paint), else the plain card.
+    fn menu_card(&self, t: &tang_theme::Theme) -> gpui::Div {
+        if !self.glass_menus() {
+            return tang_ui::card(t);
+        }
+        let out = self.home_glass.clone();
+        div().relative().rounded(px(24.0)).child(canvas(|_, _, _| {}, move |b, _, window, _| {
+            let m = b.intersect(&window.content_mask().bounds);
+            let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, -24.0, 0.0]) }
+        }).absolute().inset_0())
+    }
+
+    /// The marker the renderer copies the frame at to draw floating glass:
+    /// put it just before a glass menu so the glass goes over everything else.
+    fn float_marker(&self) -> Option<AnyElement> {
+        self.glass_menus().then(|| {
+            let [h, s, l] = gpui_wgpu::emboss::FLOAT_MARK;
+            div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }).into_any_element()
+        })
+    }
+
     fn home_menu_view(&self, vw: f32, vh: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(m) = &self.home_menu else { return vec![] };
         let t = self.themes.active();
@@ -7644,7 +7674,8 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .into_any_element(),
-            tang_ui::card(t)
+        ].into_iter().chain(self.float_marker()).chain([
+            self.menu_card(t)
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -7763,7 +7794,7 @@ impl LauncherView {
                     cx.notify();
                 })))
                 .into_any_element(),
-        ]
+        ]).collect()
     }
 
     /// Measure the wallpaper strip behind the top text (wordmark, date) when
@@ -12314,8 +12345,9 @@ impl Render for LauncherView {
             // or folder over it hides the tiles, so the sheet's shapes go too.
             let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
                 || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
-                // Menus over home: the keys' gloss is drawn over the UI and would shine through them.
-                || self.home_menu.is_some() || self.lowdown_menu.is_some()
+                // Menus over home: the keys' gloss is drawn over the UI and would shine through
+                // opaque cards. Glass menus are drawn by the renderer over the bumps instead.
+                || ((self.home_menu.is_some() || self.lowdown_menu.is_some()) && !self.glass_menus())
                 || self.drawer_open();
             // An open folder sits on top: home keeps its raised tiles (the ones
             // from just before it opened; a11y then lists the folder's apps).
