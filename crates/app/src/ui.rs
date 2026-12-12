@@ -7773,8 +7773,19 @@ impl LauncherView {
                                         .when(glass, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
                                             out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), r, -1.0]);
                                         }).absolute().inset_0()))
-                                        .child(div().id("hm-ws-tabs").size_full().p(px(gap)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs))
+                                        // Labels clip where the well's rim begins, so they slip under the glass.
+                                        .child(div().absolute().top_0().bottom_0().left(px(gap)).right(px(gap)).overflow_hidden().child(div().id("hm-ws-tabs").size_full().py(px(gap)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs)))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
+                                        // Glass: the well's rounded ends shade what scrolls under
+                                        // them, pill and labels alike (a dark fade over both).
+                                        .when(glass, |d| {
+                                            let shade = |angle: f32| {
+                                                let solid: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.32 }.into();
+                                                let clear: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
+                                                div().absolute().top_0().bottom_0().w(px(18.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 1.0)))
+                                            };
+                                            d.child(shade(90.0).left_0().rounded_l(px(r))).child(shade(270.0).right_0().rounded_r(px(r)))
+                                        })
                                         .when(!glass && fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
                                         .when(!glass && fr > 0.0, |d| d.child(fade(270.0, fr).right_0().rounded_r(px(r))))
