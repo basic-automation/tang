@@ -371,6 +371,13 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     // A shape size > 0: the corners follow the icon shape (scaled to that
     // size) plus r of padding, like the dock.
     for &[x, y, w, h, r, shape] in glass {
+        // shape < 0: a well pressed into floating glass (an inset track).
+        if shape < 0.0 {
+            if gpui_wgpu::emboss::float_ok() {
+                shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: -1.0, finish: Finish::Float, corners: [1.0; 4] });
+            }
+            continue;
+        }
         let fin = if r < 0.0 && gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock };
         let (rad, corners) = if shape > 0.0 { key_corners(shape, r, w.min(h) * 0.5) } else { (r.abs().min(h * 0.5), [1.0; 4]) };
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(rad), height: 0.0, finish: fin, corners });

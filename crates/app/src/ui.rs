@@ -7754,12 +7754,18 @@ impl LauncherView {
                                     };
                                     let (fl, fr) = ((off / 16.0).clamp(0.0, 1.0), ((max - off) / 16.0).clamp(0.0, 1.0));
                                     let r = (seg_h + 4.0) / 2.0;
-                                    div().relative().w_full().h(px(seg_h + 4.0)).rounded(px(r)).bg(c(muted)).overflow_hidden()
+                                    let glass = self.glass_menus();
+                                    let out = self.home_glass.clone();
+                                    div().relative().w_full().h(px(seg_h + 4.0)).rounded(px(r)).when(!glass, |d| d.bg(c(muted))).overflow_hidden()
+                                        // Glass: an inset well pressed into the menu's glass.
+                                        .when(glass, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                                            out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), r, -1.0]);
+                                        }).absolute().inset_0()))
                                         .child(div().id("hm-ws-tabs").size_full().p(px(2.0)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
-                                        .when(fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
+                                        .when(!glass && fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
-                                        .when(fr > 0.0, |d| d.child(fade(270.0, fr).right_0().rounded_r(px(r))))
+                                        .when(!glass && fr > 0.0, |d| d.child(fade(270.0, fr).right_0().rounded_r(px(r))))
                                 },
                             ),
                         )
