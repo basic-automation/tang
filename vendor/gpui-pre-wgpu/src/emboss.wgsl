@@ -604,13 +604,20 @@ fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
             gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
                       float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
         }
-        let out = grad_n(gg);
-        let t = clamp(1.0 + gd / (10.0 * sc), 0.0, 1.0);
+        var out = grad_n(gg);
+        var ed = gd;
+        if (fl) {
+            let wd = well_d(p);
+            if (wd < 0.0) {
+                ed = wd;
+                out = -grad_n(vec2(well_d(p + vec2(1.0, 0.0)) - well_d(p - vec2(1.0, 0.0)),
+                                   well_d(p + vec2(0.0, 1.0)) - well_d(p - vec2(0.0, 1.0))));
+            }
+        }
+        let t = clamp(1.0 + ed / (10.0 * sc), 0.0, 1.0);
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
         let sb_ = spec_base(p, gn);
         var gs = (pow(sb_, 420.0) * 0.7 + pow(sb_, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
-        // An inset well's floor sits below the glare.
-        if (fl) { gs = gs * (1.0 - 0.9 * clamp(0.5 - well_d(p), 0.0, 1.0)); }
         return vec4(vec3(gs), 1.0);
     }
     let sb_ = spec_base(p, n);
@@ -696,24 +703,23 @@ fn well_d(p: vec2<f32>) -> f32 {
         gc += snap_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
     }
     gc = glass_finish(gc / 8.0, gd, outn, tw, sc);
-    // An inset well: the glass dips in, so its wall facing away from the light
-    // falls into shade, the far wall catches a lit line, and the floor is a
-    // touch deeper (darker).
+    // An inset well: the same glass, its lens and rim turned inward (the
+    // normal flipped), so it reads as a dip in the glass, not a bump.
     let wd = well_d(p);
-    if (wd < 6.0 * sc) {
+    if (wd < 0.5) {
         let wg = vec2(well_d(p + vec2(1.0, 0.0)) - well_d(p - vec2(1.0, 0.0)),
                       well_d(p + vec2(0.0, 1.0)) - well_d(p - vec2(0.0, 1.0)));
-        let wn = grad_n(wg);
-        let face = dot(wn, tw);
-        let inside = clamp(0.5 - wd, 0.0, 1.0);
-        let wall = 1.0 - smoothstep(0.0, 7.0 * sc, -wd);
-        // Shade cast by the near (light-side) lip onto the floor.
-        let sh = inside * (1.0 - smoothstep(0.0, 12.0 * sc, -wd)) * (0.35 + 0.65 * clamp(face, 0.0, 1.0));
-        gc = min(gc, vec3(1.0)) * (1.0 - 0.12 * inside) * (1.0 - 0.30 * sh);
-        // Far wall lit; outer lip: a thin bright line on the light side.
-        let lit = inside * wall * wall * clamp(-face, 0.0, 1.0);
-        let lip = (1.0 - smoothstep(0.0, 1.5 * sc, abs(wd))) * (0.35 + 0.5 * clamp(face, 0.0, 1.0));
-        gc = mix(gc, vec3(1.0), clamp(lit * 0.55 + lip * 0.5, 0.0, 1.0));
+        let wn = -grad_n(wg);
+        let ww = glass_warp(p, wd, wn, sc);
+        var wc = vec3(snap_at(ww.q - ww.dsp).r, snap_at(ww.q).g, snap_at(ww.q + ww.dsp).b) * 2.0;
+        for (var k = 0; k < 6; k = k + 1) {
+            let a = f32(k) * 1.0472;
+            let o = vec2(cos(a), sin(a));
+            wc += snap_at(ww.q + o * ww.fr) * 0.5;
+            wc += snap_at(ww.q + vec2(o.y, -o.x) * ww.fr * 0.5) * 0.5;
+        }
+        wc = glass_finish(wc / 8.0, wd, wn, tw, sc);
+        gc = mix(gc, wc, clamp(0.5 - wd, 0.0, 1.0));
     }
     // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
     let cov = clamp(0.5 - gd, 0.0, 1.0);
