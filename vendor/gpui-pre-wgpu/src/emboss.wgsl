@@ -360,9 +360,7 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    // The wordmark's letters are thin paper: the photo shows through them as
-    // it does through the lowdown's card face, not pressed thick like a key.
-    let cup = select(1.0, 0.25, key_d(p) < 0.0 && word_d(p) > 0.0);
+    let cup = select(1.0, 0.25, key_d(p) < 0.0);
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
