@@ -750,7 +750,16 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
     }
     // A raised pill on it: the same glass again, normal outward.
     let bd = bead_d(p);
-    if (bd < 0.5) { gc = mix(gc, glass_at(p, bd, sd_n(p, 1), tw, sc), clamp(0.5 - bd, 0.0, 1.0)); }
+    if (bd < 0.5) {
+        var bc = glass_at(p, bd, sd_n(p, 1), tw, sc);
+        // Scrolling under the well's rounded ends, it falls into their shade
+        // (left and right only; the top and bottom lips don't reach it).
+        let wn = sd_n(p, 0);
+        let endw = pow(abs(wn.x), 3.0);
+        let es = (1.0 - smoothstep(0.0, 14.0 * sc, -wd)) * endw;
+        bc = min(bc, vec3(1.0)) * (1.0 - 0.35 * es);
+        gc = mix(gc, bc, clamp(0.5 - bd, 0.0, 1.0));
+    }
     // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
     let cov = clamp(0.5 - gd, 0.0, 1.0);
     return vec4(gc, cov);
