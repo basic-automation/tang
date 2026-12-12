@@ -414,12 +414,23 @@ impl Gpu {
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
+        // Rows the floating glass covers (clip.zw), so the lustre pass only
+        // looks for it there.
+        let (mut fy0, mut fy1) = (1e9f32, -1e9f32);
+        for sh in &st.shapes[..n] {
+            match sh.finish {
+                Finish::Float => { fy0 = fy0.min(sh.rect[1]); fy1 = fy1.max(sh.rect[3]); }
+                Finish::Lobe => { let e = sh.rect[2] + sh.rect[3]; fy0 = fy0.min(sh.rect[1] - e); fy1 = fy1.max(sh.rect[1] + e); }
+                _ => {}
+            }
+        }
+        if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
         let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0, w.1, w.2 as f32, w.3 as f32]);
         let u: [f32; 48] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), 0.0, 0.0, wr[0], wr[1], wr[2], wr[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }

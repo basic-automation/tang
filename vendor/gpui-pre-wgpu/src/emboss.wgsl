@@ -582,6 +582,8 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 }
 
 // The paper: lustre, tilted by the bumps' slopes.
+fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
+
 @fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
     if (u.tint.a < 0.0) { discard; }   // debug: no light passes
@@ -590,11 +592,18 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     let n = normalize(vec3(-g.x, g.y, 1.0));
     // Glass (dock, palettes, panels) takes the light like glass: a sharp
     // glare on its flat top and a bright line where its rounded edge curves.
-    let gd = min(dock_d(p).x, panel_d(p));
+    // Floating glass (menus, folder palette) takes the same glare: it is
+    // looked for only in the rows it covers (clip.zw).
+    let fl = p.y > u.clip.z - 2.0 && p.y < u.clip.w + 2.0;
+    let gd = min(glass_d(p), select(1e9, float_d(p), fl));
     if (gd < 0.0) {
         let sc = u.shadow / 8.0;
-        let gg = vec2(min(dock_d(p + vec2(1.0, 0.0)).x, panel_d(p + vec2(1.0, 0.0))) - min(dock_d(p - vec2(1.0, 0.0)).x, panel_d(p - vec2(1.0, 0.0))),
-                      min(dock_d(p + vec2(0.0, 1.0)).x, panel_d(p + vec2(0.0, 1.0))) - min(dock_d(p - vec2(0.0, 1.0)).x, panel_d(p - vec2(0.0, 1.0))));
+        var gg = vec2(glass_d(p + vec2(1.0, 0.0)) - glass_d(p - vec2(1.0, 0.0)),
+                      glass_d(p + vec2(0.0, 1.0)) - glass_d(p - vec2(0.0, 1.0)));
+        if (fl && float_d(p) <= gd + 0.001) {
+            gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
+                      float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
+        }
         let out = grad_n(gg);
         let t = clamp(1.0 + gd / (10.0 * sc), 0.0, 1.0);
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
