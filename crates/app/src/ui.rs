@@ -30,6 +30,7 @@ mod rec_view;
 mod mem_soak;
 #[path = "emboss_proto.rs"]
 mod emboss_proto;
+#[path = "wordmark_field.rs"]
 mod wordmark_field;
 #[path = "feed_view.rs"]
 #[allow(dead_code)] // page entry points are called by the Phase 5 pager

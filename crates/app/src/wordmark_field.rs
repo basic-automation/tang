@@ -24,6 +24,9 @@ pub static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
 
 /// Room (dp) round the letters for the shadow and the bend to fade out.
 const PAD: f32 = 48.0;
+/// The paper ridge round each letter (dp, the design's 4 dp): the raised
+/// shape is the letters grown by it, so the cup is the letter itself.
+const RIDGE: f32 = 4.0;
 
 /// What was last uploaded, so the field is rebuilt only when it changes.
 static LAST: Mutex<Option<(Spec, [i32; 4], u32)>> = Mutex::new(None);
@@ -49,7 +52,7 @@ pub fn update(r: Option<[f32; 4]>, s: f32) {
     let (x0, y0) = ((r[0] * s - pad).floor(), (r[1] * s - pad).floor());
     let (w, h) = ((r[2] * s + 2.0 * pad).ceil() as usize, (r[3] * s + 2.0 * pad).ceil() as usize);
     let mask = raster(&sp, s, r[0] * s - x0, r[1] * s - y0, w, h);
-    let d = sdf(&mask, w, h);
+    let d: Vec<f32> = sdf(&mask, w, h).into_iter().map(|v| v - RIDGE * s).collect();
     gpui_wgpu::emboss::set_word(Some((x0, y0, w as u32, h as u32, d)));
 }
 
