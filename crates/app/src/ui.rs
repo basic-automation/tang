@@ -7782,9 +7782,11 @@ impl LauncherView {
                                             let shade = |angle: f32| {
                                                 let solid: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.32 }.into();
                                                 let clear: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
-                                                div().absolute().top_0().bottom_0().w(px(18.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 1.0)))
+                                                // Full width, rounded like the well (a narrow strip
+                                                // can't hold the corner radius and reads square).
+                                                div().absolute().inset_0().rounded(px(r)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 18.0 / (w - 24.0))))
                                             };
-                                            d.child(shade(90.0).left_0().rounded_l(px(r))).child(shade(270.0).right_0().rounded_r(px(r)))
+                                            d.child(shade(90.0)).child(shade(270.0))
                                         })
                                         .when(!glass && fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
