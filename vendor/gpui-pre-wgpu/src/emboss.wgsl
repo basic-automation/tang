@@ -741,7 +741,7 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
         var wc = glass_at(p, wd, -sd_n(p, 0), tw, ws);
         let lip = well_d(p - tw * 7.0 * sc + vec2(0.0, 7.0 * sc));
         let ls = 1.0 / (1.0 + exp(-lip * 1.7 / (6.0 * sc)));
-        wc = min(wc, vec3(1.0)) * (1.0 - 0.28 * ls);
+        wc = min(wc, vec3(1.0)) * (1.0 - 0.0 * ls);   // the lips' shade is a UI overlay (it covers the contents too)
         // The pill's shadow on the floor, cast away from the light.
         let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
         let ps = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));

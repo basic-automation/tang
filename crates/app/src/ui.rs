@@ -7779,14 +7779,16 @@ impl LauncherView {
                                         // Glass: the well's rounded ends shade what scrolls under
                                         // them, pill and labels alike (a dark fade over both).
                                         .when(glass, |d| {
-                                            let shade = |angle: f32| {
+                                            let shade = |angle: f32, frac: f32| {
                                                 let solid: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.32 }.into();
                                                 let clear: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
                                                 // Full width, rounded like the well (a narrow strip
                                                 // can't hold the corner radius and reads square).
-                                                div().absolute().inset_0().rounded(px(r)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 18.0 / (w - 24.0))))
+                                                div().absolute().inset_0().rounded(px(r)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, frac)))
                                             };
-                                            d.child(shade(90.0)).child(shade(270.0))
+                                            // All four lips shade what's inside (floor, pill, labels).
+                                            let (sw, sh) = (18.0 / (w - 24.0), 10.0 / (seg_h + gap * 2.0));
+                                            d.child(shade(90.0, sw)).child(shade(270.0, sw)).child(shade(180.0, sh)).child(shade(0.0, sh))
                                         })
                                         .when(!glass && fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
