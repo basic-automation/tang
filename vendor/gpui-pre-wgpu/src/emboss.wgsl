@@ -608,11 +608,9 @@ fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
         var ed = gd;
         if (fl) {
             let wd = well_d(p);
-            if (wd < 0.0) {
-                ed = wd;
-                out = -grad_n(vec2(well_d(p + vec2(1.0, 0.0)) - well_d(p - vec2(1.0, 0.0)),
-                                   well_d(p + vec2(0.0, 1.0)) - well_d(p - vec2(0.0, 1.0))));
-            }
+            if (wd < 0.0) { ed = wd; out = -sd_n(p, 0); }
+            let bd = bead_d(p);
+            if (bd < 0.0) { ed = bd; out = sd_n(p, 1); }
         }
         let t = clamp(1.0 + ed / (10.0 * sc), 0.0, 1.0);
         let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
@@ -669,15 +667,45 @@ fn float_d(p: vec2<f32>) -> f32 {
     return min(blob, pill);
 }
 
+// Raised glass pills sitting on floating glass (finish 8, height -2).
+fn bead_d(p: vec2<f32>) -> f32 {
+    var d = 1e9;
+    for (var i = 0u; i < u.count; i = i + 1u) {
+        let a = shapes[2u * i];
+        let b = shapes[2u * i + 1u];
+        if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) { d = min(d, sd_shape(p, a, b)); }
+    }
+    return d;
+}
+
 // Wells pressed into the floating glass (finish 8, height -1): inset tracks.
 fn well_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (abs(b.z - 8.0) < 0.5 && b.y < -0.5) { d = min(d, sd_shape(p, a, b)); }
+        if (abs(b.z - 8.0) < 0.5 && b.y < -0.5 && b.y > -1.5) { d = min(d, sd_shape(p, a, b)); }
     }
     return d;
+}
+
+fn sd_n(p: vec2<f32>, k: i32) -> vec2<f32> {
+    if (k == 0) {
+        return grad_n(vec2(well_d(p + vec2(1.0, 0.0)) - well_d(p - vec2(1.0, 0.0)), well_d(p + vec2(0.0, 1.0)) - well_d(p - vec2(0.0, 1.0))));
+    }
+    return grad_n(vec2(bead_d(p + vec2(1.0, 0.0)) - bead_d(p - vec2(1.0, 0.0)), bead_d(p + vec2(0.0, 1.0)) - bead_d(p - vec2(0.0, 1.0))));
+}
+// The glass (lens, frost, rim) over the frame copy for a distance + normal.
+fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
+    let ww = glass_warp(p, d, n, sc);
+    var wc = vec3(snap_at(ww.q - ww.dsp).r, snap_at(ww.q).g, snap_at(ww.q + ww.dsp).b) * 2.0;
+    for (var k = 0; k < 6; k = k + 1) {
+        let a = f32(k) * 1.0472;
+        let o = vec2(cos(a), sin(a));
+        wc += snap_at(ww.q + o * ww.fr) * 0.5;
+        wc += snap_at(ww.q + vec2(o.y, -o.x) * ww.fr * 0.5) * 0.5;
+    }
+    return glass_finish(wc / 8.0, d, n, tw, sc);
 }
 
 @fragment fn fs_float(v: VO) -> @location(0) vec4<f32> {
@@ -706,21 +734,10 @@ fn well_d(p: vec2<f32>) -> f32 {
     // An inset well: the same glass, its lens and rim turned inward (the
     // normal flipped), so it reads as a dip in the glass, not a bump.
     let wd = well_d(p);
-    if (wd < 0.5) {
-        let wg = vec2(well_d(p + vec2(1.0, 0.0)) - well_d(p - vec2(1.0, 0.0)),
-                      well_d(p + vec2(0.0, 1.0)) - well_d(p - vec2(0.0, 1.0)));
-        let wn = -grad_n(wg);
-        let ww = glass_warp(p, wd, wn, sc);
-        var wc = vec3(snap_at(ww.q - ww.dsp).r, snap_at(ww.q).g, snap_at(ww.q + ww.dsp).b) * 2.0;
-        for (var k = 0; k < 6; k = k + 1) {
-            let a = f32(k) * 1.0472;
-            let o = vec2(cos(a), sin(a));
-            wc += snap_at(ww.q + o * ww.fr) * 0.5;
-            wc += snap_at(ww.q + vec2(o.y, -o.x) * ww.fr * 0.5) * 0.5;
-        }
-        wc = glass_finish(wc / 8.0, wd, wn, tw, sc);
-        gc = mix(gc, wc, clamp(0.5 - wd, 0.0, 1.0));
-    }
+    if (wd < 0.5) { gc = mix(gc, glass_at(p, wd, -sd_n(p, 0), tw, sc), clamp(0.5 - wd, 0.0, 1.0)); }
+    // A raised pill on it: the same glass again, normal outward.
+    let bd = bead_d(p);
+    if (bd < 0.5) { gc = mix(gc, glass_at(p, bd, sd_n(p, 1), tw, sc), clamp(0.5 - bd, 0.0, 1.0)); }
     // Antialiased edge; alpha 1 = "fully the glass" (the blend uses it).
     let cov = clamp(0.5 - gd, 0.0, 1.0);
     return vec4(gc, cov);

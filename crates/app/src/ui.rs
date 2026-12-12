@@ -7704,6 +7704,8 @@ impl LauncherView {
                     // muted track of equal segments, the current one on the
                     // inverted pill.
                     let seg_h = 32.0;
+                    let glass = self.glass_menus();
+                    let out = self.home_glass.clone();
                     let tabs = order.into_iter().enumerate().map(|(n, i)| {
                         let on = i == cur;
                         div()
@@ -7720,7 +7722,16 @@ impl LauncherView {
                             .items_center()
                             .justify_center()
                             .ty(Type::P)
-                            .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                            .when(on && !glass, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                            // Glass: the current tab is a raised glass pill in the well.
+                            .when(on && glass, |d| {
+                                let out = out.clone();
+                                d.text_color(c(t.text())).child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                                    let m = b.intersect(&window.content_mask().bounds);
+                                    let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+                                    if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, seg_h / 2.0, -2.0]) }
+                                }).absolute().inset_0())
+                            })
                             .when(!on, |d| d.text_color(c(t.text())).active(|d| d.opacity(0.7)))
                             .child(div().whitespace_nowrap().child(self.layout.workspaces[i].name.clone()))
                             // 48 dp hit (and node) around the 32 dp segment.

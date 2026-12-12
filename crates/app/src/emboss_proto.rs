@@ -374,7 +374,7 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         // shape < 0: a well pressed into floating glass (an inset track).
         if shape < 0.0 {
             if gpui_wgpu::emboss::float_ok() {
-                shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: -1.0, finish: Finish::Float, corners: [1.0; 4] });
+                shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: if shape < -1.5 { -2.0 } else { -1.0 }, finish: Finish::Float, corners: [1.0; 4] });
             }
             continue;
         }
