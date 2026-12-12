@@ -7649,7 +7649,7 @@ impl LauncherView {
         // Keep the whole card above the gesture bar: 8 fixed rows, plus Feed
         // when it's off and the workspace chips when there are several.
         let rows = 8 + usize::from(!self.layout.home.feed) + usize::from(self.layout.workspaces.len() > 1);
-        let h = rows as f32 * popup::ROW_HIT + 8.0;
+        let h = rows as f32 * popup::ROW_HIT + 8.0 + if self.layout.workspaces.len() > 1 { 8.0 } else { 0.0 };
         let y = (f32::from(m.at.y) - 128.0).min(vh - bottom - h - 12.0).max(40.0);
         use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         // The row's spoken label is its visible text (one constant for both).
@@ -7727,9 +7727,9 @@ impl LauncherView {
                             .when(on && glass, |d| {
                                 let out = out.clone();
                                 d.text_color(c(t.text())).child(canvas(|_, _, _| {}, move |b, _, window, _| {
-                                    let m = b.intersect(&window.content_mask().bounds);
-                                    let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-                                    if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, seg_h / 2.0, -2.0]) }
+                                    // Unclipped: the renderer trims it to the well's shape.
+                                    let _ = window;
+                                    out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), seg_h / 2.0, -2.0]);
                                 }).absolute().inset_0())
                             })
                             .when(!on, |d| d.text_color(c(t.text())).active(|d| d.opacity(0.7)))
@@ -7751,7 +7751,7 @@ impl LauncherView {
                             }))
                     });
                     d.child(
-                            div().h(px(popup::ROW_HIT)).px_3().flex().items_center().child(
+                            div().h(px(popup::ROW_HIT + 8.0)).px_3().flex().items_center().child(
                                 {
                                     // Overflow: the track scrolls sideways; a fade marks
                                     // each edge with more beyond it.
@@ -7764,15 +7764,16 @@ impl LauncherView {
                                         div().absolute().top_0().bottom_0().w(px(24.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 1.0)))
                                     };
                                     let (fl, fr) = ((off / 16.0).clamp(0.0, 1.0), ((max - off) / 16.0).clamp(0.0, 1.0));
-                                    let r = (seg_h + 4.0) / 2.0;
+                                    let gap = if glass { 6.0 } else { 2.0 };
+                                    let r = (seg_h + gap * 2.0) / 2.0;
                                     let glass = self.glass_menus();
                                     let out = self.home_glass.clone();
-                                    div().relative().w_full().h(px(seg_h + 4.0)).rounded(px(r)).when(!glass, |d| d.bg(c(muted))).overflow_hidden()
+                                    div().relative().w_full().h(px(seg_h + gap * 2.0)).rounded(px(r)).when(!glass, |d| d.bg(c(muted))).overflow_hidden()
                                         // Glass: an inset well pressed into the menu's glass.
                                         .when(glass, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
                                             out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), r, -1.0]);
                                         }).absolute().inset_0()))
-                                        .child(div().id("hm-ws-tabs").size_full().p(px(2.0)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs))
+                                        .child(div().id("hm-ws-tabs").size_full().p(px(gap)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs))
                                         // motion: static (edge fades follow the scroll offset frame by frame)
                                         .when(!glass && fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
                                         // motion: static (edge fades follow the scroll offset frame by frame)

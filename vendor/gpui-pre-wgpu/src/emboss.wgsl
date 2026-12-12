@@ -675,7 +675,7 @@ fn bead_d(p: vec2<f32>) -> f32 {
         let b = shapes[2u * i + 1u];
         if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) { d = min(d, sd_shape(p, a, b)); }
     }
-    return d;
+    return max(d, well_d(p) + 2.0);
 }
 
 // Wells pressed into the floating glass (finish 8, height -1): inset tracks.
@@ -734,7 +734,20 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
     // An inset well: the same glass, its lens and rim turned inward (the
     // normal flipped), so it reads as a dip in the glass, not a bump.
     let wd = well_d(p);
-    if (wd < 0.5) { gc = mix(gc, glass_at(p, wd, -sd_n(p, 0), tw, sc), clamp(0.5 - wd, 0.0, 1.0)); }
+    if (wd < 0.5) {
+        // Deeper: the well's lens and rim at a larger scale, plus the shade
+        // its light-side lip casts down onto the floor.
+        let ws = sc * 1.8;
+        var wc = glass_at(p, wd, -sd_n(p, 0), tw, ws);
+        let lip = well_d(p - tw * 7.0 * sc + vec2(0.0, 7.0 * sc));
+        let ls = 1.0 / (1.0 + exp(-lip * 1.7 / (6.0 * sc)));
+        wc = min(wc, vec3(1.0)) * (1.0 - 0.28 * ls);
+        // The pill's shadow on the floor, cast away from the light.
+        let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
+        let ps = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));
+        wc = wc * (1.0 - 0.3 * ps);
+        gc = mix(gc, wc, clamp(0.5 - wd, 0.0, 1.0));
+    }
     // A raised pill on it: the same glass again, normal outward.
     let bd = bead_d(p);
     if (bd < 0.5) { gc = mix(gc, glass_at(p, bd, sd_n(p, 1), tw, sc), clamp(0.5 - bd, 0.0, 1.0)); }
