@@ -87,6 +87,10 @@ fn ask(url: &str, model: &str, p: &str) -> Result<String, String> {
     })
     .to_string();
     let mut s = std::net::TcpStream::connect(url).map_err(|e| e.to_string())?;
+    // Mummu 0.7.1/0.8.0 CPU teams can lock up (fix in 0.8.1): a stuck request is an error, not a hang.
+    let limit = std::time::Duration::from_secs(std::env::var("MUMMU_TIMEOUT_S").ok().and_then(|v| v.parse().ok()).unwrap_or(120));
+    s.set_read_timeout(Some(limit)).map_err(|e| e.to_string())?;
+    s.set_write_timeout(Some(limit)).map_err(|e| e.to_string())?;
     write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: {url}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).map_err(|e| e.to_string())?;
     let mut r = String::new();
     s.read_to_string(&mut r).map_err(|e| e.to_string())?;
