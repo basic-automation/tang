@@ -1,0 +1,9 @@
+FAIL [morning, three thangs] 4738 ms: 3 thangs today, first at 9:30 AM — 3 hours free between thangs. Design review at 11:00 AM — 12 PM.
+FAIL [next up soon] 8423 ms: Morning update: 4 thangs today, first at 8:15 AM, then 3 h free. Afternoon plans: standup with Sam 25 min, 9:30–9:45 AM in Room 4, free till 12:30 PM, lunch with Priya at
+FAIL [clash] 9597 ms: Morning updates: budget sync and clash at 10:30 AM, hiring panel at 10:45 AM. Let’s keep it on track!
+FAIL [all day + afternoon] 11376 ms: Two thangs today, first at 4:00 PM, then a special mom's birthday all day!
+PASS [low battery mid-event] 3249 ms: Afternoon update: Flight to Denver is on the way. Time to pack your bags!
+FAIL [evening, tomorrow first] 2312 ms: Wednesday, December 24 — time to wrap up the week!
+FAIL [empty day] 2578 ms: Wednesday, Dec 24 – keep it fresh!
+FAIL [packed day] 3814 ms: Morning alert! Your interview slot is set for 9:00 AM, lasting 60 minutes. Let’s make it count!
+SUMMARY lfm2.5-1.2b-q4km: 1/8 passed the check

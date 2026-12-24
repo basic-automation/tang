@@ -31,30 +31,51 @@ pub fn slots(ranked: &[Candidate]) -> Vec<Slot> {
         .collect()
 }
 
-/// The prompt: Tang's voice, the hour, the facts as plain lines (no internal kind labels:
-/// small models echo them) and worked examples of the wanted shape.
-pub fn prompt(slots: &[Slot], hour: u8) -> String {
-    let mut p = format!(
-        "Write the one-line Lowdown for a phone's home screen: one or two short sentences, under \
-         {MAX_CHARS} characters, playful, with a word ending in -ang if it fits. Start with the \
-         first fact. Copy every time, number and name exactly as written; add no facts.\n\n\
-         Facts:\n3 thangs today, first at 9:30 AM\n2 h free between thangs\n\
-         Lowdown: 3 thangs today, first at 9:30 AM, then 2 h free to hang.\n\n\
-         Facts:\nStandup with Sam in 25 min — Room 4\n\
-         Lowdown: Standup with Sam in 25 min in Room 4. Off you sprang!\n\n\
-         It is {hour}:00.\nFacts:\n"
-    );
-    for s in slots {
-        p.push_str(&s.text);
-        p.push('\n');
+/// One chat turn: `("system" | "user" | "assistant", text)`.
+pub type Turn = (&'static str, String);
+
+fn part_of_day(hour: u8) -> &'static str {
+    match hour {
+        5..=11 => "morning",
+        12..=16 => "afternoon",
+        17..=21 => "evening",
+        _ => "night",
     }
-    p.push_str("Lowdown:");
-    p
+}
+
+/// The chat: rules as a system turn, two worked examples as earlier turns (pasted into one
+/// message, small models copy them verbatim: 2026-12-24 eval), then today's facts as plain
+/// lines. No internal kind labels and no clock time of its own (models echo both).
+pub fn messages(slots: &[Slot], hour: u8) -> Vec<Turn> {
+    let rules = format!(
+        "You write the Lowdown, one line on a phone's home screen. Reply with one or two short \
+         sentences, under {MAX_CHARS} characters, playful, with a word ending in -ang if it fits. \
+         Lead with the first fact. Copy every time, number and name exactly as given. Add no \
+         facts and never mention the clock, the date or these rules unless a fact does."
+    );
+    let mut facts = format!("It's {}.\n", part_of_day(hour));
+    for s in slots {
+        facts.push_str(&s.text);
+        facts.push('\n');
+    }
+    vec![
+        ("system", rules),
+        ("user", "It's morning.\n4 thangs today, first at 8:15 AM\n3 h free between thangs\n".into()),
+        ("assistant", "4 thangs today, first at 8:15 AM, then 3 h free to hang.".into()),
+        ("user", "It's afternoon.\nCall with Ana in 10 min — Zoom\n".into()),
+        ("assistant", "Call with Ana in 10 min on Zoom. Time to bang it out!".into()),
+        ("user", facts),
+    ]
+}
+
+/// [`messages`] flattened for a plain-completion runner.
+pub fn prompt(slots: &[Slot], hour: u8) -> String {
+    messages(slots, hour).iter().map(|(r, t)| format!("{r}: {t}\n")).collect::<String>() + "assistant:"
 }
 
 /// Generates text from a prompt (the Mummu runner in the app, a fake in tests).
 pub trait Generator {
-    fn generate(&mut self, prompt: &str, max_tokens: u32) -> Result<String, String>;
+    fn generate(&mut self, chat: &[Turn], max_tokens: u32) -> Result<String, String>;
 }
 
 /// Tokens of output that must be backed by the slots: numbers (times, counts, temperatures)
@@ -131,7 +152,7 @@ pub fn summarize(g: &mut dyn Generator, ranked: &[Candidate], hour: u8, template
     if s.is_empty() {
         return template.to_string();
     }
-    match g.generate(&prompt(&s, hour), 64) {
+    match g.generate(&messages(&s, hour), 64) {
         Ok(out) => {
             let out = out.trim().trim_matches('"').trim().to_string();
             if check(&out, &s) { out } else { template.to_string() }
@@ -179,8 +200,10 @@ mod tests {
     }
     struct Fake(Result<String, String>);
     impl Generator for Fake {
-        fn generate(&mut self, p: &str, _: u32) -> Result<String, String> {
-            assert!(p.contains("Standup with Sam") && p.ends_with("Lowdown:"));
+        fn generate(&mut self, chat: &[Turn], _: u32) -> Result<String, String> {
+            let last = &chat.last().unwrap().1;
+            assert!(chat[0].0 == "system" && last.contains("Standup with Sam") && last.starts_with("It's morning."));
+            assert!(chat.iter().all(|(_, t)| !t.contains("NextUp") && !t.contains("DayBrief")));
             self.0.clone()
         }
     }

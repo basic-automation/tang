@@ -1,0 +1,9 @@
+FAIL [morning, three thangs] 1216 ms: Design review at 11:00 on Design.
+FAIL [next up soon] 2473 ms: Standup with Sam in 25 min, 9:30–9:45 AM, then free till 12:30 PM. Lunch with Priya in 12:30–1:30 PM.
+FAIL [clash] 996 ms: Budget sync & 1 clash, hiring panel & 1 clash.
+PASS [all day + afternoon] 1408 ms: 2 thangs today, first at 4:00 PM, All day: Mom's birthday
+PASS [low battery mid-event] 1141 ms: 14 % flight to Denver.
+FAIL [evening, tomorrow first] 2171 ms: Wed, Dec 24, 10am on Zoom.
+PASS [empty day] 763 ms: Wed, Dec 24
+FAIL [packed day] 705 ms: Interview 1 in 60 min at 9:00 on Zoom.
+SUMMARY lfm2.5-350m-q4km: 3/8 passed the check

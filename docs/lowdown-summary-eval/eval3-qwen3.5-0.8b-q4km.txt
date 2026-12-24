@@ -1,0 +1,9 @@
+PASS [morning, three thangs] 3375 ms: 3 thangs today, first at 9:30 AM, then 3 h free to hang.
+FAIL [next up soon] 3158 ms: Standup with Sam in 25 min on Zoom, Room 4, free till 12:30 PM.
+PASS [clash] 4186 ms: Budget sync & 1 more clash — 10:30 – 11:00 AM · Hiring panel & 1 more clash — 10:45 – 11:45 AM.
+PASS [all day + afternoon] 2089 ms: 2 thangs today, first at 4:00 PM, then all day: Mom's birthday.
+PASS [low battery mid-event] 5363 ms: 14% off flight to Denver now!
+FAIL [evening, tomorrow first] 1677 ms: Wed, Dec 24, 10:00 PM.
+FAIL [empty day] 1980 ms: Wed, Dec 24, 8:15 AM, 3 h free to hang.
+PASS [packed day] 2653 ms: Interview 1 in 60 min — 9:00 – 9:45 AM.
+SUMMARY qwen3.5-0.8b-q4km: 5/8 passed the check

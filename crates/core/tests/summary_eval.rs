@@ -5,7 +5,7 @@
 
 use std::io::{Read, Write};
 use tang_core::lowdown::{rank, Battery, Event, Facts, Instant, SelfStatus, Signals, Weather, WeatherGlyph};
-use tang_core::lowdown_summary::{check, prompt, slots};
+use tang_core::lowdown_summary::{check, messages, slots, Turn};
 
 const DAY: i64 = 20_000;
 fn at(h: i64, m: i64) -> Instant {
@@ -78,10 +78,10 @@ fn days() -> Vec<(&'static str, Facts)> {
     v
 }
 
-fn ask(url: &str, model: &str, p: &str) -> Result<String, String> {
+fn ask(url: &str, model: &str, chat: &[Turn]) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
-        "messages": [{"role": "user", "content": p}],
+        "messages": chat.iter().map(|(r, t)| serde_json::json!({"role": r, "content": t})).collect::<Vec<_>>(),
         "max_tokens": 64,
         "temperature": 0.0,
     })
@@ -112,7 +112,7 @@ fn summary_eval() {
         let s = slots(&ranked);
         let hour = ((f.now.secs / 3600) % 24) as u8;
         let t0 = std::time::Instant::now();
-        let out = ask(&url, &model, &prompt(&s, hour));
+        let out = ask(&url, &model, &messages(&s, hour));
         let ms = t0.elapsed().as_millis();
         n += 1;
         match out {
