@@ -3,6 +3,10 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-24 — Mummu is Tang's on-device AI runner (Phase 17)
+
+User: "mummu has been selected as the AI runner". This closes Phase 17's decide item. The Lowdown summary (Phase 9) is built against Mummu, with the template line as the fallback whenever no model runs or a check fails. Smart topics and Tang voice move from ort to Mummu only when their own bars are met on the 10a (speed, cosine match, size). The model for the summary is picked from 10a benchmarks of Mummu 0.7.1.
+
 ## 2026-12-11 — Roadmap loop process calls (Strata coordination)
 1. **Fresh clones for merges, never reuse a possibly-dirty worker worktree.** `/tmp/tang-wt-notifcounts`
    carried ~27k lines of uncommitted changes from an unknown actor when PR #63 needed a rebase; those

@@ -387,7 +387,7 @@ One coherent, accessible, privacy-clean v1.0. **Search** reaches contacts (opt-i
 - [x] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service — answered 2026-12-09 host-side by docs/rig-on-device.md (PR #37): rig-core 0.47.2 (MIT), no tokio/reqwest/sqlite with default features off; offline via rig-candle (MIT, Candle CPU inference, Llama 3 / SmolLM2 / Qwen3 profiles) or a thin custom `Wire`+`Transport` over Tang's existing ort path (~300–600 lines); all transitive deps FOSS and build-from-source → F-Droid OK. Nothing in the integration paths it describes calls a network service
 - [ ] Measure each against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
 - [ ] Check F-Droid fit: every dependency builds from source and the build stays reproducible
-- [ ] Decide and record it here: Mummu, Rig (possibly Rig on top of Mummu), new features only, or stay on `ort`
+- [x] Decide and record it here: Mummu, Rig (possibly Rig on top of Mummu), new features only, or stay on `ort` — 2026-12-24: **Mummu** (user decision). The Lowdown summary is built on it first; the ort → Mummu switch for smart topics and Tang voice keeps its own exit bars above.
 
 ## Phase 18 — Store listings
 
