@@ -31,16 +31,22 @@ pub fn slots(ranked: &[Candidate]) -> Vec<Slot> {
         .collect()
 }
 
-/// The prompt: Tang's voice, the hour, and the slots as a numbered list.
+/// The prompt: Tang's voice, the hour, the facts as plain lines (no internal kind labels:
+/// small models echo them) and worked examples of the wanted shape.
 pub fn prompt(slots: &[Slot], hour: u8) -> String {
     let mut p = format!(
-        "You write the one-line Lowdown on a phone's home screen, in a playful voice that likes \
-         words ending in -ang. It is {hour}:00. Summarize what matters in at most two short \
-         sentences, under {MAX_CHARS} characters. Use only the facts below; copy every time, \
-         number and name exactly.\n"
+        "Write the one-line Lowdown for a phone's home screen: one or two short sentences, under \
+         {MAX_CHARS} characters, playful, with a word ending in -ang if it fits. Start with the \
+         first fact. Copy every time, number and name exactly as written; add no facts.\n\n\
+         Facts:\n3 thangs today, first at 9:30 AM\n2 h free between thangs\n\
+         Lowdown: 3 thangs today, first at 9:30 AM, then 2 h free to hang.\n\n\
+         Facts:\nStandup with Sam in 25 min — Room 4\n\
+         Lowdown: Standup with Sam in 25 min in Room 4. Off you sprang!\n\n\
+         It is {hour}:00.\nFacts:\n"
     );
-    for (i, s) in slots.iter().enumerate() {
-        p.push_str(&format!("{}. {:?}: {}\n", i + 1, s.kind, s.text));
+    for s in slots {
+        p.push_str(&s.text);
+        p.push('\n');
     }
     p.push_str("Lowdown:");
     p
@@ -71,24 +77,52 @@ fn facts(text: &str) -> Vec<String> {
     out
 }
 
-/// Every fact in `text` appears in some slot (case-sensitive for names, exact for numbers),
-/// the text is non-empty, at most two sentences and at most `MAX_CHARS`.
+fn clean(w: &str) -> String {
+    w.trim_matches(|c: char| !c.is_alphanumeric() && c != ':').trim_end_matches(':').to_string()
+}
+
+/// Spelled-out counts and labels a model leaks from the prompt: never backed by the slots.
+const BANNED: &[&str] = &[
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "dozen", "couple", "several", "nextup", "daybrief", "allday", "leaveby",
+    "weatherturn", "facts", "lowdown",
+];
+
+/// The text passes only when: non-empty, ≤ `MAX_CHARS`, ≤ 2 sentences; no spelled-out count
+/// or leaked label; every number and name is a whole word of some slot; a number followed by
+/// a word keeps that word ("3 free hours" is not backed by "3 thangs"); and every number and
+/// name of the top headline is there, so a vague line never stands in for the main fact.
 pub fn check(text: &str, slots: &[Slot]) -> bool {
     let t = text.trim();
-    if t.is_empty() || t.chars().count() > MAX_CHARS {
+    if t.is_empty() || t.chars().count() > MAX_CHARS || t.matches(['.', '!', '?']).count() > 2 {
         return false;
     }
-    let sentences = t.matches(['.', '!', '?']).count();
-    if sentences > 2 {
+    let raw: Vec<&str> = t.split_whitespace().collect();
+    if raw.iter().any(|w| BANNED.contains(&clean(w).to_lowercase().as_str())) {
         return false;
     }
-    // Whole words only: "5" is not backed by "25", nor "Sam" by "Samuel".
-    let words: std::collections::HashSet<String> = slots
-        .iter()
-        .flat_map(|s| s.text.split_whitespace())
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != ':').trim_end_matches(':').to_string())
-        .collect();
-    facts(t).iter().all(|f| words.contains(f))
+    let slot_raw: Vec<&str> = slots.iter().flat_map(|s| s.text.split_whitespace()).collect();
+    let words: std::collections::HashSet<String> = slot_raw.iter().map(|w| clean(w)).collect();
+    if !facts(t).iter().all(|f| words.contains(f)) {
+        return false;
+    }
+    let pairs: std::collections::HashSet<(String, String)> =
+        slot_raw.windows(2).map(|p| (clean(p[0]), clean(p[1]).to_lowercase())).collect();
+    for p in raw.windows(2) {
+        let n = clean(p[0]);
+        let ends_clean = p[0].ends_with(|c: char| c.is_alphanumeric());
+        if ends_clean && n.chars().any(|c| c.is_ascii_digit()) && p[1].starts_with(char::is_alphabetic) {
+            if !pairs.contains(&(n, clean(p[1]).to_lowercase())) {
+                return false;
+            }
+        }
+    }
+    let have: std::collections::HashSet<String> = raw.iter().map(|w| clean(w)).collect();
+    let head = slots.first().map(|s| s.text.split(" — ").next().unwrap_or("")).unwrap_or("");
+    head.split_whitespace()
+        .map(clean)
+        .filter(|w| w.chars().any(|c| c.is_ascii_digit()) || w.chars().next().is_some_and(char::is_uppercase))
+        .all(|w| have.contains(&w))
 }
 
 /// Run the model and return its text only when it passes [`check`]; else `template`.
@@ -153,7 +187,7 @@ mod tests {
 
     #[test]
     fn checked_text_shows() {
-        let out = "Three thangs, first at 9:30 AM. Standup with Sam in 25 min — what a gang!";
+        let out = "3 thangs today, first at 9:30 AM, then 2 h free to hang.";
         assert_eq!(summarize(&mut Fake(Ok(out.into())), &day(), 9, "T"), out);
     }
 
@@ -164,6 +198,12 @@ mod tests {
             "Standup with Alex in 25 min.",
             "5 thangs today, bang.",
             "Standup in 5 min, Samuel.",
+            // Seen from real models on 2026-12-24 (Mummu 0.7.1 eval): all wrong, all passed the old check.
+            "Today's 3 free hours are the only thing that matters!",
+            "Morning matters: three tasks, a break, a design review, and a productive day ahead!",
+            "Meet the new kid at the library – newfangled and a bit spooky.",
+            "Free hang design review",
+            "NextUp: Standup with Sam in 25 min.",
         ] {
             assert_eq!(summarize(&mut Fake(Ok(bad.into())), &day(), 9, "T"), "T", "{bad}");
         }
