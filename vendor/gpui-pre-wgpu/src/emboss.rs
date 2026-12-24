@@ -106,6 +106,12 @@ pub fn set_wallpaper(img: Option<(u32, u32, Vec<u8>)>) {
 /// The wordmark's letters, raised like a card: a `w`×`h` signed distance field
 /// (device px, negative inside) placed at (`x`, `y`). `None` removes them.
 /// Call only when it changes: each call re-uploads.
+static WORD_DX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Slide the raised word sideways by `dx` px (its page's swipe offset),
+/// without re-rasterising its field.
+pub fn set_word_dx(dx: f32) { WORD_DX.store(dx.to_bits(), std::sync::atomic::Ordering::Relaxed) }
+
 pub fn set_word(word: Option<(f32, f32, u32, u32, Vec<f32>)>) {
     let mut s = STATE.lock().unwrap();
     let st = s.get_or_insert_with(State::default);
@@ -425,7 +431,8 @@ impl Gpu {
             }
         }
         if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
-        let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0, w.1, w.2 as f32, w.3 as f32]);
+        let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
+        let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
         let u: [f32; 48] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },

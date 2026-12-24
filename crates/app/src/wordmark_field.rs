@@ -32,6 +32,9 @@ const RIDGE: f32 = 4.0;
 static LAST: Mutex<Option<(Spec, [i32; 4], u32)>> = Mutex::new(None);
 
 /// Upload the field for widget rect `r` (dp) at scale `s`, or clear it.
+/// The word's page is `dx` (logical px) off rest.
+pub fn shift(dx: f32, s: f32) { gpui_wgpu::emboss::set_word_dx(dx * s) }
+
 pub fn update(r: Option<[f32; 4]>, s: f32) {
     let spec = SPEC.lock().unwrap().clone();
     let key = match (spec, r) {

@@ -12445,7 +12445,23 @@ impl Render for LauncherView {
                 if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0]); }
                 v
             };
-            wordmark_field::update((!covered && emboss_proto::on()).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor());
+            // The word rides its page: at rest on the grid page, or beside a
+            // special page (feed…) only while a swipe shows that grid page.
+            let (word_r, word_dx) = {
+                let vw = f32::from(window.viewport_size().width);
+                let off = self.page_offset_px(vw);
+                let is_word = |id: i32| self.layout.widgets.iter().any(|w| w.id == id && w.provider == "tang:wordmark");
+                if self.special_page_shown() {
+                    match self.neighbour_widget_rects(vw, true).into_iter().find(|(id, _, _)| is_word(*id)) {
+                        Some((_, _, r)) if off != 0.0 => { let bx = r[0].rem_euclid(vw); (Some([bx, r[1], r[2], r[3]]), r[0] - bx + off) }
+                        _ => (None, 0.0),
+                    }
+                } else {
+                    (self.widget_rects.iter().find(|(id, _)| is_word(*id)).map(|(_, r)| *r), off)
+                }
+            };
+            wordmark_field::shift(word_dx, window.scale_factor());
+            wordmark_field::update((!covered && emboss_proto::on()).then_some(word_r).flatten(), window.scale_factor());
             if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &paper_cards, None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
