@@ -362,6 +362,23 @@ impl LauncherView {
     // ---------- pager contract ----------
 
     /// A feed text field has the keyboard (keeps the page up while the IME is open).
+    /// v2 paper look: cards and keys are raised paper, the tag row is glass.
+    fn feed_paper(&self) -> bool { self.glass_menus() }
+
+    /// A raised paper bump under this element (its bounds, clipped to what shows).
+    fn feed_bump(&self, r: f32) -> impl IntoElement { paper_bump(self.paper_cards.clone(), r) }
+}
+
+fn paper_bump(out: Rc<std::cell::RefCell<Vec<[f32; 5]>>>, r: f32) -> impl IntoElement {
+        canvas(|_, _, _| {}, move |b, _, window, _| {
+            let m = b.intersect(&window.content_mask().bounds);
+            let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, r]) }
+        }).absolute().inset_0()
+}
+
+impl LauncherView {
+
     pub(super) fn feed_has_focus(&self) -> bool {
         self.feed.focus.is_some()
     }
@@ -1192,7 +1209,9 @@ impl LauncherView {
             }
         }
         let t = self.themes.active().clone();
-        let mut root = div().id("feed-page").size_full().relative().bg(c(t.bg())).pt(px(top)).flex().flex_col().text_color(c(t.text()));
+        // v2: the list sits on home's paper (grain, wallpaper peek, glare); the reader keeps its page.
+        let paper = self.feed_paper() && !self.feed_reader_shown();
+        let mut root = div().id("feed-page").size_full().relative().when(!paper, |d| d.bg(c(t.bg()))).pt(px(top)).flex().flex_col().text_color(c(t.text()));
         // A16: the reader pushes in from the right; Back brings the list in from the left (P1).
         let reading = self.feed_reader_shown();
         let (rm, ds) = (self.fx.rm(), self.fx.ds());
@@ -1236,7 +1255,17 @@ impl LauncherView {
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_more) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-more", "More feed options"));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
+        let paper = self.feed_paper();
+        let pc = self.paper_cards.clone();
+        let bump = move |r: f32| paper_bump(pc.clone(), r);
         let btn = |id: &'static str, g: RecGlyph| {
+            if paper {
+                // v2: a round paper key (48 dp ridge, the cup inside); the glyph sits in the cup.
+                return div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group(id)
+                    .child(bump(popup::ROW_HIT / 2.0))
+                    .child(div().id("ring").size(px(40.0)).rounded(px(20.0)).flex().items_center().justify_center()
+                        .group_active(id, |d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0)));
+            }
             // 48 dp hit (and a11y node) around the 32 dp ring, pulled back
             // vertically to the ring's height; side by side at a 48 dp stride so
             // neighbouring hits never overlap (rings sit 16 dp apart).
@@ -1280,7 +1309,29 @@ impl LauncherView {
         let chip_scroll = self.feed.chip_scroll.clone();
         let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), tang_core::a11y::Role::Button, l.to_string(),
             tang_core::a11y::flag::CLICKABLE | if i == sel { tang_core::a11y::flag::SELECTED } else { 0 })).collect();
-        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps, marks);
+        if paper { tang_ui::chip_row::GLASS_SINK.with(|g| *g.borrow_mut() = Some(self.home_glass.clone())); }
+        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, if paper { 6.0 } else { SIDE }, k, taps, marks);
+        // v2: the tags sit in an inset glass well (floating glass with a well the
+        // same size; the pill rides inside); the lips shade what scrolls under them.
+        let chips: AnyElement = if paper {
+            let out = self.home_glass.clone();
+            let shade = |angle: f32, frac: f32| {
+                let solid: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.32 }.into();
+                let clear: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
+                div().absolute().inset_0().rounded(px(24.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, frac)))
+            };
+            div().px(px(SIDE)).child(
+                div().relative().h(px(48.0)).rounded(px(24.0)).overflow_hidden().flex().items_center()
+                    .child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                        let r = [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)];
+                        let mut o = out.borrow_mut();
+                        o.push([r[0], r[1], r[2], r[3], -24.0, 0.0]);
+                        o.push([r[0], r[1], r[2], r[3], 24.0, -1.0]);
+                    }).absolute().inset_0())
+                    .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(chips))
+                    .child(shade(90.0, 0.06)).child(shade(270.0, 0.06)).child(shade(180.0, 0.22)).child(shade(0.0, 0.22)),
+            ).into_any_element()
+        } else { chips };
         div().id("feed-header").min_h(px(header_h(tang_ui::font_scale()))).flex_none().flex().flex_col()
             .child(
                 div().px(px(SIDE)).flex().items_center()
@@ -1291,10 +1342,12 @@ impl LauncherView {
                             let on = self.feed.history;
                             // The fill fades in and out with History (nothing pops).
                             let lv = self.tog(262, 0, on).clamp(0.0, 1.0);
+                            let rs = if paper { 40.0 } else { BTN };
                             let b = div().id("feed-history").relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group("feed-history")
-                                .child(div().id("ring").relative().size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                                .when(paper, |d| d.child(self.feed_bump(popup::ROW_HIT / 2.0)))
+                                .child(div().id("ring").relative().size(px(rs)).rounded(px(rs)).when(!paper, |d| d.border_2().border_color(c(t.text()))).flex().items_center().justify_center()
                                     .group_active("feed-history", |d| d.bg(c(popup::muted(t))))
-                                    .child(div().absolute().inset_0().rounded(px(BTN)).bg(c(t.text())).opacity(lv))
+                                    .child(div().absolute().inset_0().rounded(px(rs)).bg(c(t.text())).opacity(lv))
                                     .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(rec_glyph(RecGlyph::History, c(t.text()), 20.0)))
                                     .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(lv).child(rec_glyph(RecGlyph::History, c(t.bg()), 20.0))));
                             b.children(self.a11y.mark("feed-history".to_string(), tang_core::a11y::Role::Button, "History",
@@ -1316,7 +1369,7 @@ impl LauncherView {
             .child(div().px(px(SIDE)).flex().flex_wrap().gap_x_2()
                 .child(dm(Type::Details, c(t.text_dim()), updated))
                 .child(dm(Type::Details, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
-            .child(div().pt(px(10.0)).child(chips))
+            .child(div().pt(px(10.0)).children(if paper { self.float_marker() } else { None }).child(chips))
             .into_any_element()
     }
 
@@ -1656,17 +1709,21 @@ impl LauncherView {
         // D3 (P6): the photo fades in over its placeholder band; the band's
         // height never changes, so nothing below moves.
         let lv = self.tog(160, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
-        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(20.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-            .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
+        let paper = self.feed_paper();
+        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(20.0))
+            .when(paper, |d| d.child(self.feed_bump(24.0)).p(px(8.0)))
+            .when(!paper, |d| d.bg(c(t.surface())).border_2().border_color(c(t.text())).shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden())
+            .flex().flex_col();
         if photo {
             // Until (or unless) the photo arrives the band shows the source's
             // letter, so a failed fetch reads as a cover, not a broken hole.
             let src = Self::feed_source(&r, subs);
-            card = card.child(div().relative().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).bg(c(popup::muted(t)))
+            let ir = if paper { 16.0 } else { 0.0 };
+            card = card.child(div().relative().h(px(HERO_IMG_H - if paper { 8.0 } else { 0.0 })).flex_none().overflow_hidden().rounded_t(px(20.0)).when(paper, |d| d.rounded(px(ir))).bg(c(popup::muted(t)))
                     .flex().items_center().justify_center()
                     .when(lv < 1.0, |d| d.child(div().opacity(1.0 - lv).child(tang_ui::letter_face(t, 56.0, &src))))
                     .children(image.map(|im| img(im).absolute().top_0().left_0().w_full().h(px(HERO_IMG_H)).rounded_t(px(20.0)).object_fit(gpui::ObjectFit::Cover).opacity(lv))))
-                .child(div().h(px(2.0)).flex_none().bg(c(t.text())));
+                .when(!paper, |d| d.child(div().h(px(2.0)).flex_none().bg(c(t.text()))));
         }
         card = card
             .child(div().p(px(12.0)).flex().flex_col().gap(px(8.0))
@@ -1685,8 +1742,10 @@ impl LauncherView {
         let ax_card = self.feed_card_mark(format!("feed-card/{i}"), &r, subs);
         let kind = self.feed_kind(i);
         let lines = if kind == CardKind::Line { COMPACT_TEXT_LINES } else { COMPACT_LINES };
-        div().id(("feed-item", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-            .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(12.0)).pr(px(12.0)).pt(px(12.0))
+        let paper = self.feed_paper();
+        div().id(("feed-item", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(18.0))
+            .when(paper, |d| d.child(self.feed_bump(24.0)))
+            .when(!paper, |d| d.bg(c(t.surface())).border_2().border_color(c(t.text())).shadow(hard_shadow(t.accent(), 3.0, 3.0))).flex().gap(px(10.0)).pl(px(12.0)).pr(px(12.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(lv_in < 1.0, |d| d.child(div().opacity(1.0 - lv_in).child(self.feed_more_btn(t, i, cx)))))
                 .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(lines).text_ellipsis()))

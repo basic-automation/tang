@@ -1093,6 +1093,8 @@ struct LauncherView {
     drawer_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Home glass (the Lowdown's chips), collected at paint like the drawer's.
     home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
+    /// Paper cards painted this frame (x, y, w, h, radius): raised by the renderer.
+    paper_cards: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
     /// hash of everything `drawer_entries` reads, so a quiet frame skips the
     /// per-app lowercase + sort (it only re-hashes, allocation-free).
@@ -1440,6 +1442,7 @@ impl LauncherView {
             drawer_pitch: Default::default(),
             drawer_glass: Default::default(),
             home_glass: Default::default(),
+            paper_cards: Default::default(),
             drawer_entries_memo: Default::default(),
             label_memo: Default::default(),
             home_cells: Default::default(),
@@ -12435,8 +12438,15 @@ impl Render for LauncherView {
             *self.palette_lobes.borrow_mut() = lobes.clone();
             let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered { hg } else { Vec::new() } };
             // The home wordmark's letters: a distance field the paper pass raises like a card.
+            // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
+            let paper_cards: Vec<[f32; 5]> = {
+                let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
+                if covered { v.clear(); }
+                if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0]); }
+                v
+            };
             wordmark_field::update((!covered && emboss_proto::on()).then(|| self.widget_rects.iter().find(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.provider == "tang:wordmark")).map(|(_, r)| *r)).flatten(), window.scale_factor());
-            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), self.lowdown_painted.take().filter(|_| !covered).map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &paper_cards, None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);

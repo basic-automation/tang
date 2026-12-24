@@ -336,6 +336,13 @@ impl ChipRowMotion {
 /// probe) is laid over chip i's 48 dp hit area. Requests animation frames only while
 /// something moves.
 #[allow(clippy::too_many_arguments)]
+thread_local! {
+    /// Set just before a `chip_row` call to draw it as glass: the bodies go,
+    /// and the selected pill is pushed here (x, y, w, h, r, -2: a raised glass
+    /// pill in the renderer's well) instead of being painted.
+    pub static GLASS_SINK: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn chip_row(
     t: &Theme,
     id: &'static str,
@@ -446,9 +453,10 @@ pub fn chip_row(
     let hit_h = h.max(TARGET);
     let vpad = (hit_h - h) / 2.0;
     let row_h = h + SHADOW + PRESS + 2.0 * vpad;
+    let glass = GLASS_SINK.with(|g| g.borrow_mut().take());
     let mut inner = div().relative().flex_none().w(px(content_width(&f.boxes) + side + SHADOW + TARGET / 2.0)).h(px(row_h)).left(px(f.shake + over));
     // Bodies: surface fill, 1 dp text outline; muted while held.
-    for (i, &(x, w)) in f.boxes.iter().enumerate() {
+    for (i, &(x, w)) in f.boxes.iter().enumerate().filter(|_| glass.is_none()) {
         let (dy, op, _) = pop_in(m.appeared_at, i, now, k);
         let bg = if held(i) && i != m.selected { muted(t) } else { t.surface() };
         inner = inner.child(
@@ -457,14 +465,23 @@ pub fn chip_row(
     }
     // Sticker shadow under the fill, then the fill (text colour, radius h/2).
     let (fx, fw) = f.fill;
+    if let Some(out) = glass.clone() {
+        // Glass: the renderer draws the pill (unclipped: it trims it to the well).
+        inner = inner.child(
+            div().absolute().left(px(fx)).top(px(vpad + sel_pop.0 + press_dy(m.selected))).w(px(fw)).h(px(h)).child(gpui::canvas(|_, _, _| {}, move |b, _, _, _| {
+                out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), f32::from(b.size.height) / 2.0, -2.0]);
+            }).absolute().inset_0()),
+        );
+    } else {
     inner = inner.child(
         div().absolute().left(px(fx)).top(px(vpad + sel_pop.0 + press_dy(m.selected))).w(px(fw)).h(px(h)).rounded(px(h / 2.0)).opacity(sel_pop.1).shadow(hard_shadow(t.accent(), SHADOW, SHADOW)).bg(c(t.text())),
     );
+    }
     // Labels (clipped to their box, at final size).
     for (i, (&(x, w), label)) in f.boxes.iter().zip(labels).enumerate() {
         let (dy, op, _) = pop_in(m.appeared_at, i, now, k);
         let full = chip_w.get(i).copied().unwrap_or(w);
-        let col = if on_fill(x + w / 2.0, f.fill) { t.bg() } else { t.text() };
+        let col = if glass.is_none() && on_fill(x + w / 2.0, f.fill) { t.bg() } else { t.text() };
         inner = inner.child(
             div()
                 .absolute()
