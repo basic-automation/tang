@@ -55,6 +55,8 @@ const COMPACT_H: f32 = 128.0;
 const THUMB_W: f32 = 72.0;
 const THUMB_H: f32 = 72.0;
 const GAP: f32 = 12.0;
+/// v2: paper bumps need room for both ridges, or neighbours merge.
+const PAPER_GAP: f32 = 32.0;
 const BTN: f32 = 32.0;
 /// Line height used to size text bands (a touch over the 1.25 ramp, so a
 /// clamped title never clips at the card bottom).
@@ -1309,27 +1311,18 @@ impl LauncherView {
         let chip_scroll = self.feed.chip_scroll.clone();
         let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), tang_core::a11y::Role::Button, l.to_string(),
             tang_core::a11y::flag::CLICKABLE | if i == sel { tang_core::a11y::flag::SELECTED } else { 0 })).collect();
-        if paper { tang_ui::chip_row::GLASS_SINK.with(|g| *g.borrow_mut() = Some(self.home_glass.clone())); }
+        if paper { tang_ui::chip_row::GLASS_SINK.with(|g| *g.borrow_mut() = Some(self.paper_pills.clone())); }
         let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, if paper { 6.0 } else { SIDE }, k, taps, marks);
-        // v2: the tags sit in an inset glass well (floating glass with a well the
-        // same size; the pill rides inside); the lips shade what scrolls under them.
+        // v2: the tags sit in a well pressed into the paper (the command bar's
+        // latex well); the selected tag is a raised paper pill inside it.
         let chips: AnyElement = if paper {
-            let out = self.home_glass.clone();
-            let shade = |angle: f32, frac: f32| {
-                let solid: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.32 }.into();
-                let clear: gpui::Hsla = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
-                div().absolute().inset_0().rounded(px(24.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, frac)))
-            };
+            let out = self.paper_cards.clone();
             div().px(px(SIDE)).child(
                 div().relative().h(px(48.0)).rounded(px(24.0)).overflow_hidden().flex().items_center()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                        let r = [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)];
-                        let mut o = out.borrow_mut();
-                        o.push([r[0], r[1], r[2], r[3], -24.0, 0.0]);
-                        o.push([r[0], r[1], r[2], r[3], 24.0, -1.0]);
+                        out.borrow_mut().push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), -24.0]);
                     }).absolute().inset_0())
-                    .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(chips))
-                    .child(shade(90.0, 0.06)).child(shade(270.0, 0.06)).child(shade(180.0, 0.22)).child(shade(0.0, 0.22)),
+                    .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(chips)),
             ).into_any_element()
         } else { chips };
         div().id("feed-header").min_h(px(header_h(tang_ui::font_scale()))).flex_none().flex().flex_col()
@@ -1369,7 +1362,7 @@ impl LauncherView {
             .child(div().px(px(SIDE)).flex().flex_wrap().gap_x_2()
                 .child(dm(Type::Details, c(t.text_dim()), updated))
                 .child(dm(Type::Details, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
-            .child(div().pt(px(10.0)).children(if paper { self.float_marker() } else { None }).child(chips))
+            .child(div().pt(px(10.0)).child(chips))
             .into_any_element()
     }
 
@@ -1379,7 +1372,7 @@ impl LauncherView {
         }
         let subs = self.feed_subs();
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
-            .mb(px(bottom)).px(px(SIDE)).pt(px(8.0)).pb(px(16.0)).flex().flex_col().gap(px(GAP))
+            .mb(px(bottom)).px(px(SIDE)).pt(px(8.0)).pb(px(16.0)).flex().flex_col().gap(px(if self.feed_paper() { PAPER_GAP } else { GAP }))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 // Redraw the launcher only when something visible changes: the scroll itself
                 // repaints without it (a notify per event cost ~10 fps on the 10a).

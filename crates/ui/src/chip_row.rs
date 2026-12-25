@@ -329,6 +329,13 @@ impl ChipRowMotion {
 
 // ----------------------------------------------------------------- render
 
+thread_local! {
+    /// Set just before a `chip_row` call to draw it as glass: the bodies go,
+    /// and the selected pill is pushed here (x, y, w, h, r, -2: a raised glass
+    /// pill in the renderer's well) instead of being painted.
+    pub static GLASS_SINK: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The chip row. `selected` is the app's current selection; `widths` the
 /// labels' measured widths in px (`ChipRowMotion::widths`, Type::P); `taps`
 /// one handler per chip; `disabled[i]` makes chip i refuse a tap with the
@@ -336,12 +343,6 @@ impl ChipRowMotion {
 /// probe) is laid over chip i's 48 dp hit area. Requests animation frames only while
 /// something moves.
 #[allow(clippy::too_many_arguments)]
-thread_local! {
-    /// Set just before a `chip_row` call to draw it as glass: the bodies go,
-    /// and the selected pill is pushed here (x, y, w, h, r, -2: a raised glass
-    /// pill in the renderer's well) instead of being painted.
-    pub static GLASS_SINK: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>>> = const { std::cell::RefCell::new(None) };
-}
 
 pub fn chip_row(
     t: &Theme,

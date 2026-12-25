@@ -1095,6 +1095,8 @@ struct LauncherView {
     home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Paper cards painted this frame (x, y, w, h, radius): raised by the renderer.
     paper_cards: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
+    /// Raised paper pills (the feed's selected tag), trimmed to their well.
+    paper_pills: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
     /// hash of everything `drawer_entries` reads, so a quiet frame skips the
     /// per-app lowercase + sort (it only re-hashes, allocation-free).
@@ -1443,6 +1445,7 @@ impl LauncherView {
             drawer_glass: Default::default(),
             home_glass: Default::default(),
             paper_cards: Default::default(),
+            paper_pills: Default::default(),
             drawer_entries_memo: Default::default(),
             label_memo: Default::default(),
             home_cells: Default::default(),
@@ -12441,6 +12444,12 @@ impl Render for LauncherView {
             // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
             let paper_cards: Vec<[f32; 5]> = {
                 let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
+                // Pills: trimmed to the well they ride in (r < 0), inset 6 dp.
+                for p in std::mem::take(&mut *self.paper_pills.borrow_mut()) {
+                    let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
+                    let (x0, x1) = (p[0].max(wl[0] + 6.0), (p[0] + p[2]).min(wl[0] + wl[2] - 6.0));
+                    if x1 - x0 > 1.0 { v.push([x0, p[1], x1 - x0, p[3], p[3] * 0.5]); }
+                }
                 if covered { v.clear(); }
                 if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0]); }
                 v

@@ -364,7 +364,9 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     // The lowdown: a raised paper card (the design), flat on top.
     // Paper cards (the lowdown, feed stories, round keys): x, y, w, h, radius.
     for &[x, y, w, h, r] in cards {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: 0.0, finish: Finish::Card, corners: [1.0; 4] });
+        // r < 0: a well pressed into the paper (the command bar's latex).
+        let (fin, r) = if r < 0.0 { (Finish::Glass, -r) } else { (Finish::Card, r) };
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: 0.0, finish: fin, corners: [1.0; 4] });
     }
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
     // A negative radius: floating glass over the UI (the scrub bubble), which
