@@ -231,8 +231,11 @@ fn glass_warp(p: vec2<f32>, gd: f32, outn: vec2<f32>, sc: f32) -> Warp {
     // gentle swell across it, and a real frost (~5 dp) so what's behind blurs.
     let edge = 1.0 - smoothstep(0.0, 40.0 * sc, -gd);
     let bend = edge * edge * 44.0 * sc;
-    let swell = sin(clamp(-gd / (30.0 * sc), 0.0, 1.0) * 1.5708) * 6.0 * sc;
-    return Warp(p - outn * (bend + swell) + outn * gd * 0.06, outn * edge * edge * 3.5 * sc, 5.0 * sc);
+    // Both fade out past the dock's depth (~40 dp): the normal flips at a
+    // box's mitre seams, so on a tall sheet a deep shift shows as triangles.
+    let deep = 1.0 - smoothstep(40.0 * sc, 72.0 * sc, -gd);
+    let swell = sin(clamp(-gd / (30.0 * sc), 0.0, 1.0) * 1.5708) * 6.0 * sc * deep;
+    return Warp(p - outn * (bend + swell) + outn * max(gd, -40.0 * sc) * 0.06 * deep, outn * edge * edge * 3.5 * sc, 5.0 * sc);
 }
 fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
     var gc = mix(raw, u.tint.rgb, max(u.tint.a, 0.0));
