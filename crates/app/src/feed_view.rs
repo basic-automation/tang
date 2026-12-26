@@ -1519,7 +1519,9 @@ impl LauncherView {
     }
 
     fn feed_state_cards(&mut self, t: &Theme, subs: &[Subscription], cx: &mut Context<Self>) -> Vec<(u64, AnyElement)> {
-        let card = |id: &'static str| tang_ui::card(t).id(id).p_4().flex().flex_col().gap_2();
+        // Paper: a raised paper bump like the story cards, not the flat card.
+        let (paper, pc) = (self.feed_paper(), self.paper_cards.clone());
+        let card = |id: &'static str| (if paper { div().relative().rounded(px(20.0)).child(paper_bump(pc.clone(), 24.0)) } else { tang_ui::card(t) }).id(id).p_4().flex().flex_col().gap_2();
         let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
             .child(dm(Type::P, c(t.bg()), label));
         let mut out = vec![];
@@ -1565,7 +1567,7 @@ impl LauncherView {
                     use tang_core::a11y as ax;
                     let ax_card = self.a11y.mark(format!("feed-err/{url}"), ax::Role::Button, ax::feed_error(&name, err), ax::flag::LONG_CLICKABLE);
                     let ax_more = self.a11y.mark(format!("feed-err-more/{url}"), ax::Role::Button, ax::feed_error_more(&name), ax::flag::CLICKABLE);
-                    out.push((feed_key(&format!("feed-err-{url}")), tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
+                    out.push((feed_key(&format!("feed-err-{url}")), (if paper { div().relative().rounded(px(20.0)).child(paper_bump(pc.clone(), 24.0)) } else { tang_ui::card(t) }).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
                         .children(ax_card)
                         .child(div().flex().items_center()
                             .child(div().flex_1().min_w_0().child(rt(Type::H4, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
