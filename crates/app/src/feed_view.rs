@@ -1777,7 +1777,7 @@ impl LauncherView {
         use tang_core::a11y as ax;
         let row = |id: &'static str, label: &str| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
             .child(rt(Type::H4, c(t.text()), label.to_string()));
-        let card = popup::card(t).id("feed-header-menu").absolute().right(px(SIDE)).w(px(192.0)).top(px(48.0)).occlude().flex().flex_col().py_2()
+        let card = (if self.glass_menus() { self.menu_card(t) } else { popup::card(t) }).id("feed-header-menu").absolute().right(px(SIDE)).w(px(192.0)).top(px(48.0)).occlude().flex().flex_col().py_2()
             .children(self.a11y.mark("feed-header-menu", ax::Role::Pane, "Feed options", 0))
             .child(row("fh-refresh", tang_core::a11y::FEED_REFRESH).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed_refresh(false, cx); cx.notify(); })))
             .child(row("fh-settings", "Feed settings").on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Settings; cx.notify(); })));
@@ -1786,8 +1786,7 @@ impl LauncherView {
             div().id("feed-header-menu-scrim").absolute().inset_0().occlude()
                 .children(self.a11y.mark("feed-header-menu-scrim", ax::Role::Button, ax::CLOSE_MENU, ax::flag::CLICKABLE | ax::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.menu = None; cx.notify(); })).into_any_element(),
-            card.into_any_element(),
-        ]
+        ].into_iter().chain(self.float_marker()).chain([card.into_any_element()]).collect()
     }
 
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1804,7 +1803,7 @@ impl LauncherView {
         // Plain, literal labels: this menu says exactly what each row does (user, 2026-11-30).
         let read_label = if r.entry.read { "Mark as unread" } else { "Mark as read" };
         let source = self.feed_subs().iter().find(|s| s.url == feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&feed_url));
-        let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
+        let card = (if self.glass_menus() { self.menu_card(t) } else { popup::card(t) }).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
             .children(self.a11y.mark("feed-menu", ax::Role::Pane, ax::feed_menu_pane(&r.entry.item.title), 0))
             .child(div().px_4().pb_1().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
             .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
@@ -1841,11 +1840,10 @@ impl LauncherView {
                 v.feed.menu = None; v.feed.source_from_menu = true; v.feed.screen = Screen::FeedMenu(feed_url.clone()); cx.notify();
             })));
         vec![
-            div().id("feed-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+            div().id("feed-menu-scrim").absolute().inset_0().occlude().when(!self.glass_menus(), |d| d.bg(ca(t.bg(), 0x8c)))
                 .children(self.a11y.mark("feed-menu-scrim", ax::Role::Button, ax::CLOSE_MENU, ax::flag::CLICKABLE | ax::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.menu = None; cx.notify(); })).into_any_element(),
-            card.into_any_element(),
-        ]
+        ].into_iter().chain(self.float_marker()).chain([card.into_any_element()]).collect()
     }
 
     // ---------- reader ----------
@@ -2394,21 +2392,28 @@ impl LauncherView {
             Screen::List | Screen::Reader => return vec![],
         };
         let kb = if self.feed.focus.is_some() { self.feed.kb } else { 0.0 };
-        let sheet = div().id("feed-sheet").absolute().left_0().right_0().bottom_0().max_h(gpui::relative(0.88)).occlude().bg(c(t.surface()))
-            .rounded_t(px(24.0)).border_2().border_color(c(t.text())).pb(px(bottom.max(kb) + 16.0)).flex().flex_col()
+        // v2: the sheet is floating glass (as the menus), its shape sent to the
+        // renderer at paint; it runs past the screen's bottom edge.
+        let glass = self.glass_menus();
+        let out = self.home_glass.clone();
+        let sheet = div().id("feed-sheet").absolute().left_0().right_0().bottom_0().max_h(gpui::relative(0.88)).occlude()
+            .when(!glass, |d| d.bg(c(t.surface())).border_2().border_color(c(t.text())))
+            .when(glass, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), f32::from(b.size.height) + 48.0, -24.0, 0.0]);
+            }).absolute().inset_0()))
+            .rounded_t(px(24.0)).pb(px(bottom.max(kb) + 16.0)).flex().flex_col()
             .child(div().pt_2().pb_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
             .child(div().id("feed-sheet-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1().child(content));
         vec![
             // COVER: nodes painted before the sheet (the reader, the list) are hidden from TalkBack.
-            div().id("feed-sheet-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+            div().id("feed-sheet-scrim").absolute().inset_0().occlude().when(!glass, |d| d.bg(ca(t.bg(), 0x8c)))
                 .children(self.a11y.mark(format!("{}feed-sheet", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = if v.feed.article.is_some() { Screen::Reader } else { Screen::List };
                     cx.notify();
                 })).into_any_element(),
-            sheet.into_any_element(),
-        ]
+        ].into_iter().chain(self.float_marker()).chain([sheet.into_any_element()]).collect()
     }
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {

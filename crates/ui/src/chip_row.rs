@@ -455,6 +455,7 @@ pub fn chip_row(
     let vpad = (hit_h - h) / 2.0;
     let row_h = h + SHADOW + PRESS + 2.0 * vpad;
     let glass = GLASS_SINK.with(|g| g.borrow_mut().take());
+    let sunk = glass.is_some();
     let mut inner = div().relative().flex_none().w(px(content_width(&f.boxes) + side + SHADOW + TARGET / 2.0)).h(px(row_h)).left(px(f.shake + over));
     // Bodies: surface fill, 1 dp text outline; muted while held.
     for (i, &(x, w)) in f.boxes.iter().enumerate().filter(|_| glass.is_none()) {
@@ -593,7 +594,8 @@ pub fn chip_row(
             if f32::from(wheel_scroll.max_offset().x) > 0.5 { cx.stop_propagation() }
         })
         .child(inner);
-    if !overflows {
+    // In a well (paper / glass) its lip hides the ends; a flat-colour fade would show.
+    if !overflows || sunk {
         return row.into_any_element();
     }
     div()
