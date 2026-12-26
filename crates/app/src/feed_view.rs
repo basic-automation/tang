@@ -1226,7 +1226,16 @@ impl LauncherView {
             // FAB (design: FAB · Standard): Add, bottom-right over the list.
             // Occlude: the card under the FAB must not take its tap.
             let fab = div().absolute().right(px(SIDE)).bottom(px(bottom + 16.0)).occlude().child(
-                self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
+                if self.feed_paper() {
+                    // Paper: a raised paper bump, the glyph in ink.
+                    self.icon_btn_press_hook(div().id("feed-add").relative().flex_none().size(px(48.0)).rounded(px(24.0))
+                        .children(self.a11y.mark("feed-add".to_string(), tang_core::a11y::Role::Button, tang_core::a11y::FEED_ADD, tang_core::a11y::flag::CLICKABLE))
+                        .active(|d| d.opacity(0.88))
+                        .child(self.feed_bump(24.0))
+                        .child(div().absolute().inset_0().flex().items_center().justify_center().child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Plus, c(t.text()), 24.0))), "feed-add".to_string())
+                } else {
+                    self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
+                }
                     .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })));
             root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)).child(fab));
         }

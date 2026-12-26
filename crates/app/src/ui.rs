@@ -12914,7 +12914,13 @@ impl Render for LauncherView {
                 .child(div().absolute().inset_0().left(px(off + jdx)).right(px(-off - jdx)).child(page))
                 .child(
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
-                        div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
+                        div().relative().px_3().py_2().rounded(px(16.0))
+                            // Paper: the pill is a paper bump (hidden while it fades for a sheet).
+                            .when(self.glass_menus() && dots_a > 0.5, |d| { let out = self.paper_cards.clone(); d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                                out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 16.0]);
+                            }).absolute().inset_0()) })
+                            .when(!self.glass_menus(), |d| d.bg(ca(t.surface(), 0xe6)))
+                            .child(dots),
                     ),
                 )
                 .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
