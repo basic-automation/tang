@@ -1,0 +1,15 @@
+
+running 1 test
+test summary_eval has been running for over 60 seconds
+FAIL [morning, three thangs] 83639 ms: 3 thangs today, first at 9:30 AM, then 3 h free between thangs – Catch that hang at 11:00 AM – 12:00 PM.
+PASS [next up soon] 37638 ms: Standup with Sam in 25 min – 9:30 – 9:45 AM, lunch with Priya at 12:30 – 1:30 PM.
+PASS [clash] 35500 ms: Budget sync & 1 more clash — 10:30 – 11:00 AM · Hiring panel & 1 more clash — 10:45 – 11:45 AM.
+FAIL [all day + afternoon] 12505 ms: 2 thangs today, first at 4:00 PM, all day: Mom’s birthday, a joyful thing!
+PASS [low battery mid-event] 8788 ms: Flight to Denver now, 14 % of the way.
+PASS [evening, tomorrow first] 3272 ms: Wed, Dec 24, a festive, chilly evening.
+PASS [empty day] 4802 ms: Wed, Dec 24, a festive, frosty angle.
+PASS [packed day] 11501 ms: Interview 1 in 60 min, 9:00 – 9:45 AM. Let’s get this ang!
+SUMMARY gemma-3-1b-it-q4km: 6/8 passed the check
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 197.66s
+

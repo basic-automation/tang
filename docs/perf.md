@@ -305,3 +305,18 @@ What it found, render → prepaint (build + layout) per frame:
 ### Fading cells painted (2026-12-04 afternoon)
 
 The first filter key's fading cells (~33) are now one box plus one canvas each: icon shadow, icon image, notification dot and label are painted straight from the canvas (`leaving_painted`, `tang_ui::paint_icon_fill`), not laid out. A cell whose icon is still a letter face or fading in keeps the element tile. 10a keytrace (8 reps): first key render → prepaint median **6.7 ms** (was ~8.5), under the 8.33 ms budget. Slowed-animator screenshots: fading cells match the live tiles.
+
+## Phase 9 — Lowdown summary models on the 10a (Mummu 0.9.0, 2026-12-25 → 26)
+
+`compete <gguf> cpu`, Mummu v0.9.0 Android build, `taskset f0` (big cores), Q4_K_M. One uncounted tuning run, then 3 counted runs; median (spread). Unplugged until ~21:30 on 12-25, then charging. Quality = the 8-day `summary_eval` check on the PC (Mummu 0.8.0 for the first four, 0.9.0 for Gemma).
+
+| Model | File | tg128 tok/s | ttft128 | pp512 tok/s | Peak RSS | Check passed |
+|---|---|---|---|---|---|---|
+| Gemma 3 270M | 253 MB | 44.7 (44.1–45.9) | 0.8 s | 154 | 809 MiB | 8/8 (mostly copies the template) |
+| Qwen2.5-0.5B | 491 MB | 9.5 (9.2–17.4) | 2.0 s | 66 | 1008 MiB | 6/8 (mostly restates) |
+| Gemma 3 1B | 806 MB | 12.8 (10.7–13.4) | 5.7 s | 28 | 1700 MiB | 6/8 (Tang voice, invents details) |
+| Qwen3.5-0.8B | 533 MB | 11.7 (11.3–18.8) | 4.9 s | 56 | 852 MiB | 5/8 |
+| LFM2.5-350M | 229 MB | n/a (stops after 1 token; forward 55.9) | 5.1 s | 98 | 620 MiB | 3/8 |
+| LFM2.5-1.2B | 731 MB | 14.7 (5.5–16.2) | 2.4 s | 67 | 1033 MiB | 1/8 |
+
+Battery: 83 % → 35 % unplugged over ~8 h of back-to-back runs (not per model). Single slow runs (forward 3–6 tok/s) recur across models with nothing else on the phone; Mummu suspects threads pushed off cores (up to 547k involuntary switches per run), not proven. Raw outputs and the per-day answers: `docs/lowdown-summary-eval/`.
