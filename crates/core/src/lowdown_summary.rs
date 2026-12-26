@@ -154,11 +154,19 @@ pub fn summarize(g: &mut dyn Generator, ranked: &[Candidate], hour: u8, template
     }
     match g.generate(&messages(&s, hour), 64) {
         Ok(out) => {
-            let out = out.trim().trim_matches('"').trim().to_string();
+            let out = strip_part_of_day(out.trim().trim_matches('"').trim()).to_string();
             if check(&out, &s) { out } else { template.to_string() }
         }
         Err(_) => template.to_string(),
     }
+}
+
+/// Small models sometimes echo the prompt's "It's afternoon." first: drop it.
+fn strip_part_of_day(s: &str) -> &str {
+    for p in ["It's morning.", "It's afternoon.", "It's evening.", "It's night.", "It is morning.", "It is afternoon.", "It is evening.", "It is night."] {
+        if let Some(rest) = s.strip_prefix(p) { return rest.trim_start() }
+    }
+    s
 }
 
 /// The cached summary: resume only reads it.
@@ -256,5 +264,16 @@ mod tests {
         assert!(should_run(&c, 5, 9, "NextUp|other", 80, false));
         assert!(!should_run(&c, 5, 10, &top, 20, false));
         assert!(should_run(&c, 5, 10, &top, 20, true));
+    }
+
+    struct Fixed(&'static str);
+    impl Generator for Fixed {
+        fn generate(&mut self, _: &[Turn], _: u32) -> Result<String, String> { Ok(self.0.into()) }
+    }
+
+    #[test]
+    fn an_echoed_part_of_day_is_dropped() {
+        let out = summarize(&mut Fixed("It's afternoon. 3 thangs today, first at 9:30 AM."), &day(), 13, "T");
+        assert_eq!(out, "3 thangs today, first at 9:30 AM.");
     }
 }

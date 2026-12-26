@@ -281,11 +281,13 @@ pub struct LowdownPrefs {
     pub notifications: bool,
     /// "Screen-off reminders": one exact alarm + a notification for the next leave-by/start. Off by default.
     pub screen_off: bool,
+    /// "Summarize with on-device AI": the checked summary as the headline. Off by default.
+    pub summary: bool,
 }
 
 impl Default for LowdownPrefs {
     fn default() -> Self {
-        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true, descriptions: false, notifications: false, screen_off: false }
+        LowdownPrefs { day: true, morning: true, evening_hour: 19, leave_buffer_min: 10, smart: true, descriptions: false, notifications: false, screen_off: false, summary: false }
     }
 }
 
@@ -984,6 +986,9 @@ pub struct Lowdown {
     /// The headline is the date (no candidate won): only then does `fit_measured` swap in the
     /// long or short date. A Day brief or Between headline also taps the calendar but keeps its text.
     pub is_date: bool,
+    /// The checked on-device AI summary (Phase 9, opt-in): replaces the headline only where it
+    /// fits whole; otherwise the template headline shows (`fit_room`).
+    pub summary: Option<String>,
 }
 
 /// Compose the lowdown from facts, using the ranking engine.
@@ -1121,6 +1126,7 @@ fn compose_list(f: &Facts, candidates: &[Candidate]) -> Lowdown {
         date_short: f.date_short.clone(),
         date_long: f.date_long.clone(),
         is_date,
+        summary: None,
     }
 }
 
@@ -1241,6 +1247,16 @@ fn fit_room(
     mut w: impl FnMut(&str) -> f32,
 ) -> Lowdown {
     let mut out = fit(g, cols, rows);
+    // The AI summary shows only whole: two lines from 2 rows tall, never ellipsized; else the
+    // template headline below.
+    if let Some(sum) = g.summary.as_deref().filter(|_| max_lines >= 2 && cols > 2) {
+        let wx = out.weather.as_ref().map_or(0.0, |x| WEATHER_CHROME + w(&x.text));
+        if w(sum) <= (avail - wx) * 2.0 {
+            out.headline.text = sum.to_string();
+            out.is_date = false;
+            return out;
+        }
+    }
     // Only the date headline adapts; a Day brief or Between line also taps the calendar but keeps its text.
     // The date adapts to the room: the long form when it fits beside the
     // weather (or alone when there is none), else the usual one. Any other
@@ -1991,6 +2007,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn summary_shows_only_whole_and_from_two_rows() {
+        let mut f = base();
+        f.day = vec![ev(13, 0)];
+        let mut g = compose(&f);
+        let template = g.headline.text.clone();
+        g.summary = Some("Standup in 25 min, then a free hang.".into());
+        let w = |s: &str| s.chars().count() as f32;
+        // Room for it in two lines: shown.
+        assert_eq!(fit_room(&g, 4, 2, 30.0, 2, w).headline.text, "Standup in 25 min, then a free hang.");
+        // One row tall, or too narrow for two lines: the template headline.
+        assert_eq!(fit_room(&g, 4, 1, 30.0, 1, w).headline.text, template);
+        assert_eq!(fit_room(&g, 4, 2, 10.0, 2, w).headline.text, fit_room(&Lowdown { summary: None, ..g.clone() }, 4, 2, 10.0, 2, w).headline.text);
+    }
+
+    #[test]
     fn day_brief_counts_only_todays_all_day() {
         let mut f = base();
         let mut a = ev(0, 0);
@@ -2226,6 +2257,7 @@ mod preview_tests {
             date_short: date.into(),
             date_long: String::new(),
             is_date: true,
+            summary: None,
             weather: w.map(|t| Span {
                 glyph: None,
                 text: t.into(),

@@ -190,6 +190,7 @@ pub const ROWS: &[Row] = &[
     r("set-smartpicks", Section::Lowdown, "Smart picks", "Related reads and a Between pick from your feed (needs smart topics)", &["smart", "related", "reads", "between", "lowdown"]),
     r("set-notes", Section::Lowdown, "Event notes", "Show the first line of an event's description; read on the phone, never saved", &["description", "notes", "event", "lowdown"]),
     r("set-notiftext", Section::Lowdown, "Notification text", "Who messaged you before your next event; needs notification access, never saved", &["notifications", "messages", "text", "lowdown"]),
+    // "set-summary" and "set-summary-remove" come back with the converted (MoE) summary model.
     r("set-reminders", Section::Lowdown, "Screen-off reminders", "A notification when it's time to leave or an event starts; uses one alarm", &["reminder", "alarm", "notification", "leave", "screen off", "lowdown"]),
     r("set-script", Section::Lowdown, "Ranking script", "Edit the Rhai script that ranks the Lowdown (opens on a Feed page)", &["script", "rhai", "ranking", "score", "lowdown"]),
     r("set-forget", Section::Lowdown, "Forget mutes", "Bring back what you hid from the Lowdown today", &["mute", "not this", "forget", "hidden", "lowdown"]),
