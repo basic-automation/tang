@@ -61,6 +61,7 @@ mod contacts_view;
 mod web_view;
 #[path = "radar_view.rs"]
 mod radar_view;
+#[path = "models_view.rs"]
 mod models_view;
 
 #[path = "text_input.rs"]
