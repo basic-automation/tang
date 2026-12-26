@@ -3,6 +3,10 @@
 Judgement calls for unattended work, per AGENTS.md: date, what was ambiguous,
 what was chosen, and why.
 
+## 2026-12-26 — The Lowdown summary model is Gemma 3 270M (Phase 9)
+
+User picked **Gemma 3 270M instruct, Q4_K_M** (253 MB, unsloth GGUF pinned at commit c90975d, SHA-256 b1baabd6…). On the 10a under Mummu 0.9.0 it writes 44.7 tok/s (4× the other candidates), its first word comes in 0.8 s, and it uses 809 MiB at peak. It passed all 8 fixture days of the slot check, but mostly by restating the template line; Gemma 3 1B sounded more like Tang but invented details the check misses. Figures in `docs/perf.md`; the Gemma licence was accepted by the user (2026-12-24).
+
 ## 2026-12-24 — Mummu is Tang's on-device AI runner (Phase 17)
 
 User: "mummu has been selected as the AI runner". This closes Phase 17's decide item. The Lowdown summary (Phase 9) is built against Mummu, with the template line as the fallback whenever no model runs or a check fails. Smart topics and Tang voice move from ort to Mummu only when their own bars are met on the 10a (speed, cosine match, size). The model for the summary is picked from 10a benchmarks of Mummu 0.7.1.
