@@ -4,7 +4,7 @@
 //! Workspaces switch only via the workspace bar / `>ws` / HOME; swipes move
 //! between pages of the current workspace.
 
-/// Page kind as stored in `layout.toml` (`kind = "grid" | "feed" | "recordings" | "radar"`).
+/// Page kind as stored in `layout.toml` (`kind = "grid" | "feed" | "recordings" | "radar" | "models"`).
 /// Unknown kinds from newer Tang versions are kept and skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageKind {
@@ -13,6 +13,8 @@ pub enum PageKind {
     Recordings,
     /// Live weather radar (Phase 16): merged sources, themed, animated.
     Radar,
+    /// The AI models running on the phone: live, models, history.
+    Models,
     Unknown(String),
 }
 
@@ -23,6 +25,7 @@ impl PageKind {
             "feed" => Self::Feed,
             "recordings" => Self::Recordings,
             "radar" => Self::Radar,
+            "models" => Self::Models,
             o => Self::Unknown(o.into()),
         }
     }
@@ -32,6 +35,7 @@ impl PageKind {
             Self::Feed => "feed",
             Self::Recordings => "recordings",
             Self::Radar => "radar",
+            Self::Models => "models",
             Self::Unknown(s) => s,
         }
     }
@@ -53,6 +57,7 @@ impl Availability {
             PageKind::Feed => self.feed,
             PageKind::Recordings => self.recordings,
             PageKind::Radar => true,
+            PageKind::Models => true,
             PageKind::Unknown(_) => false,
         }
     }

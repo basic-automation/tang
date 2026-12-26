@@ -2004,6 +2004,17 @@ public final class LauncherBridge {
     public static void smartConfigure(boolean on) { SmartJob.configure(ctx, on); }
 
     /** Plugged in; isCharging() alone is false when a full battery pauses charging. */
+    /** Models page: "level%\ttemp tenths °C\tplugged(0/1)", or "" when the battery can't be read. */
+    public static String modelsBattery() {
+        Intent b = ctx.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (b == null) return "";
+        int lvl = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+        if (lvl < 0) return "";
+        int temp = b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+        int pl = b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0 ? 1 : 0;
+        return (lvl * 100 / Math.max(sc, 1)) + "\t" + (temp == Integer.MIN_VALUE ? "" : Integer.toString(temp)) + "\t" + pl;
+    }
+
     public static boolean feedCharging() {
         Intent b = ctx.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         android.os.BatteryManager bm = ctx.getSystemService(android.os.BatteryManager.class);

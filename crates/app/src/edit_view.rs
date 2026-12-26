@@ -755,6 +755,19 @@ impl LauncherView {
                         .into_any_element(),
                 );
             }
+            PageKind::Models => {
+                // A title line, then meters: a label line over a well with a level.
+                out.push(div().absolute().inset_0().rounded(px(16.0)).bg(c(th.bg())).into_any_element());
+                let meter = |k: usize| {
+                    div().w(px(iw)).flex_none().flex().flex_col().gap(px(3.0))
+                        .child(line(iw * 0.5, 3.0, dim))
+                        .child(div().w(px(iw)).h(px(5.0)).rounded(px(3.0)).bg(c(th.surface()))
+                            .child(div().h_full().w(px(iw * [0.62, 0.3, 0.45][k % 3])).rounded(px(3.0)).bg(c(th.accent()))))
+                };
+                out.push(div().absolute().left(px(gx)).top(px(gy)).bottom(px(6.0)).flex().flex_col().gap(px(8.0)).overflow_hidden()
+                    .child(line(iw * 0.6, 6.0, c(th.text())))
+                    .children((0..4).map(meter)).into_any_element());
+            }
             PageKind::Radar => {
                 // A map with rain on it, you-are-here, and the scrub bar at the foot.
                 // Streets: faint lines on the page colour, so the chip still reads.
@@ -1507,6 +1520,7 @@ impl LauncherView {
                     PageKind::Feed => "Feed".to_string(),
                     PageKind::Recordings => "Recordings".to_string(),
                     PageKind::Radar => "Radar".to_string(),
+                    PageKind::Models => "Models".to_string(),
                     PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
                 };
                 // Chip text: the type alone (the grid shows its own icons).
@@ -2055,6 +2069,12 @@ impl LauncherView {
                 PageKind::Radar,
                 "Radar",
                 "Live rain and snow radar, an hour back and six ahead. Watch it hang.",
+                None,
+            ),
+            row(
+                PageKind::Models,
+                "Models",
+                "The AI runnin\u{2019} on this phone: what it\u{2019}s doin\u{2019} and what it costs. No cloud gang.",
                 None,
             ),
         ];

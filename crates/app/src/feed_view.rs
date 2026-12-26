@@ -371,7 +371,7 @@ impl LauncherView {
     fn feed_bump(&self, r: f32) -> impl IntoElement { paper_bump(self.paper_cards.clone(), r) }
 }
 
-fn paper_bump(out: Rc<std::cell::RefCell<Vec<[f32; 5]>>>, r: f32) -> impl IntoElement {
+pub(super) fn paper_bump(out: Rc<std::cell::RefCell<Vec<[f32; 5]>>>, r: f32) -> impl IntoElement {
         canvas(|_, _, _| {}, move |b, _, window, _| {
             let m = b.intersect(&window.content_mask().bounds);
             let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());

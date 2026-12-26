@@ -50,15 +50,25 @@ pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
     // calendar query here. Shares the session and the 180 s cap with the feed step.
     let cap = std::time::Duration::from_secs(180);
     let t0 = std::time::Instant::now();
+    // The Models page: live flag while the pass runs, and one log line per step (counts, times).
+    use tang_core::models as mm;
+    let _live = mm::start(mm::SMART.id, "Lowdown events");
+    let log = |task: &str, items: u64, ms: u64, ok: bool| mm::record(files, &mm::Run { at_ms: mm::now_ms(), model: mm::SMART.id.into(), task: task.into(), why: why.into(), items, ms, ok });
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let inputs = tang_feed::lowdown_smart::FeedInputs::load(&store, now);
     match tang_feed::lowdown_smart::run(files, slot.as_mut().unwrap(), &inputs.side(), now, cap) {
         // Counts and time only: never event text (feed-log.csv `cal_embedded, cal_ms`).
-        Ok(p) => tang_feed::flog::event(&["smart", "lowdown", why, &p.embedded.to_string(), &p.time.as_millis().to_string()]),
-        Err(err) => { log::error!("smart pass ({why}): lowdown step failed"); let _ = err; tang_feed::flog::event(&["smart", "lowdown-error", why]) }
+        Ok(p) => { log("Lowdown events", p.embedded as u64, p.time.as_millis() as u64, true); tang_feed::flog::event(&["smart", "lowdown", why, &p.embedded.to_string(), &p.time.as_millis().to_string()]) }
+        Err(err) => { log("Lowdown events", 0, t0.elapsed().as_millis() as u64, false); log::error!("smart pass ({why}): lowdown step failed"); let _ = err; tang_feed::flog::event(&["smart", "lowdown-error", why]) }
     }
+    let _live = mm::start(mm::SMART.id, "Feed stories");
+    let t1 = std::time::Instant::now();
     let r = smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, cap.saturating_sub(t0.elapsed()));
     *slot = None;
+    match &r {
+        Ok(p) => log("Feed stories", p.embedded as u64, p.time.as_millis() as u64, true),
+        Err(_) => log("Feed stories", 0, t1.elapsed().as_millis() as u64, false),
+    }
     match r {
         Ok(p) => {
             if p.embedded > 0 { log::info!("smart pass ({why}): {} embedded, {} left, {:?}", p.embedded, p.left, p.time) }
@@ -66,6 +76,20 @@ pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
             Some(p)
         }
         Err(err) => { log::error!("smart pass ({why}): {err}"); tang_feed::flog::event(&["smart", "error", why, &err]); None }
+    }
+}
+
+/// The phone's battery, for the Models page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Battery { pub level: u8, pub temp_c: Option<f32>, pub plugged: bool }
+
+impl Battery {
+    /// Parses `modelsBattery()`: "level\ttenths °C\tplugged".
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut f = s.split('\t');
+        let level = f.next()?.parse().ok()?;
+        let temp_c = f.next().and_then(|t| t.parse::<f32>().ok()).map(|t| t / 10.0);
+        Some(Battery { level, temp_c, plugged: f.next() == Some("1") })
     }
 }
 
@@ -78,6 +102,8 @@ mod desktop {
     pub fn configure_smart_job(_on: bool) {}
     /// Desktop: treated as plugged in, so passes run on demand.
     pub fn charging() -> bool { true }
+    /// Desktop: no battery to read.
+    pub fn battery() -> Option<super::Battery> { None }
     pub fn open_url(url: &str, _vanadium: bool) -> bool { crate::host::record(format!("open url {url}")); true }
     pub fn share_text(_subject: &str, _text: &str) -> bool { true }
     pub fn unmetered() -> bool { true }
@@ -104,6 +130,15 @@ mod jni_calls {
         let _ = call_bridge("smartConfigure", |env, cls| {
             env.call_static_method(cls, jni::jni_str!("smartConfigure"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
         }).map_err(|e| log::error!("smartConfigure: {e}"));
+    }
+
+    /// Battery level, temperature and plug state (Models page).
+    pub fn battery() -> Option<super::Battery> {
+        let s = call_bridge("modelsBattery", |env, cls| {
+            let v = env.call_static_method(cls, jni::jni_str!("modelsBattery"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+            Ok(crate::refs::jstring(env, v))
+        }).ok()?;
+        super::Battery::parse(&s)
     }
 
     /// Plugged in (a full battery that paused charging still counts).
@@ -153,5 +188,16 @@ mod jni_calls {
         call_bridge("feedUnmetered", |env, cls| {
             env.call_static_method(cls, jni::jni_str!("feedUnmetered"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
         }).unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::Battery;
+    #[test]
+    fn parses_bridge_string() {
+        assert_eq!(Battery::parse("78\t312\t1"), Some(Battery { level: 78, temp_c: Some(31.2), plugged: true }));
+        assert_eq!(Battery::parse("50\t\t0"), Some(Battery { level: 50, temp_c: None, plugged: false }));
+        assert_eq!(Battery::parse(""), None);
     }
 }

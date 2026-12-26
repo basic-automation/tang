@@ -13,6 +13,7 @@ pub mod guard;
 pub mod icon_pack;
 pub mod motion;
 pub mod layout;
+pub mod models;
 pub mod look;
 pub mod shell;
 pub mod soak;
