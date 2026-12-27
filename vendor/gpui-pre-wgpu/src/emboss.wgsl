@@ -123,7 +123,13 @@ fn height_r(p: vec2<f32>, spread: f32) -> f32 {
     // the cup dipping 30% within the rim band and flat across the middle.
     // A tall card stands twice as high, its slopes twice as wide.
     // (The print's bend isn't doubled: a doubled bend smeared the grain into rays.)
-    return max(prof(key_d(p), u.shadow, spread), select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 2.0, spread));
+    // The tall hill rises out of the ones below it: a smooth max, so its foot
+    // flows over their slopes instead of sitting on them like a coin.
+    let hk = prof(key_d(p), u.shadow, spread);
+    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 2.0, spread);
+    let k = 0.6;
+    let hh = clamp(0.5 + 0.5 * (ht - hk) / k, 0.0, 1.0);
+    return mix(hk, ht, hh) + k * hh * (1.0 - hh);
 }
 fn prof(d: f32, s: f32, spread: f32) -> f32 {
     if (d > 5.0e4) { return 0.0; }
@@ -399,9 +405,12 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 @fragment fn fs_tall(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
     let td = tall_d(p);
-    if (td < 0.0) {
-        let a = 1.0 - 0.05;
-        return vec4(fs_body(v).rgb * a, a);
+    // Where the tall hill stands above what's below (its foot included), its
+    // paper covers the UI, fading in up the slope so the list slips under it.
+    let ht = 2.0 * prof(td, u.shadow * 2.0, 1.5);
+    let cover = smoothstep(0.05, 0.9, ht - prof(key_d(p), u.shadow, 1.5)) * 0.95;
+    if (td < 0.0 || cover > 0.6) {
+        return vec4(fs_body(v).rgb * cover, cover);
     }
     let l = key_light();
     let lxy = length(l.xy);
@@ -412,9 +421,11 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
     let dk = 1.0 / (1.0 + exp(tall_d(p + tw * off) * 1.7 / sig));
     let lt = 1.0 / (1.0 + exp(tall_d(p - tw * off) * 1.7 / sig));
     let am = 1.0 / (1.0 + exp(td * 1.7 / (sig * 0.5)));
-    let s = 1.0 - (1.0 - 0.05 * am) * (1.0 - 0.18 * dk);
+    let s = 1.0 - (1.0 - 0.06 * am) * (1.0 - 0.3 * dk);
     let h = lt * 0.6 * (1.0 - s);
-    return vec4(vec3(h), 1.0 - (1.0 - s) * (1.0 - h));
+    // Up its foot the hill's own paper takes over from the shadow.
+    let sh = 1.0 - (1.0 - s) * (1.0 - h);
+    return vec4(fs_body(v).rgb * cover + vec3(h) * (1.0 - cover), cover + sh * (1.0 - cover));
 }
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
