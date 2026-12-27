@@ -2482,7 +2482,26 @@ impl LauncherView {
     fn sheet_btn(&self, t: &Theme, b: tang_ui::Button) -> gpui::Stateful<gpui::Div> {
         let (id, label) = b.id_label();
         let mark = self.a11y.mark(id.to_string(), tang_core::a11y::Role::Button, label.to_string(), tang_core::a11y::flag::CLICKABLE);
+        if self.glass_menus() {
+            // Glass sheet: the button is a raised glass pill (the sheet's own glass, normal out).
+            let out = self.home_glass.clone();
+            return div().id(id).relative().h(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center()
+                .child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                    out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 24.0, -2.0]);
+                }).absolute().inset_0())
+                .active(|d| d.opacity(0.88))
+                .child(dm(Type::P, c(t.text()), label.to_string()))
+                .children(mark).mx_5().mt_2();
+        }
         b.render(t).children(mark).mx_5().mt_2()
+    }
+
+    /// Glass on a glass sheet: kind -1 = a well pressed into it, -2 = a raised glass pill.
+    fn glass_piece<E: gpui::Styled + gpui::ParentElement>(&self, d: E, r: f32, kind: f32) -> E {
+        let out = self.home_glass.clone();
+        d.rounded(px(r)).relative().child(canvas(|_, _, _| {}, move |b, _, _, _| {
+            out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), r, kind]);
+        }).absolute().inset_0())
     }
 
     fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -2497,6 +2516,18 @@ impl LauncherView {
         let err = f == Field::Url && self.feed_url_error().is_some();
         let ax_text = if value.is_empty() { placeholder.to_string() } else { value };
         let ax_flags = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if focused { tang_core::a11y::flag::FOCUSED } else { 0 };
+        if self.glass_menus() {
+            // Glass sheet: the field is a well pressed into the sheet's glass; focus / error
+            // tint its text line instead of a border.
+            let out = self.home_glass.clone();
+            let line = if err { Some(t.danger()) } else if focused { Some(t.accent()) } else { None };
+            return div().id(id).relative().min_h(px(48.0)).rounded(px(24.0)).px(px(20.0)).flex().items_center()
+                .child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                    out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 24.0, -1.0]);
+                }).absolute().inset_0())
+                .when_some(line, |d, col| d.child(div().absolute().left(px(20.0)).right(px(20.0)).bottom(px(8.0)).h(px(2.0)).rounded(px(1.0)).bg(c(col))))
+                .children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ax_text, ax_flags)).mx_5().child(div().flex_1().child(inner));
+        }
         self.boxed_field(t, 0xFEED0 + f as u64, focused, err, if focused { self.key_wave(FocusedField::Feed(f)) } else { None }).id(id)
             .children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ax_text, ax_flags)).mx_5().child(inner)
     }
@@ -2577,6 +2608,15 @@ impl LauncherView {
                 Some(Err(e)) => (e.clone(), vec![]),
                 Some(Ok(f)) => (format!("{} feeds{}", f.len(), if l.source.keep_in_sync { " · in sync" } else { "" }), lists::categories(f).into_iter().take(4).collect()),
             };
+            if self.glass_menus() {
+                // Glass sheet: the list is a well pressed into the glass, its categories raised glass pills in it.
+                let mut row = div().flex().flex_wrap().gap_2();
+                for (cat, n) in chips { row = row.child(self.glass_piece(div().h(px(32.0)).px_3().flex().items_center().child(dm(Type::Details, c(t.text()), format!("{cat} · {n}"))), 16.0, -2.0)) }
+                let card = self.glass_piece(div().id(("fb-list", i)).mx_5().p_4().flex().flex_col().gap_2()
+                    .child(rt(Type::H4, c(if mine { t.accent() } else { t.text() }), l.source.name.clone())).child(dm(Type::Details, c(t.text_dim()), sub)).child(row), 24.0, -1.0);
+                d = d.child(card.on_click(cx.listener(move |v, _, _w, cx| { v.feed.picked.clear(); v.feed.screen = Screen::ListDetail(i); cx.notify(); })));
+                continue;
+            }
             let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().border_color(if self.tog(177, i as u64, mine) > 0.5 { c(t.accent()) } else { c(t.text()) })
                 .border_color(tang_ui::enter::fade(c(t.accent()), self.tog(177, i as u64, mine).clamp(0.0, 1.0)))
                 .child(rt(Type::H4, c(t.text()), l.source.name.clone())).child(dm(Type::Details, c(t.text_dim()), sub));

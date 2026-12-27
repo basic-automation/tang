@@ -724,9 +724,14 @@ fn bead_d(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) { d = min(d, sd_shape(p, a, b)); }
+        if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) {
+            // A pill riding in a well is trimmed to the well; one on open glass (a button) isn't.
+            var di = sd_shape(p, a, b);
+            if (well_d((a.xy + a.zw) * 0.5) < 0.0) { di = max(di, well_d(p) + 2.0); }
+            d = min(d, di);
+        }
     }
-    return max(d, well_d(p) + 2.0);
+    return d;
 }
 
 // Wells pressed into the floating glass (finish 8, height -1): inset tracks.
@@ -782,6 +787,11 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
         gc += snap_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
     }
     gc = glass_finish(gc / 8.0, gd, outn, tw, sc);
+    // Thick glass: past the dock's depth (a sheet, a menu) the glass clouds
+    // toward the paper's colour, so its own text reads over what's behind.
+    let deep = smoothstep(8.0 * sc, 40.0 * sc, -gd);
+    let milk = select(u.wash.rgb, u.paper.rgb, u.paper.a > 0.5);
+    gc = mix(gc, milk, 0.93 * deep);
     // An inset well: the same glass, its lens and rim turned inward (the
     // normal flipped), so it reads as a dip in the glass, not a bump.
     let wd = well_d(p);
@@ -797,12 +807,21 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
         let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
         let ps = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));
         wc = wc * (1.0 - 0.3 * ps);
+        // In thick glass the well clouds like the sheet (a touch clearer, so the dip still reads).
+        wc = mix(wc, milk * 0.97, 0.85 * deep);
         gc = mix(gc, wc, clamp(0.5 - wd, 0.0, 1.0));
     }
     // A raised pill on it: the same glass again, normal outward.
     let bd = bead_d(p);
+    if (bd > 0.0 && wd > 0.5) {
+        // A pill standing on the open glass (a sheet's button) casts a shadow on it.
+        let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
+        gc = gc * (1.0 - 0.25 / (1.0 + exp(so * 1.7 / (6.0 * sc))));
+    }
     if (bd < 0.5) {
         var bc = glass_at(p, bd, sd_n(p, 1), tw, sc);
+        // On thick glass the pill clouds like the sheet, but a little clearer, so it reads as a raised piece.
+        bc = mix(bc, milk, 0.75 * deep);
         // The ends' shade (on pill and labels alike) is a UI overlay.
         gc = mix(gc, bc, clamp(0.5 - bd, 0.0, 1.0));
     }
