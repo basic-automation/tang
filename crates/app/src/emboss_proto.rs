@@ -241,6 +241,13 @@ fn light_up() -> [f32; 3] {
     [m * a.sin(), m * a.cos(), z]
 }
 
+/// Added to a paper card's radius: that card stands twice as high (see `update`).
+pub const TALL: f32 = 1.0e4;
+/// Added to a paper card's radius: its top / bottom edge is cut off by a
+/// scrolling list, so those corners are square (the content is cut straight).
+pub const CUT_TOP: f32 = 1.0e5;
+pub const CUT_BOTTOM: f32 = 2.0e5;
+
 pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, cards: &[[f32; 5]], lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
@@ -365,8 +372,13 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     // Paper cards (the lowdown, feed stories, round keys): x, y, w, h, radius.
     for &[x, y, w, h, r] in cards {
         // r < 0: a well pressed into the paper (the command bar's latex).
+        // r ≥ TALL: a card raised twice as high (the feed's + button), radius r − TALL.
+        let cut = if r > 0.0 { (r / CUT_TOP).floor() } else { 0.0 };
+        let r = r - cut * CUT_TOP;
+        let corners = match cut as u32 { 1 => [0.0, 0.0, 1.0, 1.0], 2 => [1.0, 1.0, 0.0, 0.0], 3 => [0.0; 4], _ => [1.0; 4] };
+        let (r, tall) = if r >= TALL { (r - TALL, 2.0) } else { (r, 0.0) };
         let (fin, r) = if r < 0.0 { (Finish::Glass, -r) } else { (Finish::Card, r) };
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: 0.0, finish: fin, corners: [1.0; 4] });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: tall, finish: fin, corners });
     }
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
     // A negative radius: floating glass over the UI (the scrub bubble), which

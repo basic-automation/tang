@@ -153,6 +153,10 @@ pub(crate) fn set_float_ok(v: bool) { FLOAT_OK.store(v, std::sync::atomic::Order
 /// under its content: the renderer draws the paper there (inside the
 /// marker's bounds), with no keys or glass below its top edge.
 pub const SHEET_MARK: [f32; 3] = [0.271828, 0.314159, 0.161803];
+/// The border colour (h, s, l) of the marker quad a twice-high card (the
+/// feed's +) paints under its own content: the renderer lays that card's paper
+/// and shadow there, over whatever was drawn before it.
+pub const TALL_MARK: [f32; 3] = [0.141421, 0.173205, 0.223607];
 static SHEET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7f7f_ffff);
 static SHEET_PEEK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7f7f_ffff);
 /// Top edge (device px) of the drawer's sheet: the wallpaper shows less below it.
@@ -197,6 +201,7 @@ pub(crate) struct Gpu {
     field_bg: Option<wgpu::BindGroup>,
     float: wgpu::RenderPipeline,
     float_shadow: wgpu::RenderPipeline,
+    tall: wgpu::RenderPipeline,
     snap_layout: wgpu::BindGroupLayout,
     snap: Option<((u32, u32), wgpu::Texture, wgpu::BindGroup)>,
 }
@@ -295,6 +300,11 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         });
         let float = mk2("emboss-float", "fs_float", over, wgpu::ColorWrites::ALL);
+        let tall_p = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        });
+        let tall = mk("emboss-tall", "fs_tall", tall_p, wgpu::ColorWrites::COLOR);
         let shade = Some(wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
@@ -322,12 +332,12 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 192, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 224, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, snap_layout, snap: None,
+        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, snap_layout, snap: None,
             field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_layout, field_bg: None, word_tex: None }
     }
 
@@ -433,11 +443,12 @@ impl Gpu {
         if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
         let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
         let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
-        let u: [f32; 48] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let (tr, trr) = st.shapes[..n].iter().find(|sh| matches!(sh.finish, Finish::Card) && sh.height > 1.5).map_or(([0.0; 4], [0.0; 4]), |sh| (sh.rect, [sh.radius, 1.0, 0.0, 0.0]));
+        let u: [f32; 56] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
@@ -461,6 +472,14 @@ impl Gpu {
     pub(crate) fn draw_sheet(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_pipeline(&self.sheet);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// The twice-high card's paper and shadow over the UI drawn so far.
+    pub(crate) fn draw_tall(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some((_, _, bg)) = self.tex.as_ref() else { return };
+        pass.set_pipeline(&self.tall);
         pass.set_bind_group(0, bg, &[]);
         pass.draw(0..3, 0..1);
     }

@@ -26,6 +26,10 @@ struct U {
     clip: vec4<f32>,
     // The wordmark's distance field: x, y, w, h in device px (w = 0: none).
     word: vec4<f32>,
+    // A card raised twice as high (the feed's + button): l, t, r, b; tall_r.x radius, .y 1 = on.
+    // It stands on its own (no fusing) with twice the bevel and shadow.
+    tall: vec4<f32>,
+    tall_r: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -47,6 +51,12 @@ fn word_d(p: vec2<f32>) -> f32 {
 fn fld_a(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
 fn fld_b(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
 fn key_d(p: vec2<f32>) -> f32 { return fld_a(p).x; }
+fn tall_d(p: vec2<f32>) -> f32 {
+    if (u.tall_r.y < 0.5 || p.y > u.clip.x) { return 1e9; }
+    return sd_round_rect(p, (u.tall.xy + u.tall.zw) * 0.5, (u.tall.zw - u.tall.xy) * 0.5, u.tall_r.x);
+}
+// A twice-high card: finish 6 with height 2 (kept out of the merged key field).
+fn is_tall(b: vec4<f32>) -> bool { return abs(b.z - 6.0) < 0.5 && b.y > 1.5; }
 fn key_hard(p: vec2<f32>) -> f32 { return fld_a(p).y; }
 fn dock_d(p: vec2<f32>) -> vec4<f32> { return vec4(fld_a(p).z, 0.0, 0.0, 0.0); }
 fn panel_d(p: vec2<f32>) -> f32 { return fld_a(p).w; }
@@ -111,14 +121,18 @@ fn height_r(p: vec2<f32>, spread: f32) -> f32 {
     // The same merged outline as the shadows and cup (key_d's smooth union),
     // so the warp bends where they do: a ~6 dp shoulder up to the rim, then
     // the cup dipping 30% within the rim band and flat across the middle.
-    let d = key_d(p);
+    // A tall card stands twice as high, its slopes twice as wide.
+    // (The print's bend isn't doubled: a doubled bend smeared the grain into rays.)
+    return max(prof(key_d(p), u.shadow, spread), select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 2.0, spread));
+}
+fn prof(d: f32, s: f32, spread: f32) -> f32 {
     if (d > 5.0e4) { return 0.0; }
     if (d > 0.0) {
-        let m = clamp(1.0 - d / (u.shadow * spread), 0.0, 1.0);
+        let m = clamp(1.0 - d / (s * spread), 0.0, 1.0);
         return m * m * (3.0 - 2.0 * m);
     }
     // A flat ridge (~3 dp, the design) before the cup starts dipping.
-    let q = clamp((-d - u.shadow * 0.375) / (u.shadow * 0.9), 0.0, 1.0);
+    let q = clamp((-d - s * 0.375) / (s * 0.9), 0.0, 1.0);
     return 1.0 - 0.3 * q * q * (3.0 - 2.0 * q);
 }
 
@@ -129,7 +143,7 @@ fn key_hard_slow(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; }
+        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; }
         d = min(d, sd_shape(p, a, b));
     }
     return min(d, word_d(p));
@@ -140,7 +154,7 @@ fn key_d_slow(p: vec2<f32>) -> f32 {
     for (var i = 0u; i < u.count; i = i + 1u) {
         let a = shapes[2u * i];
         let b = shapes[2u * i + 1u];
-        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5) { continue; } // glass (command bar, dock) isn't raised; cards are
+        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; } // glass (command bar, dock) isn't raised; cards are
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
         let di = sd_shape(p, a, b);
@@ -363,7 +377,7 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    let cup = select(1.0, 0.25, key_d(p) < 0.0);
+    let cup = select(1.0, 0.25, key_d(p) < 0.0 || tall_d(p) < 0.0);
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
@@ -379,6 +393,29 @@ fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
 fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 
 @fragment fn fs(v: VO) -> @location(0) vec4<f32> { return fs_body(v); }
+// The tall card over the UI (drawn at its marker, premultiplied): its paper
+// hides what scrolls behind it, which peeks through like the wallpaper
+// through flat paper; its shadow, twice as far and soft, falls on that UI.
+@fragment fn fs_tall(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    let td = tall_d(p);
+    if (td < 0.0) {
+        let a = 1.0 - 0.05;
+        return vec4(fs_body(v).rgb * a, a);
+    }
+    let l = key_light();
+    let lxy = length(l.xy);
+    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
+    let reach = clamp(lxy / 0.7, 0.4, 1.6);
+    let off = u.shadow * 2.0 * reach;
+    let sig = u.shadow * 0.9 * mix(1.0, reach, 0.5);
+    let dk = 1.0 / (1.0 + exp(tall_d(p + tw * off) * 1.7 / sig));
+    let lt = 1.0 / (1.0 + exp(tall_d(p - tw * off) * 1.7 / sig));
+    let am = 1.0 / (1.0 + exp(td * 1.7 / (sig * 0.5)));
+    let s = 1.0 - (1.0 - 0.05 * am) * (1.0 - 0.18 * dk);
+    let h = lt * 0.6 * (1.0 - s);
+    return vec4(vec3(h), 1.0 - (1.0 - s) * (1.0 - h));
+}
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
 @fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
@@ -414,9 +451,20 @@ fn fs_body(v: VO) -> vec4<f32> {
     let off = u.shadow * 1.0 * reach;
     let sig = u.shadow * 0.45 * mix(1.0, reach, 0.5);
     let kd = key_d(p);
+    let td = tall_d(p);
     // Shadows, glow and the cup's rim all follow the merged outline, so close
     // tiles read as one raised shape.
-    if (kd > 0.0) {
+    if (td < 0.0) {
+        // On top of the tall card: its own cup, twice as wide (nothing below shows).
+        let io = u.shadow * 0.4 * reach;
+        let isg = u.shadow * 0.4;
+        let ri = u.shadow * 0.75;
+        let di = 1.0 / (1.0 + exp(-(tall_d(p + tw * io) + ri) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-(tall_d(p - tw * io) + ri) * 1.7 / isg));
+        let rim = 1.0 - smoothstep(0.0, u.shadow * 1.8, -td - ri);
+        col = mix(col, col * 0.93, di * rim);
+        col = mix(col, vec3(1.0), li * rim * 0.25);
+    } else if (kd > 0.0) {
         let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
         let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
         // A small even halo so the tile's edge shows on the lit side too

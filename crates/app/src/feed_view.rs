@@ -375,7 +375,11 @@ pub(super) fn paper_bump(out: Rc<std::cell::RefCell<Vec<[f32; 5]>>>, r: f32) -> 
         canvas(|_, _, _| {}, move |b, _, window, _| {
             let m = b.intersect(&window.content_mask().bounds);
             let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, r]) }
+            // Cut off by a scrolling list: square on the cut edge, like the content.
+            let (bt, bb) = (f32::from(b.origin.y), f32::from(b.origin.y + b.size.height));
+            let (mt, mb) = (f32::from(m.origin.y), f32::from(m.origin.y) + h);
+            let cut = if mt > bt + 0.5 { super::emboss_proto::CUT_TOP } else { 0.0 } + if mb < bb - 0.5 { super::emboss_proto::CUT_BOTTOM } else { 0.0 };
+            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, r + cut]) }
         }).absolute().inset_0()
 }
 
@@ -1231,7 +1235,9 @@ impl LauncherView {
                     self.icon_btn_press_hook(div().id("feed-add").relative().flex_none().size(px(48.0)).rounded(px(24.0))
                         .children(self.a11y.mark("feed-add".to_string(), tang_core::a11y::Role::Button, tang_core::a11y::FEED_ADD, tang_core::a11y::flag::CLICKABLE))
                         .active(|d| d.opacity(0.88))
-                        .child(self.feed_bump(24.0))
+                        .child(self.feed_bump(24.0 + super::emboss_proto::TALL))
+                        // Its paper and shadow go over the list behind it (the renderer, at this marker).
+                        .child({ let [h, s, l] = gpui_wgpu::emboss::TALL_MARK; div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }) })
                         .child(div().absolute().inset_0().flex().items_center().justify_center().child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Plus, c(t.text()), 24.0))), "feed-add".to_string())
                 } else {
                     self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
