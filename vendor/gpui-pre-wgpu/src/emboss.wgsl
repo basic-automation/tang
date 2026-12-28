@@ -127,9 +127,9 @@ fn height_r(p: vec2<f32>, spread: f32) -> f32 {
     // The tall hill rises out of the ones below it: a smooth max, so its foot
     // flows over their slopes instead of sitting on them like a coin.
     let hk = prof(key_d(p), u.shadow, spread);
-    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow, spread);
-    // A small blend: a crease where the second story leaves the first.
-    let k = 0.25;
+    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 1.5, spread);
+    // A wide blend: the card's surface itself bulges up, no crease (morphic).
+    let k = 0.8;
     let hh = clamp(0.5 + 0.5 * (ht - hk) / k, 0.0, 1.0);
     return mix(hk, ht, hh) + k * hh * (1.0 - hh);
 }
@@ -409,25 +409,10 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
     let td = tall_d(p);
     // Where the tall hill stands above what's below (its foot included), its
     // paper covers the UI, fading in up the slope so the list slips under it.
-    let ht = 2.0 * prof(td, u.shadow, 1.5);
+    let ht = 2.0 * prof(td, u.shadow * 1.5, 1.5);
     let cover = smoothstep(0.05, 0.9, ht - prof(key_d(p), u.shadow, 1.5)) * 0.95;
-    if (td < 0.0 || cover > 0.6) {
-        return vec4(fs_body(v).rgb * cover, cover);
-    }
-    let l = key_light();
-    let lxy = length(l.xy);
-    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
-    let reach = clamp(lxy / 0.7, 0.4, 1.6);
-    let off = u.shadow * 2.0 * reach;
-    let sig = u.shadow * 0.6 * mix(1.0, reach, 0.5);
-    let dk = 1.0 / (1.0 + exp(tall_d(p + tw * off) * 1.7 / sig));
-    let lt = 1.0 / (1.0 + exp(tall_d(p - tw * off) * 1.7 / sig));
-    let am = 1.0 / (1.0 + exp(td * 1.7 / (sig * 0.5)));
-    let s = 1.0 - (1.0 - 0.1 * am) * (1.0 - 0.45 * dk);
-    let h = lt * 0.6 * (1.0 - s);
-    // Up its foot the hill's own paper takes over from the shadow.
-    let sh = 1.0 - (1.0 - s) * (1.0 - h);
-    return vec4(fs_body(v).rgb * cover + vec3(h) * (1.0 - cover), cover + sh * (1.0 - cover));
+    // Morphic: no drop shadow or outline; the slopes' light and dark show the height.
+    return vec4(fs_body(v).rgb * cover, cover);
 }
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
