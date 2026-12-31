@@ -121,6 +121,12 @@ fn steep(d: f32, level: f32) -> f32 {
     let r = u.shadow * 0.3125 * level;
     return pow(clamp(1.0 - d / foot_px(level), 0.0, 1.0), 1.4) * smoothstep(-r, r, d);
 }
+// How far the print and content ride up the slope (px). Past the rim it settles
+// slowly: a quick stop squeezes the grain into spokes.
+fn ride(d: f32, level: f32) -> f32 {
+    let f = foot_px(level);
+    return 0.28 * f * pow(clamp(1.0 - d / f, 0.0, 1.0), 1.4) * smoothstep(-1.1 * f, 0.0, d);
+}
 // Uphill from a distance's gradient; it fades where two shapes' feet meet.
 fn uphill(g: vec2<f32>) -> vec2<f32> { return -g / max(length(g), 1.0); }
 fn key_up(p: vec2<f32>) -> vec2<f32> {
@@ -437,7 +443,7 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
                           tall_d(p + vec2(0.0, e)) - tall_d(p - vec2(0.0, e))) / (2.0 * e));
     let w = lift(td, 2.0);
     // How far the sheet has left the cards: it bridges their edges early.
-    let free = smoothstep(0.0, 0.45, w);
+    let free = smoothstep(0.0, 0.22, w);
     let rise = 2.0 - prof(key_d(p));
     let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
     let l = key_light();
@@ -445,14 +451,18 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
     let reach = clamp(lxy / 0.7, 0.4, 1.6);
     // The print and the content ride up with the sheet.
-    let q = p + slope * 0.35 * foot_px(2.0);
-    let k = wall_k(q) * vec2(1.0, select(1.0, 0.25, td < 0.0));
-    let flat_paper = wall_with(q, wall_k(q));
+    let q = p + up * ride(td, 2.0) * mix(rise, 1.5, free) / 1.5;
+    // Raised paper (a card's top, the hill's) shows a quarter of the wallpaper: as
+    // the sheet lifts, all of it takes that tone, so no card outline is left.
+    let kq = wall_k(q);
+    let kt = vec2(kq.x, kq.y * select(0.25, 1.0, key_d(q) < 0.0));
+    let flat_paper = wall_with(q, kq);
+    let top_paper = wall_with(q, kt);
     // Take the cards' own shading back out of the copy as the sheet lifts.
-    let relax = clamp(flat_paper / max(keys_lit(q, flat_paper, tw, reach), vec3(0.02)), vec3(0.5), vec3(2.0));
+    let relax = clamp(mix(flat_paper, top_paper, smoothstep(0.0, 0.5, w)) / max(keys_lit(q, flat_paper, tw, reach), vec3(0.02)), vec3(0.5), vec3(2.0));
     let under = snap_at(q) * mix(vec3(1.0), relax, free);
     // Near and on the top it's paper; what's under it shows through faintly.
-    var col = mix(under, wall_with(q, k), smoothstep(0.35, 0.8, w) * 0.94);
+    var col = mix(under, top_paper, smoothstep(0.35, 0.8, w) * 0.94);
     col = slope_lit(col, slope, tw, reach);
     if (td < 0.0) {
         let io = tw * u.shadow * 0.2 * reach;
@@ -474,8 +484,8 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     let reach = clamp(lxy / 0.7, 0.4, 1.6);
     let kd = key_d(p);
     // The print rides up the slope with the sheet: read it from further in.
-    let ride = key_up(p) * steep(kd, 1.0) * 0.35 * foot_px(1.0);
-    var col = keys_lit(p, wall_at(p + ride), tw, reach);
+    let shift = key_up(p) * ride(kd, 1.0);
+    var col = keys_lit(p, wall_with(p + shift, wall_k(p)), tw, reach);
     if (kd <= 0.0) {
         // The icon sits in the cup and casts a crisp shadow onto its floor,
         // away from the light (icon = key inset by its 10 dp pad).
@@ -500,7 +510,7 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
-        let f = film(p + ride, tooth_lift(p));
+        let f = film(p + shift, tooth_lift(p));
         if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
         col = col * (1.0 - f.a) + f.rgb;
     }

@@ -11,7 +11,8 @@
 #     --headless         run inside a private invisible compositor (cage, headless
 #                        wlroots); never touches the desktop session
 #     --build-only       compile, don't launch
-# Env: TANG_NIGHT=0|1, TANG_ANIMATOR_SCALE, TANG_FONT_SCALE, RUST_LOG.
+# Env: TANG_MODE=1080x2424 TANG_SCALE=2.625 (--headless at the 10a's density),
+#      TANG_NIGHT=0|1, TANG_ANIMATOR_SCALE, TANG_FONT_SCALE, RUST_LOG.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Own target dir per checkout: a shared one hands back stale workspace crates
@@ -85,7 +86,7 @@ if ((HEADLESS)); then
     echo "--headless needs cage and wlr-randr (sudo pacman -S cage wlr-randr)" >&2; exit 2; }
   RUN=(env -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY -u WAYLAND_DISPLAY
        WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
-       cage -- sh -c 'wlr-randr --output HEADLESS-1 --custom-mode 411x923 >/dev/null 2>&1; exec "$0" "$@"' "$BIN")
+       cage -- sh -c 'wlr-randr --output HEADLESS-1 --custom-mode "${TANG_MODE:-411x923}" --scale "${TANG_SCALE:-1}" >/dev/null 2>&1; exec "$0" "$@"' "$BIN")
 fi
 
 if ((!WATCH)); then
