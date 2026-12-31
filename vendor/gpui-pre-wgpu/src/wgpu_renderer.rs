@@ -1546,7 +1546,7 @@ impl WgpuRenderer {
         };
         let tall_rect = tall_mark.map(|m| {
             let b = scene.quads[m].bounds;
-            let e = b.size.width.0.min(b.size.height.0) * 0.75;
+            let e = b.size.width.0.min(b.size.height.0) * 1.6;
             let (x0, y0) = ((b.origin.x.0 - e).max(0.0), (b.origin.y.0 - e).max(0.0));
             let (x1, y1) = ((b.origin.x.0 + b.size.width.0 + e).min(viewport.0 as f32), (b.origin.y.0 + b.size.height.0 + e).min(viewport.1 as f32));
             (x0 as u32, y0 as u32, (x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32)

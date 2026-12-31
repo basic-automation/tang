@@ -127,7 +127,8 @@ fn height_r(p: vec2<f32>, spread: f32) -> f32 {
     // The tall hill rises out of the ones below it: a smooth max, so its foot
     // flows over their slopes instead of sitting on them like a coin.
     let hk = prof(key_d(p), u.shadow, spread);
-    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 1.5, spread);
+    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 3.0, spread);
+    if (ht < 1e-3) { return hk; }
     // A wide blend: the card's surface itself bulges up, no crease (morphic).
     let k = 0.8;
     let hh = clamp(0.5 + 0.5 * (ht - hk) / k, 0.0, 1.0);
@@ -409,10 +410,23 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
     let td = tall_d(p);
     // Where the tall hill stands above what's below (its foot included), its
     // paper covers the UI, fading in up the slope so the list slips under it.
-    let ht = 2.0 * prof(td, u.shadow * 1.5, 1.5);
-    let cover = smoothstep(0.05, 0.9, ht - prof(key_d(p), u.shadow, 1.5)) * 0.95;
+    // A wide foot: the paper film rises over the content around the +, so it
+    // reads as pushed up through it; the slope is shaded by the tilt light.
+    let s3 = u.shadow * 3.0;
+    let ht = 2.0 * prof(td, s3, 1.5);
+    let cover = smoothstep(0.0, 1.1, ht - prof(key_d(p), u.shadow, 1.5));
+    let e = 1.5;
+    let g = vec2(prof(tall_d(p + vec2(e, 0.0)), s3, 1.5) - prof(tall_d(p - vec2(e, 0.0)), s3, 1.5),
+                 prof(tall_d(p + vec2(0.0, e)), s3, 1.5) - prof(tall_d(p - vec2(0.0, e)), s3, 1.5)) * (2.0 * u.shadow / (2.0 * e));
+    let lk = key_light();
+    let ld = select(vec2(-0.7071, 0.7071), lk.xy / max(length(lk.xy), 1e-5), length(lk.xy) > 0.02);
+    // ld points away from the light: a slope rising along it faces the light.
+    let slope = dot(g, ld) * 2.5;
+    var pc = fs_body(v).rgb;
+    pc = mix(pc, vec3(1.0), clamp(-slope, 0.0, 1.0) * 0.45);
+    pc = pc * (1.0 - clamp(slope, 0.0, 1.0) * 0.35);
     // Morphic: no drop shadow or outline; the slopes' light and dark show the height.
-    return vec4(fs_body(v).rgb * cover, cover);
+    return vec4(pc * cover, cover);
 }
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
