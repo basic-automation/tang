@@ -402,7 +402,7 @@ fn hill(p: vec2<f32>, wide: f32) -> f32 {
 fn hill_rise(p: vec2<f32>) -> f32 { return 2.0 - clamp(prof(key_d(p), u.shadow, 1.5), 0.0, 1.0); }
 fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let td = tall_d(p);
-    let foot = u.shadow * 4.5;
+    let foot = u.shadow * 2.5;
     if (td >= foot) { discard; }
     let e = 1.5;
     let wall = u.shadow * 1.1;
