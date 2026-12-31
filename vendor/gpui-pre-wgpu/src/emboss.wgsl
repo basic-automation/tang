@@ -301,7 +301,7 @@ fn glass_finish(raw: vec3<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32
 }
 fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<f32> {
     let w = glass_warp(p, gd, outn, sc);
-    let wk = wall_k(w.q);
+    let wk = wall_k_glass(w.q);
     var gc = vec3(wall_with(w.q - w.dsp, wk).r, wall_with(w.q, wk).g, wall_with(w.q + w.dsp, wk).b) * 2.0;
     // Frost: two rings of taps (12) around the lensed point.
     for (var k = 0; k < 6; k = k + 1) {
@@ -405,7 +405,10 @@ fn photo_at(p: vec2<f32>) -> vec3<f32> {
 }
 // The paper's light at p (tooth lift, how much wallpaper peeks through):
 // smooth across a few px, so the glass computes it once for all its taps.
-fn wall_k(p: vec2<f32>) -> vec2<f32> {
+fn wall_k(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, rate(key_d(p), 1.0)); }
+// The same for glass, which isn't part of the raised sheet: no slope, only a cup's edge.
+fn wall_k_glass(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, select(0.0, 1.0, key_d(p) < 0.0)); }
+fn wall_k_raised(p: vec2<f32>, raised: f32) -> vec2<f32> {
     if (!(u.paper.a > 0.5 && u.paper.a < 1.5)) { return vec2(1.0, 0.0); }
     let b = spec_base(p, vec3(0.0, 0.0, 1.0));
     let lift = 1.0 + 3.0 * (pow(b, 10.0) * 0.6 + pow(b, 70.0) * 0.4);   // tooth_lift
@@ -414,7 +417,7 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    let cup = mix(1.0, 0.25, rate(key_d(p), 1.0));   // fading up the slope
+    let cup = mix(1.0, 0.25, raised);   // fading up the slope
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
