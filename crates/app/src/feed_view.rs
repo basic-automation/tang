@@ -387,6 +387,11 @@ pub(super) fn paper_bump(out: Rc<std::cell::RefCell<Vec<super::emboss_proto::Pap
         }).absolute().inset_0()
 }
 
+/// A reader image in its raised paper frame, which hugs an image capped at `cap` wide.
+fn framed(im: AnyElement, v2: bool, cap: Option<f32>, bump: Option<impl IntoElement>) -> gpui::Div {
+    div().relative().w_full().flex_none().when(v2, |d| d.p(px(8.0)).when_some(cap, |d, w| d.max_w(px(w + 16.0)).mx_auto())).children(bump).child(im)
+}
+
 /// A scrolling list on the paper: its content fades into the sheet where the
 /// sheet dips under the list's edges (the renderer, at this marker).
 pub(super) fn list_edges(list: AnyElement, bottom: f32) -> AnyElement {
@@ -1228,8 +1233,8 @@ impl LauncherView {
             }
         }
         let t = self.themes.active().clone();
-        // v2: the list sits on home's paper (grain, wallpaper peek, glare); the reader keeps its page.
-        let paper = self.feed_paper() && !self.feed_reader_shown();
+        // v2: the list and the reader sit on home's paper (grain, wallpaper peek, glare).
+        let paper = self.feed_paper();
         let mut root = div().id("feed-page").size_full().relative().when(!paper, |d| d.bg(c(t.bg()))).pt(px(top)).flex().flex_col().text_color(c(t.text()));
         // A16: the reader pushes in from the right; Back brings the list in from the left (P1).
         let reading = self.feed_reader_shown();
@@ -1909,12 +1914,20 @@ impl LauncherView {
         let (k, fading) = self.feed_read_colors(t);
         let fading = fading || swapping;
         let rd = self.feed.prefs.reading;
+        // v2: the page is home's paper, its keys raised out of it. Another reading
+        // theme (sepia, night, …) lays its own flat page over that, fading in.
+        let v2 = self.feed_paper();
+        let page_a = if v2 { self.tog(263, 0, rd.theme != ReadTheme::Wallpaper).clamp(0.0, 1.0) } else { 1.0 };
+        let paper = page_a < 0.999;
+        let bump = { let pc = self.paper_cards.clone(); move |r: f32| paper.then(|| paper_bump(pc.clone(), r)) };
+        let flat = 1.0 - page_a;
+        let ring = tang_ui::enter::fade(c(k.text), page_a);
         let lh = rd.line_height();
         let gap = rd.size_dp() * lh * 0.75 * tang_ui::font_scale();
         let side = match rd.width { Width::Narrow => 32.0, Width::Normal => SIDE + 4.0, Width::Wide => SIDE };
         use tang_core::a11y as ax;
-        let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(48.0)).flex().items_center().gap_1().flex_none()
-            .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().child(rec_glyph(RecGlyph::Back, c(k.text), 24.0))
+        let chrome = div().pl(px(if v2 { SIDE } else { 4.0 })).pr(px(SIDE)).h(px(if v2 { 64.0 } else { 48.0 })).flex().items_center().when(!v2, |d| d.gap_1()).flex_none()
+            .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().active(|d| d.opacity(0.7)).children(bump(24.0)).child(rec_glyph(RecGlyph::Back, c(k.text), 24.0))
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
             // Spacer. The feed name used to sit here, but Aa + Read this thang + Open in
@@ -1922,17 +1935,18 @@ impl LauncherView {
             // already leads the meta line under the title.
             .child(div().flex_1().min_w_0())
             // Reading font / theme / size sheet; 48 dp target.
-            .child(div().id("feed-reader-aa").size(px(48.0)).flex().items_center().justify_center().relative()
+            .child(div().id("feed-reader-aa").size(px(48.0)).flex().items_center().justify_center().relative().active(|d| d.opacity(0.7)).children(bump(24.0))
                 .children(self.a11y.mark("feed-reader-aa", ax::Role::Button, ax::FEED_READER_AA, ax::flag::CLICKABLE))
                 .child(rt(Type::H4, c(k.text), "Aa"))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Reading; cx.notify(); })))
-            .child(self.feed_speak_button(t, cx))
+            .child(self.feed_speak_button(c(k.text), c(k.dim), page_a, bump(24.0).map(|b| b.into_any_element()), cx))
             // ↗ in a 40 dp round outline, 48 dp touch target; label stays literal.
             .child({
                 let l = link.clone();
                 div().id("feed-reader-vanadium").size(px(48.0)).flex().items_center().justify_center().relative()
                     .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
-                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(c(k.text)).flex().items_center().justify_center()
+                    .children(bump(24.0))
+                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(ring).flex().items_center().justify_center()
                         .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Open, c(k.text), 20.0)))
                     .active(move |d| d.opacity(0.7))
                     .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&l, true); }))
@@ -1942,22 +1956,23 @@ impl LauncherView {
                 let e3 = e.clone();
                 div().id("feed-reader-more").size(px(48.0)).flex().items_center().justify_center().relative()
                     .children(self.a11y.mark("feed-reader-more", ax::Role::Button, "More options for this article", ax::flag::CLICKABLE))
-                    // Same 40 dp outline ring as ↗ next to it.
-                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(c(k.text)).flex().items_center().justify_center()
+                    // Same key (or 40 dp outline ring) as ↗ next to it.
+                    .children(bump(24.0))
+                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(ring).flex().items_center().justify_center()
                         .child(tang_ui::rec_glyph(RecGlyph::More, c(k.text), 20.0)))
                     .active(move |d| d.opacity(0.7))
                     .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(v.feed_ranked_slot(e3.clone())); cx.notify(); }))
             });
         let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll)
             // A drag of the reader while it reads aloud stops the auto-follow (crosshair resumes).
-            .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| { v.feed_speak_user_scrolled(); cx.notify(); })).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
+            .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| { v.feed_speak_user_scrolled(); cx.notify(); })).mb(px(bottom)).px(px(side)).when(v2, |d| d.pt(px(12.0))).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
         let mut following = false;
         match &art {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
                 let msg = format!("Couldn't load the article: {err}");
                 let (e2, l2) = (e.clone(), link.clone());
-                body = body.child(div().p_4().rounded(px(12.0)).bg(c(k.code)).relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(read_text(face, rd.size_dp(), lh, false, c(k.text), msg)))
+                body = body.child(div().p_4().rounded(px(12.0)).bg(tang_ui::enter::fade(c(k.code), page_a)).children(bump(24.0)).relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(read_text(face, rd.size_dp(), lh, false, c(k.text), msg)))
                     // ⟳ Retry and ↗ Open in browser.
                     .child(div().flex().gap_2().ml(px(-12.0))
                         .child(self.icon_btn_disc("feed-reader-retry", "", "Retry", tang_ui::glyph::Glyph::Retry, self.themes.active().accent(), self.themes.active().bg(), 48.0).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_entry(e2.clone(), cx); cx.notify(); })))
@@ -1968,7 +1983,8 @@ impl LauncherView {
                 // Read aloud follows the sentence: block 0 sits after [hero], title, meta.
                 following = self.feed_speak_follow(hero.is_some() as usize + 2);
                 if let Some(h) = hero {
-                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, None, cx));
+                    let im = self.feed_reader_image(k, "feed-hero-img", h.clone(), None, None, cx);
+                    body = body.child(framed(im.into_any_element(), v2, self.feed_image_cap(&h, None), bump(24.0)));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
                 let hl_fill = |al: f32| -> gpui::Hsla { tang_ui::enter::fade(ca(t.accent(), 0x40), al).into() };
@@ -2095,17 +2111,19 @@ impl LauncherView {
                             // there is nothing to scroll to.
                             let mut grid = div().flex().flex_col();
                             grid = if fit { grid.w_full() } else { grid.w(px(150.0 * cols as f32)).flex_none() };
-                            if !head.is_empty() { grid = grid.child(row(head, true, c(k.text)).bg(c(k.code))) }
+                            if !head.is_empty() { grid = grid.child(row(head, true, c(k.text)).bg(tang_ui::enter::fade(c(k.code), page_a))) }
                             for r in rows { grid = grid.child(row(r, false, c(k.text))) }
                             let spoken = head.iter().chain(rows.iter().flatten()).cloned().collect::<Vec<_>>().join(", ");
                             let ax_t = self.a11y.mark(format!("feed-reader-table/{bi}"), ax::Role::View, format!("Table: {spoken}"), 0);
-                            body.child(div().id(("feed-table", bi)).relative().w_full().rounded(px(10.0)).border_1().border_color(ca(k.text, 0x26))
-                                .overflow_x_scroll().restrict_scroll_to_axis().child(grid).children(ax_t))
+                            // Pressed into the paper, like code.
+                            body.child(div().relative().w_full().children(bump(-16.0)).child(div().id(("feed-table", bi)).relative().w_full().rounded(px(if v2 { 16.0 } else { 10.0 })).border_1().border_color(tang_ui::enter::fade(ca(k.text, 0x26), page_a))
+                                .overflow_x_scroll().restrict_scroll_to_axis().child(grid).children(ax_t)))
                         }
-                        Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),
+                        Block::Code(s) => body.child(div().relative().p(px(if v2 { 16.0 } else { 12.0 })).rounded(px(if v2 { 16.0 } else { 10.0 })).bg(tang_ui::enter::fade(c(k.code), page_a)).children(bump(-16.0)).child(dm(Type::Details, c(k.text), s.clone()))),
                         Block::Image { src, w, h, .. } => {
                             let ratio = (*w).zip(*h).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| w as f32 / h as f32);
-                            body.child(self.feed_reader_image(k, "feed-img", src.clone(), ratio, *w, cx).id(("feed-img", bi)))
+                            let im = self.feed_reader_image(k, "feed-img", src.clone(), ratio, *w, cx).id(("feed-img", bi));
+                            body.child(framed(im.into_any_element(), v2, self.feed_image_cap(src, *w), bump(24.0)))
                         }
                     };
                 }
@@ -2114,7 +2132,11 @@ impl LauncherView {
         let player = self.feed_speak_player(t, bottom, cx);
         // motion: static (invisible frame driver while the reading theme cross-fades)
         let sel_layer = self.feed_sel_layer(t, sel, sel_al, bar_at, cx);
-        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children((fading || following || sel_anim).then(fade_frame)).children(player).children(sel_layer).into_any_element()
+        let body = if v2 && flat > 0.99 { list_edges(body.into_any_element(), bottom) } else { body.into_any_element() };
+        div().size_full().relative().flex().flex_col()
+            // A coloured page runs up under the status bar too.
+            .child(div().absolute().top(px(-120.0)).left_0().right_0().bottom_0().bg(tang_ui::enter::fade(c(k.bg), page_a)))
+            .child(chrome).child(body).children((fading || following || sel_anim).then(fade_frame)).children(player).children(sel_layer).into_any_element()
     }
 
     /// Selection overlay: the handles, the touches that make and move a selection, and the
@@ -2217,8 +2239,10 @@ impl LauncherView {
                     .active(|d| d.opacity(0.6)).child(label)
             };
             let bb = self.feed.sel_bar.clone();
-            let bar = div().flex().items_center().px(px(6.0)).rounded(px(24.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-                .shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0)).opacity(al)
+            // v2: floating glass, like the menus.
+            let bar = (if self.glass_menus() { div().relative().children(self.float_marker()).child(self.menu_card(t).absolute().inset_0()) }
+                else { div().bg(c(t.surface())).border_2().border_color(c(t.text())).shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0)) })
+                .flex().items_center().px(px(6.0)).rounded(px(24.0)).opacity(al)
                 .child(item("feed-sel-copy", "Copy").on_click(cx.listener(|v, _, _w, cx| {
                     if let Some(s) = v.feed.sel.as_mut() {
                         let txt = v.feed.sel_texts.selected(s);
@@ -2358,6 +2382,12 @@ impl LauncherView {
         self.feed.read_fade = Some((now, Instant::now()));
         self.feed.prefs.reading.theme = th;
         self.feed_save_prefs();
+    }
+
+    /// The width a reader image is capped at (see [`image_cap_dp`]), for its frame.
+    fn feed_image_cap(&self, src: &str, tag_w: Option<u32>) -> Option<f32> {
+        let natural = self.feed.thumbs.get(src).and_then(|o| o.as_ref()).map(|im| im.size(0).width.0 as f32).filter(|w| *w > 0.0);
+        image_cap_dp(tag_w, natural, self.feed.scale)
     }
 
     /// Reader images: loaded by themselves on unmetered networks, else on a tap. The box is

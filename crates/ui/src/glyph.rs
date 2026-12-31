@@ -55,6 +55,8 @@ pub enum Glyph {
     Widgets,
     /// Media: filled play triangle.
     Play,
+    /// Read aloud: a speaker with two sound waves.
+    Speaker,
     /// Media: two filled pause bars.
     PauseBars,
     /// Media: skip to previous (bar + triangle pointing left).
@@ -401,6 +403,16 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     let mut f = PathBuilder::fill();
                     f.move_to(p(8., 5.)); f.line_to(p(19., 12.)); f.line_to(p(8., 19.)); f.close();
                     paths.push(f);
+                }
+                Glyph::Speaker => {
+                    let mut b = PathBuilder::stroke(w);
+                    b.move_to(p(3.5, 9.)); b.line_to(p(7.5, 9.)); b.line_to(p(12., 4.5)); b.line_to(p(12., 19.5)); b.line_to(p(7.5, 15.)); b.line_to(p(3.5, 15.)); b.close();
+                    paths.push(b);
+                    for (x, r, bulge) in [(15., 3.25f32, 3.25f32), (17.25, 6.75, 6.)] {
+                        let mut a = PathBuilder::stroke(w);
+                        a.move_to(p(x, 12. - r)); a.curve_to(p(x, 12. + r), p(x + bulge, 12.));
+                        paths.push(a);
+                    }
                 }
                 Glyph::PauseBars => {
                     for x in [6.5f32, 13.5] {

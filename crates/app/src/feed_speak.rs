@@ -322,13 +322,15 @@ impl LauncherView {
     }
 
     /// Header button: the same pill and text whatever the state (the player shows the state).
-    pub(super) fn feed_speak_button(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn feed_speak_button(&self, text: gpui::Rgba, dim: gpui::Rgba, ring: f32, bump: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         use tang_core::a11y as ax;
         let ready = matches!(self.feed.article.as_ref().map(|a| &a.1), Some(Some(Ok(_))));
-        div().id("feed-reader-speak").h(px(48.0)).flex().items_center().relative()
+        let col = if ready { text } else { dim };
+        // A raised paper key (`bump`); on a coloured reading page, an outline.
+        div().id("feed-reader-speak").size(px(48.0)).flex().items_center().justify_center().relative().active(|d| d.opacity(0.7)).children(bump)
             .children(self.a11y.mark("feed-reader-speak", ax::Role::Button, "Read aloud", ax::flag::CLICKABLE))
-            .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if ready { t.text() } else { t.text_dim() })).flex().items_center()
-                .child(dm(Type::P, c(if ready { t.text() } else { t.text_dim() }), "Read aloud")))
+            .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(tang_ui::enter::fade(col, ring)).flex().items_center().justify_center()
+                .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Speaker, col, 22.0)))
             .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_tap(cx); cx.notify(); }))
             .into_any_element()
     }
@@ -363,7 +365,14 @@ impl LauncherView {
         // which with a fixed height pinned the player to the top until the motion ended).
         let el = div().id("feed-speak-player").absolute().left(px(SIDE + l.dx)).right(px(SIDE - l.dx)).bottom(px(bottom + 12.0 - rise)).h(px(PLAYER_H)).occlude()
             .opacity(l.alpha.clamp(0.0, 1.0))
-            .rounded(px(24.0)).border_2().border_color(c(t.text())).bg(c(t.surface())).px_2().py_1().flex().flex_col().justify_center().gap_1()
+            .rounded(px(24.0))
+            .map(|d| if self.glass_menus() && self.feed.prefs.reading.theme == tang_feed::prefs::ReadTheme::Wallpaper {
+                // v2: paper pushed up through the article, like the feed's +.
+                let [h, s, l] = gpui_wgpu::emboss::TALL_MARK;
+                d.child(crate::ui::feed_view::paper_bump(self.paper_cards.clone(), 24.0 + crate::ui::emboss_proto::TALL))
+                    .child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+            } else { d.border_2().border_color(c(t.text())).bg(c(t.surface())) })
+            .px_2().py_1().flex().flex_col().justify_center().gap_1()
             .child(div().pl_2().flex().items_center().gap_1()
                 .child(div().flex_1().min_w_0().relative().flex().items_center().gap_1().overflow_hidden()
                     .children(self.a11y.mark("fsp-status", ax::Role::View, format!("{}, {} of {}", if shown { "Readin' the thang" } else { "Paused, hang on" }, idx + 1, len), 0))
