@@ -110,20 +110,55 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Height of the sheet at p: latex pushed up by a keycap (user, 2026-12-09).
-// In section: a ramp up from a flat foot, getting steeper, to a ridge at the
-// key's edge (the point), then a cup dipping ~30% toward the centre, flat at
-// the bottom, and back up to the ridge on the far side.
-fn height(p: vec2<f32>) -> f32 { return height_r(p, 1.5); }
-// The print's bend reaches further out (~24 dp) than the light and shadow (~12 dp).
-fn bend(p: vec2<f32>) -> f32 { return height_r(p, 3.0); }
-fn height_r(p: vec2<f32>, spread: f32) -> f32 { return prof(key_d(p), u.shadow, spread); }
-fn prof(d: f32, s: f32, spread: f32) -> f32 {
-    if (d > 5.0e4) { return 0.0; }
-    if (d > 0.0) {
-        let m = clamp(1.0 - d / (s * spread), 0.0, 1.0);
-        return m * m * (3.0 - 2.0 * m);
-    }
+// The paper is one taut sheet pushed up from behind (user, 2026-12-31): cards
+// and keys push it to 1, the feed's + to 2. The slope is steepest at a shape's
+// rim and eases out to nothing over its foot; a story is 10 dp of foot.
+fn foot_px(level: f32) -> f32 { return u.shadow * 1.25 * level; }
+// The sheet's lift outside a shape, 0 .. 1 at its rim.
+fn lift(d: f32, level: f32) -> f32 { return pow(clamp(1.0 - d / foot_px(level), 0.0, 1.0), 2.2); }
+// How steep it is there: 1 at the rim, turning over a rounded shoulder to the top.
+fn steep(d: f32, level: f32) -> f32 {
+    let r = u.shadow * 0.3125 * level;
+    return pow(clamp(1.0 - d / foot_px(level), 0.0, 1.0), 1.4) * smoothstep(-r, r, d);
+}
+// Uphill from a distance's gradient; it fades where two shapes' feet meet.
+fn uphill(g: vec2<f32>) -> vec2<f32> { return -g / max(length(g), 1.0); }
+fn key_up(p: vec2<f32>) -> vec2<f32> {
+    let e = 1.5;
+    return uphill(vec2(key_d(p + vec2(e, 0.0)) - key_d(p - vec2(e, 0.0)),
+                       key_d(p + vec2(0.0, e)) - key_d(p - vec2(0.0, e))) / (2.0 * e));
+}
+// The room light on a slope (`up` scaled by its steepness), the same for every
+// story: bright facing it, dark facing away, a touch darker all round.
+fn slope_lit(col: vec3<f32>, up: vec2<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> {
+    let s = clamp(-dot(up, tw) * mix(1.0, reach, 0.4), -1.0, 1.0);
+    var c = col * (1.0 - 0.1 * min(length(up), 1.0));
+    c = mix(c, vec3(1.0), max(s, 0.0) * 0.75);
+    return c * (1.0 - max(-s, 0.0) * 0.38);
+}
+// The cup pressed into a raised top (d: its distance; toward / away: the same,
+// a step toward and away from the light).
+fn cup_lit(col: vec3<f32>, d: f32, toward: f32, away: f32) -> vec3<f32> {
+    let isg = u.shadow * 0.2;
+    let ri = u.shadow * 0.375;
+    let di = 1.0 / (1.0 + exp(-(toward + ri) * 1.7 / isg));
+    let li = 1.0 / (1.0 + exp(-(away + ri) * 1.7 / isg));
+    let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -d - ri);
+    return mix(mix(col, col * 0.93, di * rim), vec3(1.0), li * rim * 0.25);
+}
+// Cards and keys: their slopes and cups.
+fn keys_lit(p: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> {
+    let kd = key_d(p);
+    let c = slope_lit(col, key_up(p) * steep(kd, 1.0), tw, reach);
+    if (kd > 0.0) { return c; }
+    let io = tw * u.shadow * 0.2 * reach;
+    return cup_lit(c, kd, key_d(p + io), key_d(p - io));
+}
+// Height of the whole sheet, for the lustre: the hill takes over from the cards.
+fn height(p: vec2<f32>) -> f32 { return mix(prof(key_d(p)), 2.0, lift(tall_d(p), 2.0)); }
+fn prof(d: f32) -> f32 {
+    if (d > 0.0) { return lift(d, 1.0); }
+    let s = u.shadow;
     // A flat ridge (~3 dp, the design) before the cup starts dipping.
     let q = clamp((-d - s * 0.375) / (s * 0.9), 0.0, 1.0);
     return 1.0 - 0.3 * q * q * (3.0 - 2.0 * q);
@@ -396,49 +431,32 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 // lifts the sheet clear, a card's edge and shadow fade out of it.
 fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let td = tall_d(p);
-    let sc = u.shadow / 8.0;
-    let foot = u.shadow * 2.5;
-    if (td >= foot) { discard; }
+    if (td >= foot_px(2.0)) { discard; }
     let e = 1.0;
-    let up = -grad_n(vec2(tall_d(p + vec2(e, 0.0)) - tall_d(p - vec2(e, 0.0)),
-                          tall_d(p + vec2(0.0, e)) - tall_d(p - vec2(0.0, e))));
-    // Taut: steepest at the rim, easing out to nothing (a tent, not a ramp).
-    let m = clamp(1.0 - td / foot, 0.0, 1.0);
-    let w = pow(m, 2.2);
-    let rim = smoothstep(-5.0 * sc, 5.0 * sc, td);       // the sheet turns over the rim
-    let steep = pow(m, 1.4) * rim;
+    let up = uphill(vec2(tall_d(p + vec2(e, 0.0)) - tall_d(p - vec2(e, 0.0)),
+                          tall_d(p + vec2(0.0, e)) - tall_d(p - vec2(0.0, e))) / (2.0 * e));
+    let w = lift(td, 2.0);
     // How far the sheet has left the cards: it bridges their edges early.
     let free = smoothstep(0.0, 0.45, w);
-    let rise = 2.0 - clamp(prof(key_d(p), u.shadow, 1.5), 0.0, 1.0);
-    let climb = mix(rise, 1.5, free) / 1.5;
-    // The print and the content ride up with the sheet.
-    let q = p + up * steep * climb * 0.35 * foot;
-    let k = wall_k(q) * vec2(1.0, select(1.0, 0.25, td < 0.0));
-    let flat_paper = wall_with(q, wall_k(q));
-    // Take the cards' own shading back out of the copy as the sheet lifts.
-    let relax = clamp(flat_paper / max(body_at(q).rgb, vec3(0.02)), vec3(0.5), vec3(2.0));
-    let under = snap_at(q) * mix(vec3(1.0), relax, free);
-    // Near and on the top it's paper; what's under it shows through faintly.
-    var col = mix(under, wall_with(q, k), smoothstep(0.35, 0.8, w) * 0.94);
+    let rise = 2.0 - prof(key_d(p));
+    let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
     let l = key_light();
     let lxy = length(l.xy);
     let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
-    // One slope, one light; a touch darker all round so every side shows.
-    let s = -dot(up, tw) * steep * climb;
-    col = col * (1.0 - 0.1 * steep);
-    col = mix(col, vec3(1.0), clamp(s, 0.0, 1.0) * 0.75);
-    col = col * (1.0 - clamp(-s, 0.0, 1.0) * 0.38);
+    let reach = clamp(lxy / 0.7, 0.4, 1.6);
+    // The print and the content ride up with the sheet.
+    let q = p + slope * 0.35 * foot_px(2.0);
+    let k = wall_k(q) * vec2(1.0, select(1.0, 0.25, td < 0.0));
+    let flat_paper = wall_with(q, wall_k(q));
+    // Take the cards' own shading back out of the copy as the sheet lifts.
+    let relax = clamp(flat_paper / max(keys_lit(q, flat_paper, tw, reach), vec3(0.02)), vec3(0.5), vec3(2.0));
+    let under = snap_at(q) * mix(vec3(1.0), relax, free);
+    // Near and on the top it's paper; what's under it shows through faintly.
+    var col = mix(under, wall_with(q, k), smoothstep(0.35, 0.8, w) * 0.94);
+    col = slope_lit(col, slope, tw, reach);
     if (td < 0.0) {
-        // Its cup, like a card's.
-        let reach = clamp(lxy / 0.7, 0.4, 1.6);
-        let io = u.shadow * 0.2 * reach;
-        let isg = u.shadow * 0.2;
-        let ri = u.shadow * 0.375;
-        let di = 1.0 / (1.0 + exp(-(tall_d(p + tw * io) + ri) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-(tall_d(p - tw * io) + ri) * 1.7 / isg));
-        let band = 1.0 - smoothstep(0.0, u.shadow * 0.9, -td - ri);
-        col = mix(col, col * 0.93, di * band);
-        col = mix(col, vec3(1.0), li * band * 0.25);
+        let io = tw * u.shadow * 0.2 * reach;
+        col = cup_lit(col, td, tall_d(p + io), tall_d(p - io));
     }
     return vec4(col, 1.0);
 }
@@ -448,63 +466,17 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
 @fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
 fn fs_body(v: VO) -> vec4<f32> { return body_at(v.pos.xy); }
 fn body_at(p: vec2<f32>) -> vec4<f32> {
-    let e = 1.5;
-    let h0 = height(p);
-    let g = vec2(height(p + vec2(e, 0.0)) - height(p - vec2(e, 0.0)),
-                 height(p + vec2(0.0, e)) - height(p - vec2(0.0, e))) / (2.0 * e);
-    // The print stretches over the slope: read it from further in on the way up.
-    let gb = vec2(bend(p + vec2(e, 0.0)) - bend(p - vec2(e, 0.0)),
-                  bend(p + vec2(0.0, e)) - bend(p - vec2(0.0, e))) / (2.0 * e);
-    var col = wall_at(p + gb * u.refract);
-    // Slopes lit by the room light, as the phone is held.
-    let n = normalize(vec3(-g.x, -g.y, 0.55));
     let l = key_light();
-    let diff = dot(n, l) - l.z;
-    // Lighten toward white on lit slopes, darken toward black on shaded ones, so
-    // pale paper still shows its rims instead of clipping.
-    let k = clamp(diff * u.shade, -1.0, 1.0);
-    col = select(col * (1.0 + k * 0.6), col + (vec3(1.0) - col) * k * 0.4, k > 0.0);
-    // The design's raised(): two soft drop shadows per key — dark (the
-    // paper ~14% darker) offset away from the light, white offset toward it,
-    // 6 dp offset, 12 dp blur — plus a faint inset pair for the cup.
     let lxy = length(l.xy);
-    let toward = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02); // y up
-    let tw = toward;                               // key_light is already in screen space
-    // Crisp, like the design: ~4 dp offset, ~3 dp soft edge.
-    // Shadows lengthen as the light drops toward the horizon (phone tilted)
-    // and shorten as it climbs overhead (phone flat): ~1 at a normal hold.
+    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
+    // The light's reach: ~1 at a normal hold, more as it drops (phone tilted),
+    // less as it climbs overhead (phone flat).
     let reach = clamp(lxy / 0.7, 0.4, 1.6);
-    // Twice as tall (2026-12-09): the shadow falls twice as far, a little softer.
-    let off = u.shadow * 1.0 * reach;
-    let sig = u.shadow * 0.45 * mix(1.0, reach, 0.5);
     let kd = key_d(p);
-    // Shadows, glow and the cup's rim all follow the merged outline, so close
-    // tiles read as one raised shape.
-    if (kd > 0.0) {
-        let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
-        let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
-        // A small even halo so the tile's edge shows on the lit side too
-        // (white barely shows on cream paper).
-        let am = 1.0 / (1.0 + exp(max(kd, 0.0) * 1.7 / (sig * 0.5)));
-        col = mix(col, col * 0.95, am);
-        col = mix(col, col * 0.82, dk);
-        col = mix(col, vec3(1.0), lt * 0.6);    // highlight opposite the shadow (neumorphic), soft, not a plate
-        if (u.tint.a < -1.5) { return vec4(lt, dk, am, 0.0); }
-    } else {
-        // Inset (the cup): dark under the light-side rim, light on the far wall.
-        let io = u.shadow * 0.2 * reach;
-        let isg = u.shadow * 0.2;
-        // Cup: shadow on the lit (top) wall, highlight on the far (bottom) one.
-        // The cup is inset from the ridge: a flat ~3 dp band runs round the
-        // key's edge before the cup's wall begins (design, 2026-12-10).
-        let ri = u.shadow * 0.375;
-        let di = 1.0 / (1.0 + exp(-(key_d(p + tw * io) + ri) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-(key_d(p - tw * io) + ri) * 1.7 / isg));
-        // Only a rim: deep inside, the raised paper keeps the photo's own
-        // colour (a whole-tile wash read as a grey plate on dark photos).
-        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -kd - ri);
-        col = mix(col, col * 0.93, di * rim);
-        col = mix(col, vec3(1.0), li * rim * 0.25);
+    // The print rides up the slope with the sheet: read it from further in.
+    let ride = key_up(p) * steep(kd, 1.0) * 0.35 * foot_px(1.0);
+    var col = keys_lit(p, wall_at(p + ride), tw, reach);
+    if (kd <= 0.0) {
         // The icon sits in the cup and casts a crisp shadow onto its floor,
         // away from the light (icon = key inset by its 10 dp pad).
         let sc = u.shadow / 8.0;
@@ -528,7 +500,7 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
-        let f = film(p + g * u.refract, tooth_lift(p));
+        let f = film(p + ride, tooth_lift(p));
         if (u.has_wall < 0.5) { return f; }   // over the system wallpaper: specks only
         col = col * (1.0 - f.a) + f.rgb;
     }
