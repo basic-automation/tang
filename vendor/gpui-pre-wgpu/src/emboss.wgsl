@@ -389,50 +389,45 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 // The tall card over the UI (drawn at its marker, premultiplied): its paper
 // hides what scrolls behind it, which peeks through like the wallpaper
 // through flat paper; its shadow, twice as far and soft, falls on that UI.
-// The twice-high hill (the feed's +), pushed up through everything drawn so
-// far: cards, text and pictures bend up its slope (read from the frame copy).
-// 0 on the flat .. 1 at the top's edge, over a slope `wide` px long. The hill is
-// two of them: a wide foot that lifts the content, then a steep wall (its sides).
-fn hill(p: vec2<f32>, wide: f32) -> f32 {
-    let m = clamp(1.0 - tall_d(p) / wide, 0.0, 1.0);
-    return m * m * (3.0 - 2.0 * m);
-}
-// What the hill has left to climb from the surface below it: 2 from the flat
-// paper, 1 from a card's top, and in between on a card's own slope.
-fn hill_rise(p: vec2<f32>) -> f32 { return 2.0 - clamp(prof(key_d(p), u.shadow, 1.5), 0.0, 1.0); }
+// The twice-high hill (the feed's +). The paper is one taut sheet, pushed up
+// from behind: by the cards to 1, by the hill to 2. Its height is
+//   H = mix(card height, 2, w),   w = the hill's lift, 0 .. 1 at its rim,
+// so its slope is (1-w) * card slope + (2-card) * hill slope: where the hill
+// lifts the sheet clear, a card's edge and shadow fade out of it.
 fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let td = tall_d(p);
+    let sc = u.shadow / 8.0;
     let foot = u.shadow * 2.5;
     if (td >= foot) { discard; }
-    let e = 1.5;
-    let wall = u.shadow * 1.1;
-    let w = hill(p, wall);
-    let rise = hill_rise(p);
-    // Uphill, in units of the foot's width: at most 1.5 on the steepest part.
-    let g = vec2(hill(p + vec2(e, 0.0), foot) - hill(p - vec2(e, 0.0), foot),
-                 hill(p + vec2(0.0, e), foot) - hill(p - vec2(0.0, e), foot)) * foot / (2.0 * e);
-    // The same for the wall, in its own width.
-    let gw = vec2(hill(p + vec2(e, 0.0), wall) - hill(p - vec2(e, 0.0), wall),
-                  hill(p + vec2(0.0, e), wall) - hill(p - vec2(0.0, e), wall)) * wall / (2.0 * e);
-    // The bend: the surface is read from further up the slope, more where it
-    // climbs further. (0.07 * 1.5 * 2 of the foot: under the fold-over limit.)
-    let q = p + g * rise * 0.07 * foot;
-    let paper = wall_with(q, wall_k(p) * vec2(1.0, select(1.0, 0.25, td < 0.0)));
-    // The top is paper; what slides under it shows through faintly.
-    var col = mix(snap_at(q), paper, smoothstep(0.02, 0.45, w) * 0.94);
+    let e = 1.0;
+    let up = -grad_n(vec2(tall_d(p + vec2(e, 0.0)) - tall_d(p - vec2(e, 0.0)),
+                          tall_d(p + vec2(0.0, e)) - tall_d(p - vec2(0.0, e))));
+    // Taut: steepest at the rim, easing out to nothing (a tent, not a ramp).
+    let m = clamp(1.0 - td / foot, 0.0, 1.0);
+    let w = pow(m, 2.2);
+    let rim = smoothstep(-5.0 * sc, 5.0 * sc, td);       // the sheet turns over the rim
+    let steep = pow(m, 1.4) * rim;
+    // How far the sheet has left the cards: it bridges their edges early.
+    let free = smoothstep(0.0, 0.45, w);
+    let rise = 2.0 - clamp(prof(key_d(p), u.shadow, 1.5), 0.0, 1.0);
+    let climb = mix(rise, 1.5, free) / 1.5;
+    // The print and the content ride up with the sheet.
+    let q = p + up * steep * climb * 0.35 * foot;
+    let k = wall_k(q) * vec2(1.0, select(1.0, 0.25, td < 0.0));
+    let flat_paper = wall_with(q, wall_k(q));
+    // Take the cards' own shading back out of the copy as the sheet lifts.
+    let relax = clamp(flat_paper / max(body_at(q).rgb, vec3(0.02)), vec3(0.5), vec3(2.0));
+    let under = snap_at(q) * mix(vec3(1.0), relax, free);
+    // Near and on the top it's paper; what's under it shows through faintly.
+    var col = mix(under, wall_with(q, k), smoothstep(0.35, 0.8, w) * 0.94);
     let l = key_light();
     let lxy = length(l.xy);
     let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
-    // Lit by the whole climb, card edges included: a taller climb is a stronger slope.
-    let s = -dot(g, tw) * rise / 3.0;
-    col = mix(col, vec3(1.0), max(s, 0.0) * 0.6);
-    col = col * (1.0 - max(-s, 0.0) * 0.26);
-    // The wall: bright facing the light, dark facing away, and a little darker
-    // all round, so the sides show even where the light runs along them.
-    let sw = -dot(gw, tw) / 1.5;
-    col = col * (1.0 - 0.12 * min(length(gw) / 1.5, 1.0));
-    col = mix(col, vec3(1.0), max(sw, 0.0) * 0.7);
-    col = col * (1.0 - max(-sw, 0.0) * 0.34);
+    // One slope, one light; a touch darker all round so every side shows.
+    let s = -dot(up, tw) * steep * climb;
+    col = col * (1.0 - 0.1 * steep);
+    col = mix(col, vec3(1.0), clamp(s, 0.0, 1.0) * 0.75);
+    col = col * (1.0 - clamp(-s, 0.0, 1.0) * 0.38);
     if (td < 0.0) {
         // Its cup, like a card's.
         let reach = clamp(lxy / 0.7, 0.4, 1.6);
@@ -441,9 +436,9 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
         let ri = u.shadow * 0.375;
         let di = 1.0 / (1.0 + exp(-(tall_d(p + tw * io) + ri) * 1.7 / isg));
         let li = 1.0 / (1.0 + exp(-(tall_d(p - tw * io) + ri) * 1.7 / isg));
-        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -td - ri);
-        col = mix(col, col * 0.93, di * rim);
-        col = mix(col, vec3(1.0), li * rim * 0.25);
+        let band = 1.0 - smoothstep(0.0, u.shadow * 0.9, -td - ri);
+        col = mix(col, col * 0.93, di * band);
+        col = mix(col, vec3(1.0), li * band * 0.25);
     }
     return vec4(col, 1.0);
 }
@@ -451,8 +446,8 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
 @fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
-fn fs_body(v: VO) -> vec4<f32> {
-    let p = v.pos.xy;
+fn fs_body(v: VO) -> vec4<f32> { return body_at(v.pos.xy); }
+fn body_at(p: vec2<f32>) -> vec4<f32> {
     let e = 1.5;
     let h0 = height(p);
     let g = vec2(height(p + vec2(e, 0.0)) - height(p - vec2(e, 0.0)),
