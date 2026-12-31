@@ -119,13 +119,16 @@ fn lift(d: f32, level: f32) -> f32 { return pow(clamp(1.0 - d / foot_px(level), 
 // How steep it is there: 1 at the rim, turning over a rounded shoulder to the top.
 fn steep(d: f32, level: f32) -> f32 {
     let r = u.shadow * 0.3125 * level;
-    return pow(clamp(1.0 - d / foot_px(level), 0.0, 1.0), 1.4) * smoothstep(-r, r, d);
+    return rate(d, level) * smoothstep(-r, r, d);
 }
+// The one rate everything on a slope follows, 0 at the foot .. 1 at the rim and
+// on top: as what's below bends (`ride`), it fades into the raised sheet.
+fn rate(d: f32, level: f32) -> f32 { return pow(clamp(1.0 - d / foot_px(level), 0.0, 1.0), 1.4); }
 // How far the print and content ride up the slope (px). Past the rim it settles
 // slowly: a quick stop squeezes the grain into spokes.
 fn ride(d: f32, level: f32) -> f32 {
     let f = foot_px(level);
-    return 0.28 * f * pow(clamp(1.0 - d / f, 0.0, 1.0), 1.4) * smoothstep(-1.1 * f, 0.0, d);
+    return 0.28 * f * rate(d, level) * smoothstep(-1.1 * f, 0.0, d);
 }
 // Uphill from a distance's gradient; it fades where two shapes' feet meet.
 fn uphill(g: vec2<f32>) -> vec2<f32> { return -g / max(length(g), 1.0); }
@@ -411,7 +414,7 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    let cup = select(1.0, 0.25, key_d(p) < 0.0);
+    let cup = mix(1.0, 0.25, rate(key_d(p), 1.0));   // fading up the slope
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
@@ -444,7 +447,7 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     // One rate for everything on the slope, 0 at the foot .. 1 at the rim: as the
     // content bends (ride's curve) it fades into the sheet, and so do the cards'
     // edges and tone.
-    let free = pow(clamp(1.0 - td / foot_px(2.0), 0.0, 1.0), 1.4);
+    let free = rate(td, 2.0);
     let rise = 2.0 - prof(key_d(p));
     let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
     let l = key_light();
@@ -456,7 +459,7 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     // Raised paper (a card's top, the hill's) shows a quarter of the wallpaper: as
     // the sheet lifts, all of it takes that tone, so no card outline is left.
     let kq = wall_k(q);
-    let kt = vec2(kq.x, kq.y * select(0.25, 1.0, key_d(q) < 0.0));
+    let kt = vec2(kq.x, kq.y * 0.25 / mix(1.0, 0.25, rate(key_d(q), 1.0)));
     let flat_paper = wall_with(q, kq);
     let top_paper = wall_with(q, kt);
     // Take the cards' own shading back out of the copy as the sheet lifts.

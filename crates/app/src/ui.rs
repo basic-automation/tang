@@ -1097,6 +1097,8 @@ struct LauncherView {
     home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Paper cards painted this frame (x, y, w, h, radius): raised by the renderer.
     paper_cards: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
+    /// The app drawer's section bars, raised on its own sheet.
+    drawer_bumps: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
     /// Raised paper pills (the feed's selected tag), trimmed to their well.
     paper_pills: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
@@ -1448,6 +1450,7 @@ impl LauncherView {
             drawer_glass: Default::default(),
             home_glass: Default::default(),
             paper_cards: Default::default(),
+            drawer_bumps: Default::default(),
             paper_pills: Default::default(),
             drawer_entries_memo: Default::default(),
             label_memo: Default::default(),
@@ -9509,13 +9512,16 @@ impl LauncherView {
                     div().absolute().top(px(SECTION_GAP)).left(px(4.0)).right(px(4.0)).flex().flex_col().gap(px(6.0))
                         .child(div().ty(Type::H3).text_color(accent).child(l.to_string()))
                         .child({
-                            // A 4 dp bump: its highlight on the side facing the room light,
-                            // its shadow opposite, so it turns as the phone tilts.
-                            let [lx, ly] = if real_glass { emboss_proto::light_toward() } else { [0.0, -1.0] };
-                            div().h(px(4.0)).rounded(px(2.0)).bg(paper_c).shadow(vec![
-                                gpui::BoxShadow { color: hi, offset: gpui::point(px(1.5 * lx), px(1.5 * ly)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
-                                gpui::BoxShadow { color: lo, offset: gpui::point(px(-1.5 * lx), px(-1.5 * ly)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
-                            ])
+                            // A 4 dp bump, raised by the paper shader like the cards.
+                            let bar = div().relative().h(px(4.0)).rounded(px(2.0));
+                            if real_glass {
+                                bar.child(feed_view::paper_bump(self.drawer_bumps.clone(), 2.0))
+                            } else {
+                                bar.bg(paper_c).shadow(vec![
+                                    gpui::BoxShadow { color: hi, offset: gpui::point(px(0.0), px(-1.5)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+                                    gpui::BoxShadow { color: lo, offset: gpui::point(px(0.0), px(1.5)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+                                ])
+                            }
                         }),
                 );
             }
@@ -12455,6 +12461,8 @@ impl Render for LauncherView {
                     if x1 - x0 > 1.0 { v.push([x0, p[1], x1 - x0, p[3], p[3] * 0.5]); }
                 }
                 if covered { v.clear(); }
+                let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
+                if self.drawer_open() && !self.settings_open { v.extend(bars); }
                 if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0]); }
                 v
             };

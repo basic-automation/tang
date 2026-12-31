@@ -222,14 +222,6 @@ pub fn shadow_offset(len: f32) -> (f32, f32) {
     (-x / l * len * reach, y / l * len * reach)
 }
 
-/// Where the room light sits, as a screen-space unit vector (y down): the side
-/// a raised CSS bump's highlight goes on (its shadow goes opposite).
-pub fn light_toward() -> [f32; 2] {
-    let [x, y, _] = light_up();
-    let m = (x * x + y * y).sqrt();
-    if m < 0.02 { [0.0, -1.0] } else { [x / m, -y / m] }
-}
-
 fn light_up() -> [f32; 3] {
     let [x, y, z] = *tang_android_bridge::events::TILT.lock().unwrap();
     // Roll is already eased (all the way round) on the Java side. Near flat
