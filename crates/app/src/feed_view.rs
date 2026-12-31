@@ -2115,11 +2115,11 @@ impl LauncherView {
                             for r in rows { grid = grid.child(row(r, false, c(k.text))) }
                             let spoken = head.iter().chain(rows.iter().flatten()).cloned().collect::<Vec<_>>().join(", ");
                             let ax_t = self.a11y.mark(format!("feed-reader-table/{bi}"), ax::Role::View, format!("Table: {spoken}"), 0);
-                            // Pressed into the paper, like code.
-                            body.child(div().relative().w_full().children(bump(-16.0)).child(div().id(("feed-table", bi)).relative().w_full().rounded(px(if v2 { 16.0 } else { 10.0 })).border_1().border_color(tang_ui::enter::fade(ca(k.text, 0x26), page_a))
+                            // Raised out of the paper, like code.
+                            body.child(div().relative().w_full().children(bump(16.0)).child(div().id(("feed-table", bi)).relative().w_full().rounded(px(if v2 { 16.0 } else { 10.0 })).border_1().border_color(tang_ui::enter::fade(ca(k.text, 0x26), page_a))
                                 .overflow_x_scroll().restrict_scroll_to_axis().child(grid).children(ax_t)))
                         }
-                        Block::Code(s) => body.child(div().relative().p(px(if v2 { 16.0 } else { 12.0 })).rounded(px(if v2 { 16.0 } else { 10.0 })).bg(tang_ui::enter::fade(c(k.code), page_a)).children(bump(-16.0)).child(dm(Type::Details, c(k.text), s.clone()))),
+                        Block::Code(s) => body.child(div().relative().p(px(if v2 { 16.0 } else { 12.0 })).rounded(px(if v2 { 16.0 } else { 10.0 })).bg(tang_ui::enter::fade(c(k.code), page_a)).children(bump(16.0)).child(dm(Type::Details, c(k.text), s.clone()))),
                         Block::Image { src, w, h, .. } => {
                             let ratio = (*w).zip(*h).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| w as f32 / h as f32);
                             let im = self.feed_reader_image(k, "feed-img", src.clone(), ratio, *w, cx).id(("feed-img", bi));
