@@ -235,12 +235,15 @@ fn light_up() -> [f32; 3] {
 
 /// Added to a paper card's radius: that card stands twice as high (see `update`).
 pub const TALL: f32 = 1.0e4;
-/// Added to a paper card's radius: its top / bottom edge is cut off by a
-/// scrolling list, so those corners are square (the content is cut straight).
-pub const CUT_TOP: f32 = 1.0e5;
-pub const CUT_BOTTOM: f32 = 2.0e5;
+/// Something raised out of (or pressed into) the paper, in dp: x, y, w, h, radius
+/// (see `update`), then the top and bottom lines it slides under (a scrolling
+/// list's edges: the sheet settles flat just before them) and how much
+/// narrower than usual its slope is (a pill in a tight well).
+pub type PaperCard = [f32; 8];
+/// A card nothing cuts off, with the usual slope.
+pub fn card([x, y, w, h, r]: [f32; 5]) -> PaperCard { [x, y, w, h, r, f32::MIN, f32::MAX, 1.0] }
 
-pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, cards: &[[f32; 5]], lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
+pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, cards: &[PaperCard], lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
     let base = [bg.r(), bg.g(), bg.b()].map(|c| c as f32 / 255.0);
@@ -302,7 +305,7 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         // Dock folders: floating glass panels above the dock.
         if n.key.starts_with("dock-face/") {
             let [x, y, w, h] = n.rect;
-            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(key_corners(w, 0.0, w * 0.5).0), height: 0.0, finish: Finish::Panel, corners: key_corners(w, 0.0, w * 0.5).1 });
+            return Some(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(key_corners(w, 0.0, w * 0.5).0), height: 0.0, finish: Finish::Panel, corners: key_corners(w, 0.0, w * 0.5).1, clip: Shape::OPEN, squeeze: 1.0 });
         }
         // A folder face drawn under an app icon is a hidden preview (the
         // folder-forming drop target), not a folder on the grid.
@@ -323,13 +326,13 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
             // hard shadow at its bottom-right; the icon is the rest.
             let sh = if face { 0.0 } else { tang_ui::icon::motion::SHADOW };
             let (w, h) = (w - sh, h - sh);
-            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_corners(w, PAD, w * 0.5 + PAD).0), height: 0.0, finish: Finish::Gloss, corners: key_corners(w, PAD, w * 0.5 + PAD).1 })
+            Some(Shape { rect: [f(x - PAD), f(y - PAD), f(x + w + PAD), f(y + h + PAD)], radius: f(key_corners(w, PAD, w * 0.5 + PAD).0), height: 0.0, finish: Finish::Gloss, corners: key_corners(w, PAD, w * 0.5 + PAD).1, clip: Shape::OPEN, squeeze: 1.0 })
         } else if n.text.starts_with("Command bar") && w > 200.0 && (40.0..=140.0).contains(&h) {
             // The command bar: glass, not raised.
             // The node keeps the pill's reserved margins (ring, lift, shadow): the body is inside them.
             use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
             let (x0, y0, x1, y1) = (x + RL, y + RA, x + w - RR, y + h - RB);
-            Some(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((y1 - y0) * 0.5), height: 0.0, finish: Finish::Glass, corners: [1.0; 4] })
+            Some(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f((y1 - y0) * 0.5), height: 0.0, finish: Finish::Glass, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 })
         } else { None }
     }).collect::<Vec<_>>();
     // The liquid-glass dock: a pill inset like the mock (12 dp sides), radius
@@ -341,17 +344,17 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         // The same 12 dp margin round the icons on all four sides.
         let (x0, x1) = ib.map_or((x + 12.0, x + w - 12.0), |b| ((b[0] - 12.0).max(x + 4.0), (b[2] + 12.0).min(x + w - 4.0)));
         let (y0, y1) = ib.map_or((y + 4.0, y + h - 2.0), |b| (b[1] - 12.0, b[3] + 12.0));
-        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).0), height: 0.0, finish: Finish::Dock, corners: key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).1 });
+        shapes.push(Shape { rect: [f(x0), f(y0), f(x1), f(y1)], radius: f(key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).0), height: 0.0, finish: Finish::Dock, corners: key_corners((y1 - y0) - 24.0, 12.0, (y1 - y0) * 0.5).1, clip: Shape::OPEN, squeeze: 1.0 });
     }
     // An open folder's glass palette: one lobe per icon (centre x, y, radius).
     // Each is an arc band: rect = (centre x, y, radius, half thickness), radius
     // field = mid angle (0 up, clockwise), height = half span (radians).
     // The folder's name chip: a glass pill merged into the palette.
     if let Some([x, y, w, h]) = label {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: if gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock }, corners: [1.0; 4] });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(h * 0.5), height: 0.0, finish: if gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock }, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
     }
     for &[x, y, r, th, mid, half] in lobes {
-        shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe, corners: [1.0; 4] });
+        shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
     }
     #[allow(non_snake_case)] let SCALE_FOR_LOG = f(1.0);
     // Log the glass shapes when they change (finding a stray glass plate).
@@ -362,15 +365,12 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     }
     // The lowdown: a raised paper card (the design), flat on top.
     // Paper cards (the lowdown, feed stories, round keys): x, y, w, h, radius.
-    for &[x, y, w, h, r] in cards {
+    for &[x, y, w, h, r, top, bottom, squeeze] in cards {
         // r < 0: a well pressed into the paper (the command bar's latex).
         // r ≥ TALL: a card raised twice as high (the feed's + button), radius r − TALL.
-        let cut = if r > 0.0 { (r / CUT_TOP).floor() } else { 0.0 };
-        let r = r - cut * CUT_TOP;
-        let corners = match cut as u32 { 1 => [0.0, 0.0, 1.0, 1.0], 2 => [1.0, 1.0, 0.0, 0.0], 3 => [0.0; 4], _ => [1.0; 4] };
         let (r, tall) = if r >= TALL { (r - TALL, 2.0) } else { (r, 0.0) };
         let (fin, r) = if r < 0.0 { (Finish::Glass, -r) } else { (Finish::Card, r) };
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: tall, finish: fin, corners });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: tall, finish: fin, corners: [1.0; 4], clip: [if top > -1e6 { f(top) } else { -1e9 }, if bottom < 1e6 { f(bottom) } else { 1e9 }], squeeze });
     }
     // The app drawer's glass (recent apps, A–Z rail, scrub bubble): the dock's liquid glass.
     // A negative radius: floating glass over the UI (the scrub bubble), which
@@ -381,16 +381,16 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         // shape < 0: a well pressed into floating glass (an inset track).
         if shape < 0.0 {
             if gpui_wgpu::emboss::float_ok() {
-                shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: if shape < -1.5 { -2.0 } else { -1.0 }, finish: Finish::Float, corners: [1.0; 4] });
+                shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.abs().min(h * 0.5)), height: if shape < -1.5 { -2.0 } else { -1.0 }, finish: Finish::Float, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
             }
             continue;
         }
         let fin = if r < 0.0 && gpui_wgpu::emboss::float_ok() { Finish::Float } else { Finish::Dock };
         let (rad, corners) = if shape > 0.0 { key_corners(shape, r, w.min(h) * 0.5) } else { (r.abs().min(h * 0.5), [1.0; 4]) };
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(rad), height: 0.0, finish: fin, corners });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(rad), height: 0.0, finish: fin, corners, clip: Shape::OPEN, squeeze: 1.0 });
     }
     if let Some([x, y, w, h]) = lit {
-        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4] });
+        shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
     }
     set_shapes(shapes)
 }

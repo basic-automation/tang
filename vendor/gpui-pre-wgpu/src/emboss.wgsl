@@ -175,26 +175,43 @@ fn prof(d: f32) -> f32 {
 
 // Signed distance to the nearest key (negative inside one).
 // Hard (plain min) distance to the nearest key: each tile on its own.
+// A raised shape's distance. Sliding under a list's edge the sheet settles flat
+// just inside it (its foot ends on the line: nothing shows past it); a squeezed
+// shape's slope is that much narrower.
+fn raised_d(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> f32 {
+    var d = sd_shape(p, a, b);
+    if (c.x > -1e8 || c.y < 1e8) {
+        let e = max(c.x + foot_px(1.0) - p.y, p.y - c.y + foot_px(1.0));
+        let k = u.shadow * 1.5;                        // rounded where it dips
+        let h = max(k - abs(d - e), 0.0) / k;
+        d = max(d, e) + h * h * k * 0.25;
+    }
+    return select(d, d * c.z, d > 0.0);
+}
 fn key_hard_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; }
-        d = min(d, sd_shape(p, a, b));
+        d = min(d, raised_d(p, a, b, shapes[3u * i + 2u]));
     }
     return min(d, word_d(p));
 }
 
 fn key_d_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
+    var own = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; } // glass (command bar, dock) isn't raised; cards are
         // Smooth union: neighbouring bulges flow into each other instead of
         // meeting at a crease.
-        let di = sd_shape(p, a, b);
+        let c = shapes[3u * i + 2u];
+        let di = raised_d(p, a, b, c);
+        // Cards in a list and pills in a well keep to themselves.
+        if (c.x > -1e8 || c.y < 1e8 || c.z != 1.0) { own = min(own, di); continue; }
         let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
         // The first key takes its own distance: blending against the 1e9
         // start loses f32 precision (64 px steps) and swelled that key into
@@ -204,7 +221,7 @@ fn key_d_slow(p: vec2<f32>) -> f32 {
         d = mix(d, di, hh) - kk * hh * (1.0 - hh);
     }
     // The wordmark's letters are raised like a card (on their own: no fusing).
-    return min(d, word_d(p));
+    return min(min(d, own), word_d(p));
 }
 
 // The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
@@ -214,8 +231,8 @@ fn dock_d_slow(p: vec2<f32>) -> vec4<f32> {
     var blob = 1e9;
     let k = u.shadow * 3.0;                    // ~24 dp of merging
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if ((b.z < 2.5 || b.z > 4.5) && abs(b.z - 8.0) > 0.5) { continue; }
         // Floating glass (palette, name pill) is drawn later, over the UI.
         if (u.cells.w > 0.5 && (b.z > 3.5 && b.z < 4.5 || b.z > 7.5)) { continue; }
@@ -250,10 +267,10 @@ fn dock_d_slow(p: vec2<f32>) -> vec4<f32> {
 fn finish_d_slow(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if (b.z < lo || b.z > hi) { continue; }
-        d = min(d, sd_shape(p, a, b));
+        d = min(d, raised_d(p, a, b, shapes[3u * i + 2u]));
     }
     if (lo < 6.0 && hi > 6.0) { d = min(d, word_d(p)); }   // the wordmark is a card
     return d;
@@ -263,8 +280,8 @@ fn finish_d_slow(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
 fn panel_d_slow(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if (b.z < 4.5 || b.z > 5.5) { continue; }
         d = min(d, sd_shape(p, a, b));
     }
@@ -477,6 +494,15 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     }
     return vec4(col, 1.0);
 }
+// The edges of a list (EDGE_MARK): its content fades into the sheet as the
+// sheet dips to go under them, at the slope's own rate. tall_r.zw = the lines.
+@fragment fn fs_edge(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    let d = max(u.tall_r.z + foot_px(1.0) - p.y, p.y - u.tall_r.w + foot_px(1.0));
+    if (d <= 0.0) { discard; }
+    let a = 1.0 - rate(d, 1.0);
+    return vec4(body_at(p).rgb * a, a);
+}
 @fragment fn fs_tall(v: VO) -> @location(0) vec4<f32> { return hill_col(v.pos.xy); }
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
@@ -600,8 +626,8 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     var hs = vec2(0.0);
     var rr = 0.0;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         let ci = (a.xy + a.zw) * 0.5;
         let hi = (a.zw - a.xy) * 0.5;
         let di = sd_round_rect(p, ci, hi, b.x);
@@ -698,8 +724,8 @@ fn float_d(p: vec2<f32>) -> f32 {
     var pill = 1e9;
     let k = u.shadow * 3.0;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if (abs(b.z - 8.0) < 0.5) {
             if (b.y < -0.5) { continue; }   // a well, not glass of its own
             pill = min(pill, sd_shape(p, a, b));
@@ -727,8 +753,8 @@ fn float_d(p: vec2<f32>) -> f32 {
 fn bead_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) {
             // A pill riding in a well is trimmed to the well; one on open glass (a button) isn't.
             var di = sd_shape(p, a, b);
@@ -743,8 +769,8 @@ fn bead_d(p: vec2<f32>) -> f32 {
 fn well_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
     for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[2u * i];
-        let b = shapes[2u * i + 1u];
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
         if (abs(b.z - 8.0) < 0.5 && b.y < -0.5 && b.y > -1.5) { d = min(d, sd_shape(p, a, b)); }
     }
     return d;

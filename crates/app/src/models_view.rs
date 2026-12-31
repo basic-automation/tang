@@ -126,7 +126,7 @@ impl LauncherView {
         let paper = self.glass_menus();
         div().relative().h(px(8.0)).w_full().rounded(px(4.0)).when(!paper, |d| d.bg(c(super::popup::muted(t))))
             .when(paper, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), -4.0]);
+                out.borrow_mut().push(super::emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), -4.0]));
             }).absolute().inset_0()))
             .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(f.clamp(0.0, 1.0))).min_w(px(8.0)).rounded(px(4.0)).bg(c(t.accent())))
     }
@@ -170,7 +170,7 @@ impl LauncherView {
             div().px(px(SIDE)).child(
                 div().relative().h(px(48.0)).rounded(px(24.0)).overflow_hidden().flex().items_center()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                        out.borrow_mut().push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), -24.0]);
+                        out.borrow_mut().push(super::emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), -24.0]));
                     }).absolute().inset_0())
                     .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(chips)),
             ).into_any_element()
@@ -187,7 +187,7 @@ impl LauncherView {
             .child(div().px(px(SIDE)).pt(px(12.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(32.0)).opacity(lv).children(body));
         div().id("models-page").size_full().relative().when(!paper, |d| d.bg(c(t.bg()))).pt(px(top)).flex().flex_col().text_color(c(t.text()))
             .children(self.a11y.mark("models-page", tang_core::a11y::Role::Pane, "Models", 0))
-            .child(header).child(list).into_any_element()
+            .child(header).child(if paper { super::feed_view::list_edges(list.into_any_element(), 0.0) } else { list.into_any_element() }).into_any_element()
     }
 
     fn models_live(&self, t: &Theme, live: Option<(&'static str, &'static str, i64)>) -> Vec<AnyElement> {
@@ -228,7 +228,7 @@ impl LauncherView {
             let bars = div().relative().h(px(48.0)).w_full().rounded(px(16.0)).p(px(8.0))
                 .when(!paper, |d| d.bg(c(super::popup::muted(t))))
                 .when(paper, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                    out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), -16.0]);
+                    out.borrow_mut().push(super::emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), -16.0]));
                 }).absolute().inset_0()))
                 .child(div().size_full().flex().items_end().gap(px(1.0))
                     .children((0..HIST).map(|i| {

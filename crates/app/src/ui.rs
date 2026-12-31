@@ -1096,9 +1096,9 @@ struct LauncherView {
     /// Home glass (the Lowdown's chips), collected at paint like the drawer's.
     home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Paper cards painted this frame (x, y, w, h, radius): raised by the renderer.
-    paper_cards: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
+    paper_cards: std::rc::Rc<std::cell::RefCell<Vec<emboss_proto::PaperCard>>>,
     /// The app drawer's section bars, raised on its own sheet.
-    drawer_bumps: std::rc::Rc<std::cell::RefCell<Vec<[f32; 5]>>>,
+    drawer_bumps: std::rc::Rc<std::cell::RefCell<Vec<emboss_proto::PaperCard>>>,
     /// Raised paper pills (the feed's selected tag), trimmed to their well.
     paper_pills: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
@@ -12452,18 +12452,24 @@ impl Render for LauncherView {
             let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered { hg } else { Vec::new() } };
             // The home wordmark's letters: a distance field the paper pass raises like a card.
             // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
-            let paper_cards: Vec<[f32; 5]> = {
+            let paper_cards: Vec<emboss_proto::PaperCard> = {
                 let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
                 // Pills: trimmed to the well they ride in (r < 0), inset 6 dp.
                 for p in std::mem::take(&mut *self.paper_pills.borrow_mut()) {
                     let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
                     let (x0, x1) = (p[0].max(wl[0] + 6.0), (p[0] + p[2]).min(wl[0] + wl[2] - 6.0));
-                    if x1 - x0 > 1.0 { v.push([x0, p[1], x1 - x0, p[3], p[3] * 0.5]); }
+                    if x1 - x0 > 1.0 {
+                        let mut c = emboss_proto::card([x0, p[1], x1 - x0, p[3], p[3] * 0.5]);
+                        // Its slope lands on the well's floor, inside the walls.
+                        let room = (p[1] - wl[1]).min(wl[1] + wl[3] - p[1] - p[3]).clamp(3.0, 10.0);
+                        c[7] = 10.0 / room;
+                        v.push(c);
+                    }
                 }
                 if covered { v.clear(); }
                 let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
                 if self.drawer_open() && !self.settings_open { v.extend(bars); }
-                if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0]); }
+                if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push(emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0])); }
                 v
             };
             // The word rides its page: at rest on the grid page, or beside a
@@ -12931,7 +12937,7 @@ impl Render for LauncherView {
                         div().relative().px_3().py_2().rounded(px(16.0))
                             // Paper: the pill is a paper bump (hidden while it fades for a sheet).
                             .when(self.glass_menus() && dots_a > 0.5, |d| { let out = self.paper_cards.clone(); d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                                out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 16.0]);
+                                out.borrow_mut().push(emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 16.0]));
                             }).absolute().inset_0()) })
                             .when(!self.glass_menus(), |d| d.bg(ca(t.surface(), 0xe6)))
                             .child(dots),

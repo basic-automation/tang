@@ -371,16 +371,29 @@ impl LauncherView {
     fn feed_bump(&self, r: f32) -> impl IntoElement { paper_bump(self.paper_cards.clone(), r) }
 }
 
-pub(super) fn paper_bump(out: Rc<std::cell::RefCell<Vec<[f32; 5]>>>, r: f32) -> impl IntoElement {
+pub(super) fn paper_bump(out: Rc<std::cell::RefCell<Vec<super::emboss_proto::PaperCard>>>, r: f32) -> impl IntoElement {
         canvas(|_, _, _| {}, move |b, _, window, _| {
-            let m = b.intersect(&window.content_mask().bounds);
-            let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-            // Cut off by a scrolling list: square on the cut edge, like the content.
-            let (bt, bb) = (f32::from(b.origin.y), f32::from(b.origin.y + b.size.height));
-            let (mt, mb) = (f32::from(m.origin.y), f32::from(m.origin.y) + h);
-            let cut = if mt > bt + 0.5 { super::emboss_proto::CUT_TOP } else { 0.0 } + if mb < bb - 0.5 { super::emboss_proto::CUT_BOTTOM } else { 0.0 };
-            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, r + cut]) }
+            let mask = window.content_mask().bounds;
+            let m = b.intersect(&mask);
+            if f32::from(m.size.width) <= 1.0 || f32::from(m.size.height) <= 1.0 { return }
+            // The edges of the list it scrolls in (not the window's, nor its own box's).
+            let (y0, y1): (f32, f32) = (b.origin.y.into(), (b.origin.y + b.size.height).into());
+            let (top, bottom): (f32, f32) = (mask.origin.y.into(), (mask.origin.y + mask.size.height).into());
+            let own = (top - y0).abs() < 0.5 && (bottom - y1).abs() < 0.5;
+            let mut c = super::emboss_proto::card([m.origin.x.into(), y0, m.size.width.into(), y1 - y0, r]);
+            if !own && top > 1.0 { c[5] = top }
+            if !own && bottom < f32::from(window.viewport_size().height) - 1.0 { c[6] = bottom }
+            out.borrow_mut().push(c);
         }).absolute().inset_0()
+}
+
+/// A scrolling list on the paper: its content fades into the sheet where the
+/// sheet dips under the list's edges (the renderer, at this marker).
+pub(super) fn list_edges(list: AnyElement, bottom: f32) -> AnyElement {
+    let [h, s, l] = gpui_wgpu::emboss::EDGE_MARK;
+    div().relative().flex_1().min_h_0().flex().flex_col().child(list)
+        .child(div().absolute().top_0().left_0().right_0().bottom(px(bottom)).bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+        .into_any_element()
 }
 
 impl LauncherView {
@@ -1243,7 +1256,11 @@ impl LauncherView {
                     self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
                 }
                     .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })));
-            root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)).child(fab));
+            root = root.child(layer.child(self.feed_header(&t, cx)).child({
+                let plain = !(self.feed.history);
+                let list = self.feed_list(&t, bottom, cx);
+                if paper && plain { list_edges(list, bottom) } else { list }
+            }).child(fab));
         }
         // B12: the item menu enters / exits through its presence.
         if let Some(&i) = self.fx.feed_menu.drawn() {
@@ -1335,7 +1352,7 @@ impl LauncherView {
             div().px(px(SIDE)).child(
                 div().relative().h(px(48.0)).rounded(px(24.0)).overflow_hidden().flex().items_center()
                     .child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                        out.borrow_mut().push([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), -24.0]);
+                        out.borrow_mut().push(super::emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), -24.0]));
                     }).absolute().inset_0())
                     .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(chips)),
             ).into_any_element()

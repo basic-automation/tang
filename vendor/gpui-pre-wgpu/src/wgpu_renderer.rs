@@ -1557,6 +1557,18 @@ impl WgpuRenderer {
             let (x1, y1) = ((b.origin.x.0 + b.size.width.0).min(viewport.0 as f32), (b.origin.y.0 + b.size.height.0).min(viewport.1 as f32));
             (x0 as u32, y0 as u32, (x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32)
         });
+        // Tang: a list fading at its edges (see emboss::EDGE_MARK).
+        let edge_mark = {
+            let [h, s, l] = crate::emboss::EDGE_MARK;
+            scene.quads.iter().position(|q| (q.border_color.h - h).abs() < 1e-4 && (q.border_color.s - s).abs() < 1e-4 && (q.border_color.l - l).abs() < 1e-4)
+        };
+        let edge_rect = edge_mark.map(|m| {
+            let b = scene.quads[m].bounds;
+            let (x0, y0) = (b.origin.x.0.max(0.0), b.origin.y.0.max(0.0));
+            let (x1, y1) = ((b.origin.x.0 + b.size.width.0).min(viewport.0 as f32), (b.origin.y.0 + b.size.height.0).min(viewport.1 as f32));
+            (x0 as u32, y0 as u32, (x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32)
+        });
+        crate::emboss::set_edge(edge_rect.map(|(_, y, _, h)| (y as f32, if y + h + 2 >= viewport.1 { 1e9 } else { (y + h) as f32 })));
         // Home's shapes are already dropped while the drawer is open, and the
         // drawer's own glass lives under its sheet: no clip.
         let _ = paper_rect.map(|r| r.1);
@@ -1601,8 +1613,8 @@ impl WgpuRenderer {
             for batch in scene.batches() {
                 match batch {
                     // Tang: marker quads, in paint order (one batch can hold several).
-                    PrimitiveBatch::Quads(range) if sheet && [paper_mark, tall_mark, mark].iter().flatten().any(|m| range.contains(m)) => {
-                        let mut marks = [(paper_mark, 0u8), (tall_mark, 1), (mark, 2)];
+                    PrimitiveBatch::Quads(range) if sheet && [paper_mark, edge_mark, tall_mark, mark].iter().flatten().any(|m| range.contains(m)) => {
+                        let mut marks = [(paper_mark, 0u8), (tall_mark, 1), (mark, 2), (edge_mark, 3)];
                         marks.sort_by_key(|(m, _)| *m);
                         let mut from = range.start;
                         for (m, kind) in marks {
@@ -1610,9 +1622,9 @@ impl WgpuRenderer {
                             self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass);
                             from = m + 1;
                             // The area it paints (the float glass: everything).
-                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
+                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
                             if w == 0 || h == 0 { continue; }
-                            if kind > 0 {
+                            if kind == 1 || kind == 2 {
                                 // Copy what's drawn so far, to read it back bent.
                                 drop(pass);
                                 if let Some(dst) = self.emboss.as_ref().and_then(|e| e.snap_tex()) {
@@ -1637,7 +1649,7 @@ impl WgpuRenderer {
                             }
                             if let Some(e) = self.emboss.as_ref() {
                                 pass.set_scissor_rect(x, y, w, h);
-                                match kind { 0 => e.draw_sheet(&mut pass), 1 => e.draw_tall(&mut pass), _ => e.draw_float(&mut pass) }
+                                match kind { 0 => e.draw_sheet(&mut pass), 1 => e.draw_tall(&mut pass), 3 => e.draw_edges(&mut pass), _ => e.draw_float(&mut pass) }
                                 pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
                             }
                         }
