@@ -441,9 +441,10 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let e = 1.0;
     let up = uphill(vec2(tall_d(p + vec2(e, 0.0)) - tall_d(p - vec2(e, 0.0)),
                           tall_d(p + vec2(0.0, e)) - tall_d(p - vec2(0.0, e))) / (2.0 * e));
-    let w = lift(td, 2.0);
-    // How far the sheet has left the cards: it bridges their edges early.
-    let free = smoothstep(0.0, 0.22, w);
+    // One rate for everything on the slope, 0 at the foot .. 1 at the rim: as the
+    // content bends (ride's curve) it fades into the sheet, and so do the cards'
+    // edges and tone.
+    let free = pow(clamp(1.0 - td / foot_px(2.0), 0.0, 1.0), 1.4);
     let rise = 2.0 - prof(key_d(p));
     let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
     let l = key_light();
@@ -459,10 +460,10 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let flat_paper = wall_with(q, kq);
     let top_paper = wall_with(q, kt);
     // Take the cards' own shading back out of the copy as the sheet lifts.
-    let relax = clamp(mix(flat_paper, top_paper, smoothstep(0.0, 0.5, w)) / max(keys_lit(q, flat_paper, tw, reach), vec3(0.02)), vec3(0.5), vec3(2.0));
+    let relax = clamp(mix(flat_paper, top_paper, free) / max(keys_lit(q, flat_paper, tw, reach), vec3(0.02)), vec3(0.5), vec3(2.0));
     let under = snap_at(q) * mix(vec3(1.0), relax, free);
     // Near and on the top it's paper; what's under it shows through faintly.
-    var col = mix(under, top_paper, smoothstep(0.35, 0.8, w) * 0.94);
+    var col = mix(under, top_paper, free * 0.94);
     col = slope_lit(col, slope, tw, reach);
     if (td < 0.0) {
         let io = tw * u.shadow * 0.2 * reach;
