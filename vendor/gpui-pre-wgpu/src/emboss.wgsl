@@ -391,9 +391,10 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 // through flat paper; its shadow, twice as far and soft, falls on that UI.
 // The twice-high hill (the feed's +), pushed up through everything drawn so
 // far: cards, text and pictures bend up its slope (read from the frame copy).
-// 0 on the flat .. 1 at the top's edge, over a wide smooth foot.
-fn hill(p: vec2<f32>) -> f32 {
-    let m = clamp(1.0 - tall_d(p) / (u.shadow * 4.5), 0.0, 1.0);
+// 0 on the flat .. 1 at the top's edge, over a slope `wide` px long. The hill is
+// two of them: a wide foot that lifts the content, then a steep wall (its sides).
+fn hill(p: vec2<f32>, wide: f32) -> f32 {
+    let m = clamp(1.0 - tall_d(p) / wide, 0.0, 1.0);
     return m * m * (3.0 - 2.0 * m);
 }
 // What the hill has left to climb from the surface below it: 2 from the flat
@@ -404,17 +405,21 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let foot = u.shadow * 4.5;
     if (td >= foot) { discard; }
     let e = 1.5;
-    let w = hill(p);
+    let wall = u.shadow * 1.1;
+    let w = hill(p, wall);
     let rise = hill_rise(p);
     // Uphill, in units of the foot's width: at most 1.5 on the steepest part.
-    let g = vec2(hill(p + vec2(e, 0.0)) - hill(p - vec2(e, 0.0)),
-                 hill(p + vec2(0.0, e)) - hill(p - vec2(0.0, e))) * foot / (2.0 * e);
+    let g = vec2(hill(p + vec2(e, 0.0), foot) - hill(p - vec2(e, 0.0), foot),
+                 hill(p + vec2(0.0, e), foot) - hill(p - vec2(0.0, e), foot)) * foot / (2.0 * e);
+    // The same for the wall, in its own width.
+    let gw = vec2(hill(p + vec2(e, 0.0), wall) - hill(p - vec2(e, 0.0), wall),
+                  hill(p + vec2(0.0, e), wall) - hill(p - vec2(0.0, e), wall)) * wall / (2.0 * e);
     // The bend: the surface is read from further up the slope, more where it
     // climbs further. (0.07 * 1.5 * 2 of the foot: under the fold-over limit.)
     let q = p + g * rise * 0.07 * foot;
     let paper = wall_with(q, wall_k(p) * vec2(1.0, select(1.0, 0.25, td < 0.0)));
     // The top is paper; what slides under it shows through faintly.
-    var col = mix(snap_at(q), paper, smoothstep(0.8, 1.0, w) * 0.94);
+    var col = mix(snap_at(q), paper, smoothstep(0.02, 0.45, w) * 0.94);
     let l = key_light();
     let lxy = length(l.xy);
     let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
@@ -422,6 +427,12 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let s = -dot(g, tw) * rise / 3.0;
     col = mix(col, vec3(1.0), max(s, 0.0) * 0.6);
     col = col * (1.0 - max(-s, 0.0) * 0.26);
+    // The wall: bright facing the light, dark facing away, and a little darker
+    // all round, so the sides show even where the light runs along them.
+    let sw = -dot(gw, tw) / 1.5;
+    col = col * (1.0 - 0.12 * min(length(gw) / 1.5, 1.0));
+    col = mix(col, vec3(1.0), max(sw, 0.0) * 0.7);
+    col = col * (1.0 - max(-sw, 0.0) * 0.34);
     if (td < 0.0) {
         // Its cup, like a card's.
         let reach = clamp(lxy / 0.7, 0.4, 1.6);
