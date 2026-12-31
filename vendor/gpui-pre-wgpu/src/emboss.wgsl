@@ -117,23 +117,7 @@ fn sd_round_rect(p: vec2<f32>, c: vec2<f32>, hs: vec2<f32>, r: f32) -> f32 {
 fn height(p: vec2<f32>) -> f32 { return height_r(p, 1.5); }
 // The print's bend reaches further out (~24 dp) than the light and shadow (~12 dp).
 fn bend(p: vec2<f32>) -> f32 { return height_r(p, 3.0); }
-fn height_r(p: vec2<f32>, spread: f32) -> f32 {
-    // The same merged outline as the shadows and cup (key_d's smooth union),
-    // so the warp bends where they do: a ~6 dp shoulder up to the rim, then
-    // the cup dipping 30% within the rim band and flat across the middle.
-    // A tall card is a second story: twice as high on a wall as narrow as a
-    // card's, so the wall is twice as steep (not a wider bevel).
-    // (The print's bend isn't doubled: a doubled bend smeared the grain into rays.)
-    // The tall hill rises out of the ones below it: a smooth max, so its foot
-    // flows over their slopes instead of sitting on them like a coin.
-    let hk = prof(key_d(p), u.shadow, spread);
-    let ht = select(2.0, 1.0, spread > 2.0) * prof(tall_d(p), u.shadow * 3.0, spread);
-    if (ht < 1e-3) { return hk; }
-    // A wide blend: the card's surface itself bulges up, no crease (morphic).
-    let k = 0.8;
-    let hh = clamp(0.5 + 0.5 * (ht - hk) / k, 0.0, 1.0);
-    return mix(hk, ht, hh) + k * hh * (1.0 - hh);
-}
+fn height_r(p: vec2<f32>, spread: f32) -> f32 { return prof(key_d(p), u.shadow, spread); }
 fn prof(d: f32, s: f32, spread: f32) -> f32 {
     if (d > 5.0e4) { return 0.0; }
     if (d > 0.0) {
@@ -386,7 +370,7 @@ fn wall_k(p: vec2<f32>) -> vec2<f32> {
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
     let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
-    let cup = select(1.0, 0.25, key_d(p) < 0.0 || tall_d(p) < 0.0);
+    let cup = select(1.0, 0.25, key_d(p) < 0.0);
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
     return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
@@ -405,29 +389,54 @@ fn wall_at(p: vec2<f32>) -> vec3<f32> { return wall_with(p, wall_k(p)); }
 // The tall card over the UI (drawn at its marker, premultiplied): its paper
 // hides what scrolls behind it, which peeks through like the wallpaper
 // through flat paper; its shadow, twice as far and soft, falls on that UI.
-@fragment fn fs_tall(v: VO) -> @location(0) vec4<f32> {
-    let p = v.pos.xy;
-    let td = tall_d(p);
-    // Where the tall hill stands above what's below (its foot included), its
-    // paper covers the UI, fading in up the slope so the list slips under it.
-    // A wide foot: the paper film rises over the content around the +, so it
-    // reads as pushed up through it; the slope is shaded by the tilt light.
-    let s3 = u.shadow * 3.0;
-    let ht = 2.0 * prof(td, s3, 1.5);
-    let cover = smoothstep(0.0, 1.1, ht - prof(key_d(p), u.shadow, 1.5));
-    let e = 1.5;
-    let g = vec2(prof(tall_d(p + vec2(e, 0.0)), s3, 1.5) - prof(tall_d(p - vec2(e, 0.0)), s3, 1.5),
-                 prof(tall_d(p + vec2(0.0, e)), s3, 1.5) - prof(tall_d(p - vec2(0.0, e)), s3, 1.5)) * (2.0 * u.shadow / (2.0 * e));
-    let lk = key_light();
-    let ld = select(vec2(-0.7071, 0.7071), lk.xy / max(length(lk.xy), 1e-5), length(lk.xy) > 0.02);
-    // ld points away from the light: a slope rising along it faces the light.
-    let slope = dot(g, ld) * 2.5;
-    var pc = fs_body(v).rgb;
-    pc = mix(pc, vec3(1.0), clamp(-slope, 0.0, 1.0) * 0.45);
-    pc = pc * (1.0 - clamp(slope, 0.0, 1.0) * 0.35);
-    // Morphic: no drop shadow or outline; the slopes' light and dark show the height.
-    return vec4(pc * cover, cover);
+// The twice-high hill (the feed's +), pushed up through everything drawn so
+// far: cards, text and pictures bend up its slope (read from the frame copy).
+// 0 on the flat .. 1 at the top's edge, over a wide smooth foot.
+fn hill(p: vec2<f32>) -> f32 {
+    let m = clamp(1.0 - tall_d(p) / (u.shadow * 4.5), 0.0, 1.0);
+    return m * m * (3.0 - 2.0 * m);
 }
+// What the hill has left to climb from the surface below it: 2 from the flat
+// paper, 1 from a card's top, and in between on a card's own slope.
+fn hill_rise(p: vec2<f32>) -> f32 { return 2.0 - clamp(prof(key_d(p), u.shadow, 1.5), 0.0, 1.0); }
+fn hill_col(p: vec2<f32>) -> vec4<f32> {
+    let td = tall_d(p);
+    let foot = u.shadow * 4.5;
+    if (td >= foot) { discard; }
+    let e = 1.5;
+    let w = hill(p);
+    let rise = hill_rise(p);
+    // Uphill, in units of the foot's width: at most 1.5 on the steepest part.
+    let g = vec2(hill(p + vec2(e, 0.0)) - hill(p - vec2(e, 0.0)),
+                 hill(p + vec2(0.0, e)) - hill(p - vec2(0.0, e))) * foot / (2.0 * e);
+    // The bend: the surface is read from further up the slope, more where it
+    // climbs further. (0.07 * 1.5 * 2 of the foot: under the fold-over limit.)
+    let q = p + g * rise * 0.07 * foot;
+    let paper = wall_with(q, wall_k(p) * vec2(1.0, select(1.0, 0.25, td < 0.0)));
+    // The top is paper; what slides under it shows through faintly.
+    var col = mix(snap_at(q), paper, smoothstep(0.8, 1.0, w) * 0.94);
+    let l = key_light();
+    let lxy = length(l.xy);
+    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
+    // Lit by the whole climb, card edges included: a taller climb is a stronger slope.
+    let s = -dot(g, tw) * rise / 3.0;
+    col = mix(col, vec3(1.0), max(s, 0.0) * 0.6);
+    col = col * (1.0 - max(-s, 0.0) * 0.26);
+    if (td < 0.0) {
+        // Its cup, like a card's.
+        let reach = clamp(lxy / 0.7, 0.4, 1.6);
+        let io = u.shadow * 0.2 * reach;
+        let isg = u.shadow * 0.2;
+        let ri = u.shadow * 0.375;
+        let di = 1.0 / (1.0 + exp(-(tall_d(p + tw * io) + ri) * 1.7 / isg));
+        let li = 1.0 / (1.0 + exp(-(tall_d(p - tw * io) + ri) * 1.7 / isg));
+        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -td - ri);
+        col = mix(col, col * 0.93, di * rim);
+        col = mix(col, vec3(1.0), li * rim * 0.25);
+    }
+    return vec4(col, 1.0);
+}
+@fragment fn fs_tall(v: VO) -> @location(0) vec4<f32> { return hill_col(v.pos.xy); }
 // The app drawer: the same paper (grain, glare, wallpaper peek; no keys below
 // its top) at 60 %, so a little of home shows through.
 @fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
@@ -463,20 +472,9 @@ fn fs_body(v: VO) -> vec4<f32> {
     let off = u.shadow * 1.0 * reach;
     let sig = u.shadow * 0.45 * mix(1.0, reach, 0.5);
     let kd = key_d(p);
-    let td = tall_d(p);
     // Shadows, glow and the cup's rim all follow the merged outline, so close
     // tiles read as one raised shape.
-    if (td < 0.0) {
-        // On top of the tall card: its own cup, like a card's (nothing below shows).
-        let io = u.shadow * 0.2 * reach;
-        let isg = u.shadow * 0.2;
-        let ri = u.shadow * 0.375;
-        let di = 1.0 / (1.0 + exp(-(tall_d(p + tw * io) + ri) * 1.7 / isg));
-        let li = 1.0 / (1.0 + exp(-(tall_d(p - tw * io) + ri) * 1.7 / isg));
-        let rim = 1.0 - smoothstep(0.0, u.shadow * 0.9, -td - ri);
-        col = mix(col, col * 0.93, di * rim);
-        col = mix(col, vec3(1.0), li * rim * 0.25);
-    } else if (kd > 0.0) {
+    if (kd > 0.0) {
         let dk = 1.0 / (1.0 + exp(key_d(p + tw * off) * 1.7 / sig));
         let lt = 1.0 / (1.0 + exp(key_d(p - tw * off) * 1.7 / sig));
         // A small even halo so the tile's edge shows on the lit side too

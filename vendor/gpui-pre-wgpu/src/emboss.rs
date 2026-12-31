@@ -304,7 +304,7 @@ impl Gpu {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
-        let tall = mk("emboss-tall", "fs_tall", tall_p, wgpu::ColorWrites::COLOR);
+        let tall = mk2("emboss-tall", "fs_tall", tall_p, wgpu::ColorWrites::COLOR);
         let shade = Some(wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
@@ -476,11 +476,12 @@ impl Gpu {
         pass.draw(0..3, 0..1);
     }
 
-    /// The twice-high card's paper and shadow over the UI drawn so far.
+    /// The twice-high hill, bending the copied frame (after `snap_target` was filled).
     pub(crate) fn draw_tall(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some((_, _, bg)) = self.tex.as_ref() else { return };
+        let (Some((_, _, bg)), Some((_, _, sbg))) = (self.tex.as_ref(), self.snap.as_ref()) else { return };
         pass.set_pipeline(&self.tall);
         pass.set_bind_group(0, bg, &[]);
+        pass.set_bind_group(1, sbg, &[]);
         pass.draw(0..3, 0..1);
     }
 

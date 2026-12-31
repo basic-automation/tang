@@ -1568,7 +1568,8 @@ impl WgpuRenderer {
             let [h, s, l] = crate::emboss::FLOAT_MARK;
             scene.quads.iter().position(|q| (q.border_color.h - h).abs() < 1e-4 && (q.border_color.s - s).abs() < 1e-4 && (q.border_color.l - l).abs() < 1e-4)
         } else { None };
-        if mark.is_some() {
+        let tall_mark = tall_mark.filter(|_| sheet && crate::emboss::float_ok());
+        if mark.is_some() || tall_mark.is_some() {
             let e = self.emboss.as_mut().unwrap();
             e.snap_target(&dev, format, viewport);
         }
@@ -1599,68 +1600,48 @@ impl WgpuRenderer {
             if sheet { if let Some(e) = self.emboss.as_ref() { e.draw(&mut pass) } }
             for batch in scene.batches() {
                 match batch {
-                    PrimitiveBatch::Quads(range) if sheet && !mark.is_some_and(|m| range.contains(&m)) && paper_mark.is_some_and(|m| range.contains(&m)) => {
-                        let m = paper_mark.unwrap();
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);
-                        if let (Some(e), Some((x, y, w, h))) = (self.emboss.as_ref(), paper_rect) {
-                            if w > 0 && h > 0 {
-                                pass.set_scissor_rect(x, y, w, h);
-                                e.draw_sheet(&mut pass);
-                                pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
-                            }
-                        }
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(m + 1..range.end), &mut pass);
-                    }
-                    PrimitiveBatch::Quads(range) if sheet && tall_mark.is_some_and(|m| range.contains(&m)) && !mark.is_some_and(|m| range.contains(&m)) && !paper_mark.is_some_and(|m| range.contains(&m)) => {
-                        let m = tall_mark.unwrap();
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass);
-                        if let (Some(e), Some((x, y, w, h))) = (self.emboss.as_ref(), tall_rect) {
-                            if w > 0 && h > 0 {
-                                pass.set_scissor_rect(x, y, w, h);
-                                e.draw_tall(&mut pass);
-                                pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
-                            }
-                        }
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(m + 1..range.end), &mut pass);
-                    }
-                    PrimitiveBatch::Quads(range) if mark.is_some_and(|m| range.contains(&m)) => {
-                        let m = mark.unwrap();
-                        // The drawer's paper can sit in the same batch, before the float mark.
-                        match paper_mark.filter(|p| sheet && range.contains(p) && *p < m) {
-                            Some(p) => {
-                                self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..p), &mut pass);
-                                if let (Some(e), Some((x, y, w, h))) = (self.emboss.as_ref(), paper_rect) {
-                                    if w > 0 && h > 0 {
-                                        pass.set_scissor_rect(x, y, w, h);
-                                        e.draw_sheet(&mut pass);
-                                        pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
-                                    }
+                    // Tang: marker quads, in paint order (one batch can hold several).
+                    PrimitiveBatch::Quads(range) if sheet && [paper_mark, tall_mark, mark].iter().flatten().any(|m| range.contains(m)) => {
+                        let mut marks = [(paper_mark, 0u8), (tall_mark, 1), (mark, 2)];
+                        marks.sort_by_key(|(m, _)| *m);
+                        let mut from = range.start;
+                        for (m, kind) in marks {
+                            let Some(m) = m.filter(|m| range.contains(m)) else { continue };
+                            self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass);
+                            from = m + 1;
+                            // The area it paints (the float glass: everything).
+                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
+                            if w == 0 || h == 0 { continue; }
+                            if kind > 0 {
+                                // Copy what's drawn so far, to read it back bent.
+                                drop(pass);
+                                if let Some(dst) = self.emboss.as_ref().and_then(|e| e.snap_tex()) {
+                                    let origin = wgpu::Origin3d { x, y, z: 0 };
+                                    encoder.copy_texture_to_texture(
+                                        wgpu::TexelCopyTextureInfo { origin, ..frame_tex.as_image_copy() },
+                                        wgpu::TexelCopyTextureInfo { origin, ..dst.as_image_copy() },
+                                        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                                    );
                                 }
-                                self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(p + 1..m), &mut pass);
+                                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("main_pass_float"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: frame_view,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                                        depth_slice: None,
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    ..Default::default()
+                                });
                             }
-                            None => self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(range.start..m), &mut pass),
-                        }
-                        // Copy what's drawn so far, then lay the glass over it.
-                        drop(pass);
-                        let size = wgpu::Extent3d { width: viewport.0, height: viewport.1, depth_or_array_layers: 1 };
-                        if let Some(e) = self.emboss.as_ref() {
-                            if let Some(dst) = e.snap_tex() {
-                                encoder.copy_texture_to_texture(frame_tex.as_image_copy(), dst.as_image_copy(), size);
+                            if let Some(e) = self.emboss.as_ref() {
+                                pass.set_scissor_rect(x, y, w, h);
+                                match kind { 0 => e.draw_sheet(&mut pass), 1 => e.draw_tall(&mut pass), _ => e.draw_float(&mut pass) }
+                                pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
                             }
                         }
-                        pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("main_pass_float"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: frame_view,
-                                resolve_target: None,
-                                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                                depth_slice: None,
-                            })],
-                            depth_stencil_attachment: None,
-                            ..Default::default()
-                        });
-                        if let Some(e) = self.emboss.as_ref() { e.draw_float(&mut pass) }
-                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(m + 1..range.end), &mut pass);
+                        self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..range.end), &mut pass);
                     }
                     PrimitiveBatch::Quads(range) => self.draw_instances(
                         &instance_bindings.quads,
