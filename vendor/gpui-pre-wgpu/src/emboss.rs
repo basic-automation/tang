@@ -121,6 +121,15 @@ static WORD_DX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 /// without re-rasterising its field.
 pub fn set_word_dx(dx: f32) { WORD_DX.store(dx.to_bits(), std::sync::atomic::Ordering::Relaxed) }
 
+/// Show the wordmark's field at this place (px), or not at all. Hidden, the field
+/// is kept, so showing it again costs nothing.
+pub fn place_word(at: Option<(f32, f32)>) {
+    WORD_ON.store(at.is_some(), std::sync::atomic::Ordering::Relaxed);
+    let Some((x, y)) = at else { return };
+    if let Some(w) = STATE.lock().unwrap().as_mut().and_then(|s| s.word.as_mut()) { (w.0, w.1) = (x, y); }
+}
+static WORD_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub fn set_word(word: Option<(f32, f32, u32, u32, Vec<f32>)>) {
     let mut s = STATE.lock().unwrap();
     let st = s.get_or_insert_with(State::default);
@@ -640,7 +649,7 @@ impl Gpu {
         let open = around(&holes, viewport);
         self.shade_rects = group(40.0).iter().flat_map(|q| open.iter().filter_map(|o| overlap(*q, *o))).collect();
         let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
-        let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
+        let wr = st.word.as_ref().filter(|_| WORD_ON.load(std::sync::atomic::Ordering::Relaxed)).map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
         let word_box = (wr[2] >= 1.0).then(|| [wr[0], wr[1], wr[0] + wr[2], wr[1] + wr[3]]);
         // The gloss lands on keys, cards, the lit widgets and the wordmark.
         self.gloss_rect = sorted.iter().filter(|(s, _)| matches!(s.finish, Finish::Gloss | Finish::Card | Finish::Lit)).map(|(s, _)| s.rect).chain(word_box)

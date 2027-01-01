@@ -174,9 +174,9 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 rollA += dA * 0.04f;
                 float rx = m * (float) Math.sin(rollA), ry = m * (float) Math.cos(rollA);
                 float d = Math.abs(rx - sent[0]) + Math.abs(ry - sent[1]) + Math.abs(grav[2] - sent[2]);
-                // Each step re-renders the home UI: only steps a highlight shows
-                // (0.003), at most ~60 a second.
-                if (d < 0.003f) return;
+                // Each step re-renders the home UI, gliding to it over a few frames:
+                // steps too small to show (a hand's tremor) are left out.
+                if (d < 0.005f) return;
                 long now = android.os.SystemClock.uptimeMillis();
                 if (now - sentAt < 16) return;
                 sentAt = now;

@@ -28,35 +28,31 @@ const PAD: f32 = 48.0;
 /// shape is the letters grown by it, so the cup is the letter itself.
 const RIDGE: f32 = 4.0;
 
-/// What was last uploaded, so the field is rebuilt only when it changes.
-static LAST: Mutex<Option<(Spec, [i32; 4], u32)>> = Mutex::new(None);
+/// What the uploaded field was made from: the letters, their box (px), where in a
+/// pixel they start (1/64 px) and the scale. Not where the box is: moving or hiding
+/// it keeps the field (making one takes tens of ms on a phone).
+static LAST: Mutex<Option<(Spec, [usize; 2], [i32; 2], u32)>> = Mutex::new(None);
 
-/// Upload the field for widget rect `r` (dp) at scale `s`, or clear it.
 /// The word's page is `dx` (logical px) off rest.
 pub fn shift(dx: f32, s: f32) { gpui_wgpu::emboss::set_word_dx(dx * s) }
 
+/// Show the field for widget rect `r` (dp) at scale `s` (made when it changed), or hide it.
 pub fn update(r: Option<[f32; 4]>, s: f32) {
     let spec = SPEC.lock().unwrap().clone();
-    let key = match (spec, r) {
-        (Some(sp), Some(r)) => Some((sp, r.map(|v| (v * s).round() as i32), s.to_bits())),
-        _ => None,
-    };
-    let mut last = LAST.lock().unwrap();
-    if *last == key {
-        return;
-    }
-    *last = key.clone();
-    let Some((sp, _, _)) = key else {
-        gpui_wgpu::emboss::set_word(None);
-        return;
-    };
-    let r = r.unwrap();
+    let (Some(sp), Some(r)) = (spec, r) else { return gpui_wgpu::emboss::place_word(None) };
     let pad = (PAD * s).ceil();
     let (x0, y0) = ((r[0] * s - pad).floor(), (r[1] * s - pad).floor());
     let (w, h) = ((r[2] * s + 2.0 * pad).ceil() as usize, (r[3] * s + 2.0 * pad).ceil() as usize);
-    let mask = raster(&sp, s, r[0] * s - x0, r[1] * s - y0, w, h);
-    let d: Vec<f32> = sdf(&mask, w, h).into_iter().map(|v| v - RIDGE * s).collect();
-    gpui_wgpu::emboss::set_word(Some((x0, y0, w as u32, h as u32, d)));
+    let (ox, oy) = (r[0] * s - x0, r[1] * s - y0);
+    let key = (sp, [w, h], [ox, oy].map(|v| (v * 64.0).round() as i32), s.to_bits());
+    let mut last = LAST.lock().unwrap();
+    if last.as_ref() != Some(&key) {
+        let mask = raster(&key.0, s, ox, oy, w, h);
+        let d: Vec<f32> = sdf(&mask, w, h).into_iter().map(|v| v - RIDGE * s).collect();
+        gpui_wgpu::emboss::set_word(Some((x0, y0, w as u32, h as u32, d)));
+        *last = Some(key);
+    }
+    gpui_wgpu::emboss::place_word(Some((x0, y0)));
 }
 
 /// Greedy word wrap by Shrikhand advances (as the text layout wraps).

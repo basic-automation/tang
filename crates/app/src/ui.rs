@@ -12612,6 +12612,8 @@ impl Render for LauncherView {
             };
             wordmark_field::shift(word_dx, window.scale_factor());
             wordmark_field::update((!covered && emboss_proto::on()).then_some(word_r).flatten(), window.scale_factor());
+            // Over the drawer and an open folder a frame costs too much to draw one just for the light.
+            if emboss_proto::glide() && !self.drawer_open() && self.folder_open.is_none() { window.request_animation_frame(); }
             if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &paper_cards, None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());

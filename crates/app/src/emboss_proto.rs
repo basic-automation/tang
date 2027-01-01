@@ -233,8 +233,33 @@ pub fn shadow_offset(len: f32) -> (f32, f32) {
     (-x / l * len * reach, y / l * len * reach)
 }
 
+/// The light as drawn: the sensor speaks ~50 times a second, unevenly against the
+/// screen's frames, so each frame glides toward its latest word instead of jumping.
+static GLIDE: std::sync::Mutex<Option<(std::time::Instant, [f32; 3])>> = std::sync::Mutex::new(None);
+
+/// One frame's step of the glide; true while the light still has some way to go.
+pub fn glide() -> bool {
+    let to = *tang_android_bridge::events::TILT.lock().unwrap();
+    let now = std::time::Instant::now();
+    let mut g = GLIDE.lock().unwrap();
+    let Some((at, v)) = g.as_mut() else { *g = Some((now, to)); return false };
+    // After a rest the first frame is an ordinary frame's step.
+    let dt = now.duration_since(*at).as_secs_f32();
+    let dt = if dt > 0.05 { 0.008 } else { dt };
+    *at = now;
+    let (next, moving) = ease(*v, to, dt);
+    *v = next;
+    moving
+}
+
+fn ease(v: [f32; 3], to: [f32; 3], dt: f32) -> ([f32; 3], bool) {
+    if (0..3).all(|i| (to[i] - v[i]).abs() < 0.001) { return (to, false) }
+    let k = 1.0 - (-dt / 0.04).exp();
+    ([0, 1, 2].map(|i| v[i] + (to[i] - v[i]) * k), true)
+}
+
 fn light_up() -> [f32; 3] {
-    let [x, y, z] = *tang_android_bridge::events::TILT.lock().unwrap();
+    let [x, y, z] = GLIDE.lock().unwrap().map_or_else(|| *tang_android_bridge::events::TILT.lock().unwrap(), |g| g.1);
     // Roll is already eased (all the way round) on the Java side. Near flat
     // the angle swings on tiny moves: fade the turn out there.
     let m = (x * x + y * y).sqrt();
@@ -410,4 +435,21 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: 0.0, height: 0.0, finish: Finish::Lit, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
     }
     set_shapes(shapes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn light_glides_and_arrives() {
+        let (mut v, to, mut n) = ([0.0, 0.7, 0.7], [0.3, 0.6, 0.74], 0);
+        loop {
+            let (next, moving) = super::ease(v, to, 1.0 / 120.0);
+            assert!(next[0] >= v[0] && next[0] <= to[0] + 1e-6);
+            v = next;
+            if !moving { break }
+            n += 1;
+            assert!(n < 60);
+        }
+        assert_eq!(v, to);
+    }
 }
