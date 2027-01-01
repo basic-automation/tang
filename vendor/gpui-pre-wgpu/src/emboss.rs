@@ -528,12 +528,12 @@ impl Gpu {
     }
 
     /// Redraw the distance fields if the shapes changed (before the main pass).
-    pub(crate) fn draw_field(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn draw_field(&mut self, encoder: &mut wgpu::CommandEncoder, prof: Option<&crate::prof::Prof>) {
         if !self.field_dirty { return }
         let Some((_, fa, fb)) = self.field.as_ref() else { return };
         let (av, bv) = (fa.create_view(&Default::default()), fb.create_view(&Default::default()));
         let att = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, depth_slice: None });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("emboss-field"), color_attachments: &[att(&av), att(&bv)], ..Default::default() });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("emboss-field"), color_attachments: &[att(&av), att(&bv)], timestamp_writes: prof.and_then(|p| p.pass("field")), ..Default::default() });
         pass.set_pipeline(&self.field_pipe);
         let Some(fbg) = self.field_bg.as_ref() else { return };
         pass.set_bind_group(0, fbg, &[]);

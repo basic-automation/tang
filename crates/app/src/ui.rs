@@ -12154,6 +12154,12 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
+        {
+            // `files/gputime`: log frame timing (tag=gpu).
+            static TIMED: std::sync::Once = std::sync::Once::new();
+            TIMED.call_once(|| gpui_wgpu::prof::set_on(actions::files_dir().join("gputime").exists()));
+            gpui_wgpu::prof::ui_start();
+        }
         // v2 materials for the shared pieces; safe mode stays flat.
         tang_ui::skin::install((self.glass_menus() && !self.safe_mode).then(|| tang_ui::skin::Sinks {
             glass: self.home_glass.clone(),

@@ -218,6 +218,8 @@ pub struct WgpuRenderer {
     frames_without_paths: u32,
     /// Tang prototype: the raised-wallpaper sheet (`crate::emboss`), made on first use.
     emboss: Option<crate::emboss::Gpu>,
+    prof: Option<crate::prof::Prof>,
+    prof_buf: Option<wgpu::Buffer>,
     surface_config: wgpu::SurfaceConfiguration,
     atlas: Arc<WgpuAtlas>,
     path_globals_offset: u64,
@@ -605,6 +607,7 @@ impl WgpuRenderer {
         Ok(Self {
             frames_without_paths: 0,
             emboss: None,
+            prof: None, prof_buf: None,
             context: gpu_context,
             compositor_gpu,
             resources: Some(resources),
@@ -1362,6 +1365,7 @@ impl WgpuRenderer {
         let Some(surface) = self.resources().surface.as_ref() else {
             return false;
         };
+        let t_acquire = std::time::Instant::now();
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -1411,6 +1415,12 @@ impl WgpuRenderer {
             }
         }
 
+        let t_record = std::time::Instant::now();
+        if crate::prof::on() && self.prof.is_none() {
+            let p = { let r = self.resources(); crate::prof::Prof::new(&r.device, &r.queue) };
+            self.prof = p;
+        }
+        if let Some(p) = self.prof.as_ref() { p.start() }
         let frame_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1468,6 +1478,10 @@ impl WgpuRenderer {
             return false;
         }
 
+        let prof_buf = self.prof_buf.take();
+        if let Some(p) = self.prof.as_ref() {
+            p.submitted(&self.resources().device, prof_buf, (t_record - t_acquire).as_secs_f64() * 1e6, t_record.elapsed().as_secs_f64() * 1e6, t_acquire);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.capture_frame(&frame.texture);
         frame.present();
@@ -1591,7 +1605,7 @@ impl WgpuRenderer {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("main_encoder"),
                 });
-        if sheet { if let Some(e) = self.emboss.as_mut() { e.draw_field(&mut encoder) } }
+        if sheet { if let Some(e) = self.emboss.as_mut() { e.draw_field(&mut encoder, self.prof.as_ref()) } }
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1606,6 +1620,7 @@ impl WgpuRenderer {
                     depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
+                timestamp_writes: self.prof.as_ref().and_then(|p| p.pass("main")),
                 ..Default::default()
             });
 
@@ -1644,7 +1659,8 @@ impl WgpuRenderer {
                                         depth_slice: None,
                                     })],
                                     depth_stencil_attachment: None,
-                                    ..Default::default()
+                                    timestamp_writes: self.prof.as_ref().and_then(|p| p.pass("main-after-copy")),
+                ..Default::default()
                                 });
                             }
                             if let Some(e) = self.emboss.as_ref() {
@@ -1692,7 +1708,8 @@ impl WgpuRenderer {
                                 depth_slice: None,
                             })],
                             depth_stencil_attachment: None,
-                            ..Default::default()
+                            timestamp_writes: self.prof.as_ref().and_then(|p| p.pass("main-after-paths")),
+                ..Default::default()
                         });
 
                         if rasterized {
@@ -1746,6 +1763,7 @@ impl WgpuRenderer {
             if sheet { if let Some(e) = self.emboss.as_ref() { e.draw_over(&mut pass) } }
         }
 
+        self.prof_buf = self.prof.as_ref().and_then(|p| p.end(&mut encoder));
         self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
@@ -1963,6 +1981,7 @@ impl WgpuRenderer {
                     depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
+                timestamp_writes: self.prof.as_ref().and_then(|p| p.pass("paths")),
                 ..Default::default()
             });
 
