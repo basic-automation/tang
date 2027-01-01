@@ -2,6 +2,12 @@
 //! `tang-android-bridge`. Android-only; empty on the desktop.
 #![cfg(target_os = "android")]
 
+/// A frame makes tens of thousands of tiny allocations, and hardened system
+/// allocators (GrapheneOS) took ~45 % of its time (10a, 2027-01-01). Only our
+/// Rust code uses this; C/C++ libraries stay on the system's.
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod a11y;
 mod persist;
 mod popup;

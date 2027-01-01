@@ -1050,6 +1050,9 @@ struct LauncherView {
     icon_arrived: HashMap<AppId, Instant>,
     /// C8: drawer grid FLIP, and the cell bounds its prepaint recorded.
     drawer_flip: tang_ui::flip::Flip<AppId>,
+    /// What the drawer's rows were laid out from last frame: same again = their
+    /// heights still hold, and rows far off screen can be spacers.
+    drawer_rows_sig: std::cell::Cell<u64>,
     /// C15: home grid cells (install / remove / move).
     home_cells: tang_ui::flip::Cells<Item>,
     /// Dock slots: same FLIP as home (push-aside preview, drops, Remove, Undo).
@@ -1447,6 +1450,7 @@ impl LauncherView {
             by_id: HashMap::new(),
             icons: HashMap::new(),
             icon_arrived: HashMap::new(),
+            drawer_rows_sig: Default::default(),
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
             drawer_glass: Default::default(),
@@ -9535,7 +9539,8 @@ impl LauncherView {
             cols.hash(&mut h);
             h.finish()
         };
-        let drawn: Vec<Option<(usize, tang_ui::flip::RowFx)>> = if self.drawer_flip.quiet(sig) {
+        let quiet = self.drawer_flip.quiet(sig);
+        let drawn: Vec<Option<(usize, tang_ui::flip::RowFx)>> = if quiet {
             slots.iter().map(|o| o.map(|i| (i, tang_ui::flip::RowFx::REST))).collect()
         } else {
             // Padding slots ride the FLIP as invisible keys, so slot maths match the layout.
@@ -9548,7 +9553,31 @@ impl LauncherView {
         };
         let accent = c(t.accent());
         let paper_c = c(if emboss_proto::on() { t.bg() } else { t.surface() });
+        // Rows more than half a screen away are one spacer of the height they
+        // had last frame (every app's tile every frame was 10 ms on the 10a,
+        // 2027-01-01). Not while cells move, nor for TalkBack, which reads them all.
+        let rows_sig = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (sig, rows.len(), labels, filtering, [vw, vh, cell_w, icon, tang_ui::font_scale()].map(f32::to_bits)).hash(&mut h);
+            h.finish()
+        };
+        let known = quiet && !self.a11y.on() && self.drawer_rows_sig.replace(rows_sig) == rows_sig;
+        if !quiet { self.drawer_rows_sig.set(0) }
+        let (view, off) = (self.drawer_scroll.bounds(), f32::from(self.drawer_scroll.offset().y));
+        let built_at = known.then_some(off);
+        let far = |ix: usize| -> Option<gpui::Pixels> {
+            let b = self.drawer_scroll.bounds_for_item(ix).filter(|_| known)?;
+            let (y, h, vh) = (f32::from(b.origin.y - view.origin.y) + off, f32::from(b.size.height), f32::from(view.size.height));
+            (y + h < -0.5 * vh || y > 1.5 * vh).then_some(b.size.height)
+        };
         for (r, chunk) in drawn.chunks(cols as usize).enumerate() {
+            // (The first two rows measure the row pitch.)
+            if let Some(h) = far(rows.len()).filter(|_| r > 1) {
+                // motion: static (an off-screen slot keeper)
+                rows.push(div().flex_none().h(h).into_any_element());
+                continue;
+            }
             let head = if filtering { None } else { first_of.get(&(r * cols as usize)).copied() };
             let mut row = div().relative().flex().flex_none().pb_5();
             if let Some(l) = head {
@@ -9620,7 +9649,9 @@ impl LauncherView {
                 }
                 row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), Some(band), cx));
             }
-            rows.push(row.into_any_element());
+            // A row whose height is known is laid out once, in its own box.
+            let h = known.then(|| self.drawer_scroll.bounds_for_item(rows.len())).flatten().map(|b| b.size.height).filter(|h| f32::from(*h) > 1.0);
+            rows.push(match h { Some(h) => boxed(row.into_any_element()).w_full().h(h).flex_none().into_any_element(), None => row.into_any_element() });
         }
         if tang_android_bridge::keytrace::ON {
             let leaving = drawn.iter().flatten().filter(|(_, f)| f.leaving).count();
@@ -9716,6 +9747,16 @@ impl LauncherView {
                             .children(rows)
                             .child(div().h(px(48.0 + bottom)).flex_none()),
                     )
+                    // A fling scrolls without rebuilding: build again before the spacers show.
+                    .child({
+                        let (scroll, this) = (self.drawer_scroll.clone(), cx.entity().downgrade());
+                        canvas(|_, _, _| {}, move |_, _, _, app| {
+                            if built_at.is_some_and(|o| (f32::from(scroll.offset().y) - o).abs() > 0.2 * f32::from(scroll.bounds().size.height)) {
+                                let this = this.clone();
+                                app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
+                            }
+                        }).absolute().size_0()
+                    })
                     // C7 (P9): the empty state crossfades with the grid.
                     .when(self.tog(140, 0, empty) > 0.0, |d| {
                         let lv = self.tog(140, 0, empty).clamp(0.0, 1.0);
@@ -12151,6 +12192,17 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
 }
 
+/// `el` laid out on its own inside a box whose size the caller sets: the box is
+/// one plain node to the layout around it, which otherwise measures the whole
+/// subtree again at every level above (most of a feed frame, 2027-01-01).
+pub(crate) fn boxed(el: AnyElement) -> gpui::Canvas<AnyElement> {
+    let mut el = div().size_full().flex().flex_col().child(el).into_any_element();
+    canvas(move |b, window, cx| {
+        el.prepaint_as_root(b.origin, b.size.map(gpui::AvailableSpace::Definite), window, cx);
+        el
+    }, |_, mut el, window, cx| el.paint(window, cx))
+}
+
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
@@ -13220,7 +13272,7 @@ impl Render for LauncherView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(el)
+                    .child(boxed(el).flex_1().min_h_0())
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         let overlay = v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
                             || v.weather_details || v.day_sheet || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();

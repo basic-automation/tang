@@ -21,6 +21,16 @@ fn on_flag() -> bool {
     })
 }
 
+/// What `files/emboss` says (None: no file), read once and again after
+/// [`set_background`]: this is asked several times a frame.
+static FLAG: std::sync::RwLock<Option<Option<std::sync::Arc<str>>>> = std::sync::RwLock::new(None);
+fn flag() -> Option<std::sync::Arc<str>> {
+    if let Some(v) = &*FLAG.read().unwrap() { return v.clone() }
+    let v: Option<std::sync::Arc<str>> = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok().map(|t| t.trim().into());
+    *FLAG.write().unwrap() = Some(v.clone());
+    v
+}
+
 /// `files/emboss` says `paper`: a procedural paper sheet in the theme's colour.
 /// The home background choices: (label, flag file contents).
 /// The paper always takes the theme's background in its light or dark mode
@@ -32,8 +42,8 @@ pub const BACKGROUNDS: [(&str, &str); 2] = [
 
 /// Which of [`BACKGROUNDS`] is on (None: the paper look is off).
 pub fn background() -> Option<usize> {
-    let t = std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).ok()?;
-    let t = t.trim();
+    let t = flag();
+    let t = t.as_deref()?;
     Some(BACKGROUNDS.iter().position(|(_, f)| f.eq_ignore_ascii_case(t)).unwrap_or(if t.starts_with("paper") { 1 } else { 0 }))
 }
 
@@ -43,17 +53,18 @@ pub fn set_background(i: usize) {
     if let Err(e) = std::fs::write(&path, BACKGROUNDS[i % BACKGROUNDS.len()].1) {
         log::warn!("background: {e}");
     }
+    *FLAG.write().unwrap() = None;
     reload();
 }
 
 pub fn paper() -> bool {
-    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim().starts_with("paper"))
+    flag().is_some_and(|t| t.starts_with("paper"))
 }
 
 
 /// `files/emboss` says `grain`: the paper grain as a film over the wallpaper.
 fn grain() -> bool {
-    std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss")).is_ok_and(|t| t.trim() == "grain")
+    flag().is_some_and(|t| &*t == "grain")
 }
 
 /// OKLab lightness of `rgb` (0..1 sRGB).

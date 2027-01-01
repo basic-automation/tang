@@ -782,7 +782,7 @@ impl LauncherView {
 
     /// Card index range to build: one screen above to about two below the viewport.
     fn feed_window(&self, tops: &[f32]) -> (usize, usize) {
-        window_range(-f32::from(self.feed.scroll.offset().y), tops)
+        window_range(-f32::from(self.feed.scroll.offset().y), f32::from(self.feed.scroll.bounds().size.height), tops)
     }
 
     /// Only cards within about two screens of the viewport may load thumbnails
@@ -1446,7 +1446,7 @@ impl LauncherView {
         let win: std::rc::Rc<std::cell::RefCell<Option<(Vec<f32>, (usize, usize))>>> = Default::default();
         let (scroll, this, win_p) = (self.feed.scroll.clone(), cx.entity().downgrade(), win.clone());
         col = col.child(canvas(|_, _, _| {}, move |_, _, _, app| {
-            if win_p.borrow().as_ref().is_some_and(|(ty, built)| window_range(-f32::from(scroll.offset().y), ty) != *built) {
+            if win_p.borrow().as_ref().is_some_and(|(ty, built)| window_range(-f32::from(scroll.offset().y), f32::from(scroll.bounds().size.height), ty) != *built) {
                 let this = this.clone();
                 app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
             }
@@ -1525,9 +1525,11 @@ impl LauncherView {
             self.feed.flip.record(k, [0.0, ty[d], 0.0, hs[d]]);
         }
         let m = rows.len();
-        let (lo, hi) = window_range(-f32::from(self.feed.scroll.offset().y), &ty);
-        self.feed.near_hi = hi;
-        self.feed_previews(lo, hi.min(self.feed.ranked.len()), cx);
+        let (lo, hi) = window_range(-f32::from(self.feed.scroll.offset().y), f32::from(self.feed.scroll.bounds().size.height), &ty);
+        // Pictures load a little further ahead than cards are built.
+        let near = (lo + 12).min(m);
+        self.feed.near_hi = near;
+        self.feed_previews(lo, near.min(self.feed.ranked.len()), cx);
         *win.borrow_mut() = Some((ty.clone(), (lo, hi)));
         if lo > 0 { col = col.child(div().flex_none().h(px(ty[lo] - GAP))) }
         for (d, (k, fx)) in rows[lo..hi].iter().enumerate() {
@@ -1542,6 +1544,7 @@ impl LauncherView {
                 CardKind::Photo | CardKind::Text => self.feed_big(t, i, &subs, cx),
                 CardKind::Thumb | CardKind::Line => self.feed_compact(t, i, &subs, cx),
             };
+            let el = super::boxed(el).w_full().h(px(card_h_at(self.feed_kind(i), tang_ui::font_scale()))).flex_none().into_any_element();
             let el = if list_a < 1.0 { div().opacity(list_a).child(el).into_any_element() } else { el };
             // A card growing into its photo form: clipped to its current height.
             let full = card_h_at(self.feed_kind(i), tang_ui::font_scale());
@@ -3516,10 +3519,12 @@ fn card_tops(hs: impl IntoIterator<Item = f32>) -> Vec<f32> {
 /// (binary search for the first card whose bottom is below `off`). `lo`
 /// never passes `hi` (a top spacer past the last card grew the extent:
 /// blank screens below).
-fn window_range(off: f32, tops: &[f32]) -> (usize, usize) {
+/// Cards past a third of a screen (`view` tall; 0 = not laid out yet) below are left out.
+fn window_range(off: f32, view: f32, tops: &[f32]) -> (usize, usize) {
     let n = tops.len().saturating_sub(1);
     let first = tops[1..].partition_point(|y| y - GAP <= off);
-    let hi = (first + 10).min(n);
+    let mut hi = (first + 10).min(n);
+    if view > 0.0 { hi = hi.min(tops[..n].partition_point(|y| *y < off + view * 1.33)).max((first + 1).min(n)); }
     (first.saturating_sub(2).min(hi.saturating_sub(10)), hi)
 }
 
@@ -3704,13 +3709,13 @@ mod rem_tests {
         for n in [0usize, 1, 5, 30] {
             let tops = card_tops((0..n).map(|i| if i % 3 == 0 { 286.0 } else { 120.0 }));
             for off in [0.0, 500.0, 5_000.0, 50_000.0] {
-                let (lo, hi) = window_range(off, &tops);
+                let (lo, hi) = window_range(off, 0.0, &tops);
                 assert!(lo <= hi && hi <= n, "n={n} off={off} → {lo}..{hi}");
             }
         }
         // Scrolled far past the end: the last cards are still built.
         let tops = card_tops([120.0; 30]);
-        assert_eq!(window_range(50_000.0, &tops), (20, 30));
+        assert_eq!(window_range(50_000.0, 0.0, &tops), (20, 30));
     }
 
     #[test]
@@ -3725,20 +3730,20 @@ mod rem_tests {
         // Photo, text, photo, then many text cards.
         let hs = [286.0, 110.0, 286.0].into_iter().chain(std::iter::repeat(110.0).take(40));
         let tops = card_tops(hs);
-        assert_eq!(window_range(0.0, &tops), (0, 10));
+        assert_eq!(window_range(0.0, 0.0, &tops), (0, 10));
         // Inside card 2 (top = 410): first visible is 2, so build from 0.
-        assert_eq!(window_range(tops[2] + 5.0, &tops).0, 0);
+        assert_eq!(window_range(tops[2] + 5.0, 0.0, &tops).0, 0);
         // At card 20's top exactly, card 19's bottom is above: first = 20.
-        let (lo, hi) = window_range(tops[20], &tops);
+        let (lo, hi) = window_range(tops[20], 0.0, &tops);
         assert_eq!((lo, hi), (18, 30));
         // One dp into the gap after card 19 still counts card 19 as gone.
-        assert_eq!(window_range(tops[20] - GAP + 0.5, &tops), (18, 30));
+        assert_eq!(window_range(tops[20] - GAP + 0.5, 0.0, &tops), (18, 30));
         // Matches a linear scan for every offset.
         for o in (0..8000).step_by(37) {
             let off = o as f32;
             let first = (0..43).find(|&i| tops[i + 1] - GAP > off).unwrap_or(43);
             let hi = (first + 10).min(43);
-            assert_eq!(window_range(off, &tops), (first.saturating_sub(2).min(hi.saturating_sub(10)), hi), "off={off}");
+            assert_eq!(window_range(off, 0.0, &tops), (first.saturating_sub(2).min(hi.saturating_sub(10)), hi), "off={off}");
         }
     }
 
