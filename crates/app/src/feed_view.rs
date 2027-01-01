@@ -73,6 +73,36 @@ const PULL_TRIGGER: f32 = 72.0;
 const LOAD_LIMIT: usize = 2000;
 
 /// Local hour 0–23: the only clock a feed script sees.
+struct RankIn { subs: Arc<Vec<Subscription>>, cur: Option<(String, String)>, prefs: Prefs, tag: Option<String> }
+
+impl PartialEq for RankIn {
+    fn eq(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.subs, &o.subs) && self.cur == o.cur && self.tag == o.tag && self.prefs == o.prefs
+    }
+}
+
+struct RankOut { ranked: Vec<Ranked>, digest: Option<(i64, Vec<rank::DigestGroup>)>, fallback: Option<String> }
+
+/// The list in its order. Read (opened) articles leave the feed for History; the
+/// one being read stays until the reader closes (user, 2026-11-30).
+fn rank_list(entries: &[Entry], i: &RankIn) -> RankOut {
+    let shown: Vec<Entry> = entries.iter().filter(|e| !e.opened || i.cur.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key)).cloned().collect();
+    let p = &i.prefs;
+    let ctx = Ctx { now: now_s(), subs: &i.subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: i.tag.as_deref() };
+    if let Algorithm::Script(n) = &p.algorithm {
+        let (ranked, fallback) = match Script::compile(p.scripts.get(n).map_or("", |s| s.as_str()), local_hour()) {
+            Ok(sc) => { let r = sc.rank(&shown, &ctx); (r.ranked, r.fallback.map(|e| e.to_string())) }
+            Err(e) => (match rank::rank(&shown, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
+        };
+        return RankOut { ranked, digest: None, fallback };
+    }
+    let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
+    match rank::rank(&shown, &p.algorithm, &ctx, rules.as_ref()) {
+        Output::List(ranked) => RankOut { ranked, digest: None, fallback: None },
+        Output::Digest { slot_start, groups } => RankOut { ranked: vec![], digest: Some((slot_start, groups)), fallback: None },
+    }
+}
+
 fn local_hour() -> i64 { super::rec_view::now_local().rem_euclid(86_400) / 3600 }
 
 fn now_s() -> i64 {
@@ -572,19 +602,28 @@ impl LauncherView {
         let Some(eng) = self.feed.eng.clone() else { return };
         self.feed.gen += 1;
         let gen = self.feed.gen;
+        // Ranked there too: the whole library takes tens of ms, a visible hitch mid-scroll.
+        let how = self.feed_rank_in();
         let task = cx.background_executor().spawn(async move {
-            let e = eng.lock().unwrap();
-            (e.store.all(LOAD_LIMIT).unwrap_or_default(), e.last_refreshed().ok().flatten())
+            let (entries, last) = {
+                let e = eng.lock().unwrap();
+                (e.store.all(LOAD_LIMIT).unwrap_or_default(), e.last_refreshed().ok().flatten())
+            };
+            let out = rank_list(&entries, &how);
+            (entries, last, out, how)
         });
         cx.spawn(async move |this, cx| {
-            let (entries, last) = task.await;
+            let (entries, last, out, how) = task.await;
             let _ = this.update(cx, |v, cx| {
                 if v.feed.gen != gen {
                     return;
                 }
-                v.feed.entries = entries;
+                let old = (std::mem::replace(&mut v.feed.entries, entries), std::mem::take(&mut v.feed.ranked));
+                // Freeing thousands of articles takes a while as well.
+                cx.background_executor().spawn(async move { drop(old) }).detach();
                 v.feed.last_refreshed = last;
-                v.feed_rerank();
+                // Something it depends on changed meanwhile (a sort, a tag, an opened article): rank again.
+                if v.feed_rank_in() == how { v.feed_show_ranked(out) } else { v.feed_rerank() }
                 if std::mem::take(&mut v.feed.refresh_after_reload) {
                     v.feed_refresh(true, cx);
                 }
@@ -612,29 +651,25 @@ impl LauncherView {
         c.as_ref().unwrap().1.clone()
     }
 
+    /// What the order of the list depends on, besides the articles.
+    fn feed_rank_in(&self) -> RankIn {
+        RankIn {
+            subs: self.feed_subs(),
+            cur: self.feed.article.as_ref().map(|a| (a.0.item.feed_url.clone(), a.0.item.key.clone())),
+            prefs: self.feed.prefs.clone(),
+            tag: self.feed.tag.clone(),
+        }
+    }
+
     fn feed_rerank(&mut self) {
-        let subs = self.feed_subs();
-        // Read (opened) articles leave the feed for History; the one being
-        // read stays until the reader closes (user, 2026-11-30).
-        let cur = self.feed.article.as_ref().map(|a| (a.0.item.feed_url.clone(), a.0.item.key.clone()));
-        let shown: Vec<Entry> = self.feed.entries.iter().filter(|e| !e.opened || cur.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key)).cloned().collect();
-        let p = &self.feed.prefs;
-        let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: self.feed.tag.as_deref() };
-        self.feed.script_fallback = None;
-        if let Algorithm::Script(n) = &p.algorithm {
-            let run = match Script::compile(p.scripts.get(n).map_or("", |s| s.as_str()), local_hour()) {
-                Ok(sc) => { let r = sc.rank(&shown, &ctx); (r.ranked, r.fallback.map(|e| e.to_string())) }
-                Err(e) => (match rank::rank(&shown, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
-            };
-            self.feed.ranked = run.0; self.feed.digest = None; self.feed.script_fallback = run.1;
-            self.feed_smart_filter();
-            return;
-        }
-        let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
-        match rank::rank(&shown, &p.algorithm, &ctx, rules.as_ref()) {
-            Output::List(v) => { self.feed.ranked = v; self.feed.digest = None; self.feed_smart_filter() }
-            Output::Digest { slot_start, groups } => { self.feed.ranked = vec![]; self.feed.digest = Some((slot_start, groups)) }
-        }
+        let out = rank_list(&self.feed.entries, &self.feed_rank_in());
+        self.feed_show_ranked(out);
+    }
+
+    fn feed_show_ranked(&mut self, out: RankOut) {
+        let list = out.digest.is_none();
+        self.feed.ranked = out.ranked; self.feed.digest = out.digest; self.feed.script_fallback = out.fallback;
+        if list { self.feed_smart_filter() }
     }
 
     /// `open_page`: only feeds older than 15 min (the page-open rule); else all due.
