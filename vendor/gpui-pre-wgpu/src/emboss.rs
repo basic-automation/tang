@@ -158,10 +158,15 @@ pub struct Topo {
 }
 static TOPO: Mutex<([Option<Topo>; 2], [f32; 2])> = Mutex::new(([None, None], [0.0, 0.0]));
 /// The reliefs under the sheet this frame (two: one fades into the next), shown
-/// between `clip` (left, right, device px). Set while painting; cleared by `clear_topo`.
+/// between `clip` (left, right, device px), where the paper is solid: no wallpaper
+/// peeks through the map. Set while painting; cleared by `clear_topo`.
 pub fn set_topo(t: [Option<Topo>; 2], clip: [f32; 2]) { *TOPO.lock().unwrap() = (t, clip) }
 /// A new frame starts with a flat sheet; whoever shows a relief paints it again.
-pub fn clear_topo() { for t in TOPO.lock().unwrap().0.iter_mut().flatten() { t.alpha = 0.0 } }
+pub fn clear_topo() {
+    let mut g = TOPO.lock().unwrap();
+    for t in g.0.iter_mut().flatten() { t.alpha = 0.0 }
+    g.1 = [0.0, 0.0];
+}
 
 /// Home-page pan of the wallpaper (Android's wallpaper x offset, 0..1):
 /// Tang's own copy scrolls like the system wallpaper under it.

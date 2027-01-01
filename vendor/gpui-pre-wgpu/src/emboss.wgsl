@@ -437,6 +437,11 @@ fn photo_at(p: vec2<f32>) -> vec3<f32> {
     let uv = (p - off) / (u.tex * sc);
     return textureSampleLevel(wall, smp, uv, 0.0).rgb;
 }
+// 1 on the radar map's page, 0 off it (soft just outside its edges, mid-swipe).
+fn on_map(p: vec2<f32>) -> f32 {
+    if (u.topo_k.y <= u.topo_k.x || p.y > u.clip.x) { return 0.0; }
+    return 1.0 - smoothstep(0.0, u.shadow * 3.0, max(u.topo_k.x - p.x, p.x - u.topo_k.y));
+}
 // The paper's light at p (tooth lift, how much wallpaper peeks through):
 // smooth across a few px, so the glass computes it once for all its taps.
 fn wall_k(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, rate(key_d(p), 1.0)); }
@@ -454,7 +459,8 @@ fn wall_k_raised(p: vec2<f32>, raised: f32) -> vec2<f32> {
     let cup = mix(1.0, 0.25, raised);   // fading up the slope
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
-    return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet);   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
+    // The map is printed on solid paper: none shows there.
+    return vec2(lift, (0.05 + 0.25 * g * g) * cup * sheet * (1.0 - on_map(p)));   // flat paper (level 0) ≥ 3%; a cup (level 1) a quarter of that
 }
 fn wall_with(p: vec2<f32>, k: vec2<f32>) -> vec3<f32> {
     if (u.paper.a > 0.5 && u.paper.a < 1.5) {
