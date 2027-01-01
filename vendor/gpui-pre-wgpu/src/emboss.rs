@@ -237,6 +237,8 @@ pub(crate) struct Gpu {
     field_dirty: bool,
     /// The floating glass's reach this frame: one rect per group of near pieces.
     pub(crate) float_rects: Vec<Rect>,
+    glass_rects: Vec<Rect>,
+    shade_rects: Vec<Rect>,
     field_pipe: wgpu::RenderPipeline,
     field_layout: wgpu::BindGroupLayout,
     field_bg: Option<wgpu::BindGroup>,
@@ -278,6 +280,11 @@ fn around(holes: &[Rect], vp: (u32, u32)) -> Vec<Rect> {
         if x < vp.0 { out.push((x, b[0], vp.0 - x, b[1] - b[0])); }
     }
     out
+}
+fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.0.max(b.0), a.1.max(b.1));
+    let (x1, y1) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
 }
 fn grow(r: [f32; 4], m: f32) -> [f32; 4] { [r[0] - m, r[1] - m, r[2] + m, r[3] + m] }
 fn touch(a: [f32; 4], b: [f32; 4]) -> bool { a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3] }
@@ -449,7 +456,7 @@ impl Gpu {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
         Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None,
-            field: None, field_key: Vec::new(), field_dirty: true, float_rects: Vec::new(), bins, tiles: 0, gloss_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
+            field: None, field_key: Vec::new(), field_dirty: true, float_rects: Vec::new(), glass_rects: Vec::new(), shade_rects: Vec::new(), bins, tiles: 0, gloss_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -595,16 +602,31 @@ impl Gpu {
             }
         }
         if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
-        // The floating glass, with room for its shadow and for what its lens reads:
-        // pieces that come near each other share a rect.
-        let mut rects: Vec<[f32; 4]> = Vec::new();
-        for (sh, _) in &sorted[runs[3] as usize..] {
-            let b = grow(bounds(sh), l.shadow * 8.0);   // 64 dp
-            let mut b = [b[0].floor(), b[1].floor(), b[2].ceil(), b[3].ceil()];
-            while let Some(i) = rects.iter().position(|q| touch(*q, b)) { b = join(b, rects.swap_remove(i)); }
-            rects.push(b);
+        // The floating glass: pieces that come near each other share a rect.
+        let glass = &sorted[runs[3] as usize..];
+        let group = |m: f32| {
+            let mut rects: Vec<[f32; 4]> = Vec::new();
+            for (sh, _) in glass {
+                let b = grow(bounds(sh), m * l.shadow / 8.0);
+                let mut b = [b[0].floor(), b[1].floor(), b[2].ceil(), b[3].ceil()];
+                while let Some(i) = rects.iter().position(|q| touch(*q, b)) { b = join(b, rects.swap_remove(i)); }
+                rects.push(b);
+            }
+            rects.into_iter().map(|q| clip_rect(q, viewport)).filter(|q| q.2 > 0 && q.3 > 0).collect::<Vec<Rect>>()
+        };
+        // What its lens reads, and the glass itself (fused pieces bulge a few dp).
+        self.float_rects = group(64.0);
+        self.glass_rects = group(8.0);
+        // Its shadow (gone 40 dp out), less the inside of each pane, where there is none.
+        let mut holes: Vec<Rect> = Vec::new();
+        for (sh, _) in glass.iter().filter(|(s, _)| s.finish == Finish::Float) {
+            let [x0, y0, x1, y1] = grow(sh.rect, -(sh.radius + 2.0));
+            if x1 - x0 < 8.0 || y1 - y0 < 8.0 { continue }
+            let h = clip_rect([x0.ceil(), y0.ceil(), x1.floor(), y1.floor()], viewport);
+            if h.2 > 0 && h.3 > 0 && !holes.iter().any(|q| overlap(*q, h).is_some()) { holes.push(h); }
         }
-        self.float_rects = rects.into_iter().map(|q| clip_rect(q, viewport)).filter(|q| q.2 > 0 && q.3 > 0).collect();
+        let open = around(&holes, viewport);
+        self.shade_rects = group(40.0).iter().flat_map(|q| open.iter().filter_map(|o| overlap(*q, *o))).collect();
         let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
         let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
         let word_box = (wr[2] >= 1.0).then(|| [wr[0], wr[1], wr[0] + wr[2], wr[1] + wr[3]]);
@@ -715,12 +737,12 @@ impl Gpu {
         let (Some((_, _, bg)), Some((_, _, sbg))) = (self.tex.as_ref(), self.snap.as_ref()) else { return };
         pass.set_bind_group(0, bg, &[]);
         pass.set_bind_group(1, sbg, &[]);
-        for &(x, y, w, h) in &self.float_rects {
-            pass.set_scissor_rect(x, y, w, h);
-            pass.set_pipeline(&self.float_shadow);
-            pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.float);
-            pass.draw(0..3, 0..1);
+        for (pipe, rects) in [(&self.float_shadow, &self.shade_rects), (&self.float, &self.glass_rects)] {
+            pass.set_pipeline(pipe);
+            for &(x, y, w, h) in rects {
+                pass.set_scissor_rect(x, y, w, h);
+                pass.draw(0..3, 0..1);
+            }
         }
     }
 
@@ -735,7 +757,7 @@ impl Gpu {
             pass.draw(0..3, 0..1);
         }
         let [plain, near] = if self.opaque { &self.lustre_opaque } else { &self.lustre };
-        for (pipe, rects) in [(near, &self.float_rects), (plain, &around(&self.float_rects, viewport))] {
+        for (pipe, rects) in [(near, &self.glass_rects), (plain, &around(&self.glass_rects, viewport))] {
             pass.set_pipeline(pipe);
             for &(x, y, w, h) in rects {
                 pass.set_scissor_rect(x, y, w, h);
