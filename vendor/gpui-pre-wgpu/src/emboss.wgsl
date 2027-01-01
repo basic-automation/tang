@@ -729,6 +729,9 @@ fn snap_at(p: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(snap, smp, clamp(p, vec2(0.5), u.viewport - 0.5) / u.viewport, 0.0).rgb;
 }
 
+// The kept copy of everything under the glass, as it was (alpha: the UI's coverage).
+@fragment fn fs_back(v: VO) -> @location(0) vec4<f32> { return textureLoad(snap, vec2<i32>(v.pos.xy), 0); }
+
 // The palette's arcs (smooth-merged) and the glass cards (finish 8).
 fn float_d(p: vec2<f32>) -> f32 {
     var blob = 1e9;

@@ -1474,6 +1474,7 @@ impl WgpuRenderer {
 
         if let Err(error) = self.record_frame(scene, &frame_view, &frame.texture) {
             log::error!("{error:#}");
+            if let Some(e) = self.emboss.as_mut() { e.back_lost() }
             self.resources().queue.submit(std::iter::empty());
             return false;
         }
@@ -1599,6 +1600,31 @@ impl WgpuRenderer {
             let e = self.emboss.as_mut().unwrap();
             e.snap_target(&dev, format, viewport);
         }
+        // Under an open menu or sheet nothing changes from frame to frame: the copy
+        // its glass reads is kept, and drawn in place of all of it.
+        let keep = match mark {
+            Some(m) => {
+                let ord = scene.quads[m].order;
+                let mut ui: Vec<u8> = Vec::new();
+                macro_rules! below { ($v:expr) => {{
+                    let n = $v.partition_point(|q| q.order < ord);
+                    ui.extend_from_slice(&(n as u32).to_ne_bytes());
+                    ui.extend_from_slice(unsafe { Self::instance_bytes(&$v[..n]) });
+                }}; }
+                // The marker's own all but clear fill moves and fades with the menu: not a change.
+                for q in scene.quads[..scene.quads.partition_point(|q| q.order < ord)].iter().filter(|q| !q.background.as_solid().is_some_and(|c| c.a < 0.005 && c.a > 0.0)) {
+                    ui.extend_from_slice(unsafe { Self::instance_bytes(std::slice::from_ref(q)) });
+                }
+                below!(scene.shadows); below!(scene.underlines);
+                below!(scene.monochrome_sprites); below!(scene.subpixel_sprites); below!(scene.polychrome_sprites);
+                // Paths have no plain bytes to compare: draw those afresh.
+                let plain = !scene.paths.iter().any(|p| p.order < ord) && !tall_mark.is_some_and(|t| t > m);
+                let e = self.emboss.as_mut().unwrap();
+                if plain { e.back_kept(&ui) } else { e.back_lost(); crate::emboss::Keep::Lens }
+            }
+            None => { if let Some(e) = self.emboss.as_mut() { e.back_lost() } crate::emboss::Keep::Lens }
+        };
+        let kept = keep == crate::emboss::Keep::Kept;
         let mut encoder =
             self.resources()
                 .device
@@ -1624,8 +1650,13 @@ impl WgpuRenderer {
                 ..Default::default()
             });
 
-            if sheet { if let Some(e) = self.emboss.as_ref() { e.draw(&mut pass) } }
+            if sheet { if let Some(e) = self.emboss.as_ref() { if kept { e.draw_back(&mut pass) } else { e.draw(&mut pass) } } }
+            // Everything up to the glass's marker is in the kept copy.
+            let mut skip = kept;
             for batch in scene.batches() {
+                if skip {
+                    match &batch { PrimitiveBatch::Quads(r) if mark.is_some_and(|m| r.contains(&m)) => skip = false, _ => continue }
+                }
                 match batch {
                     // Tang: marker quads, in paint order (one batch can hold several).
                     PrimitiveBatch::Quads(range) if sheet && [paper_mark, edge_mark, tall_mark, mark].iter().flatten().any(|m| range.contains(m)) => {
@@ -1634,17 +1665,18 @@ impl WgpuRenderer {
                         let mut from = range.start;
                         for (m, kind) in marks {
                             let Some(m) = m.filter(|m| range.contains(m)) else { continue };
-                            self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass);
+                            if kept && mark.is_some_and(|g| m < g) { continue }
+                            if !(kept && kind == 2) { self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass); }
                             from = m + 1;
                             // The area it paints (the float glass: its cards and their shadow).
                             let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
                             if w == 0 || h == 0 { continue; }
-                            if kind == 1 || kind == 2 {
+                            if kind == 1 || (kind == 2 && !kept) {
                                 // Copy what's drawn so far, to read it back bent.
                                 drop(pass);
                                 if let Some(dst) = self.emboss.as_ref().and_then(|e| e.snap_tex()) {
                                     let all = [(x, y, w, h)];
-                                    let rects = if kind == 2 { &self.emboss.as_ref().unwrap().float_rects[..] } else { &all[..] };
+                                    let rects = if kind == 2 && keep == crate::emboss::Keep::Lens { &self.emboss.as_ref().unwrap().float_rects[..] } else { &all[..] };
                                     for &(x, y, width, height) in rects {
                                         let origin = wgpu::Origin3d { x, y, z: 0 };
                                         encoder.copy_texture_to_texture(

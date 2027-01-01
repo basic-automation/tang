@@ -253,7 +253,18 @@ pub(crate) struct Gpu {
     edge: wgpu::RenderPipeline,
     snap_layout: wgpu::BindGroupLayout,
     snap: Option<((u32, u32), wgpu::Texture, wgpu::BindGroup)>,
+    back: wgpu::RenderPipeline,
+    /// What the sheet under the UI is drawn from this frame, but for the light.
+    base_key: Vec<u32>,
+    base_up: [f32; 3],
+    /// What the whole-frame copy in `snap` was made from, and its light.
+    kept: Option<(Vec<u8>, [f32; 3])>,
+    last: Vec<u8>,
 }
+
+/// What to do about the frame copy under the floating glass.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Keep { Kept, Whole, Lens }
 
 /// x, y, w, h in px, inside the viewport.
 pub(crate) type Rect = (u32, u32, u32, u32);
@@ -414,6 +425,7 @@ impl Gpu {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         });
+        let back = mk2("emboss-back", "fs_back", None, wgpu::ColorWrites::ALL);
         let float = mk2("emboss-float", "fs_float", over, wgpu::ColorWrites::ALL);
         let tall_p = Some(wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
@@ -455,7 +467,7 @@ impl Gpu {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
-        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None,
+        Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None, back, base_key: Vec::new(), base_up: [0.0; 3], kept: None, last: Vec::new(),
             field: None, field_key: Vec::new(), field_dirty: true, float_rects: Vec::new(), glass_rects: Vec::new(), shade_rects: Vec::new(), bins, tiles: 0, gloss_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
     }
 
@@ -663,6 +675,13 @@ impl Gpu {
             ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab,
             tw[0], tw[1], reach, TILE as f32, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
+        // Left out: the floating glass's own numbers (shape counts, its rows) and the light.
+        self.base_key.clear();
+        self.base_key.extend(u.iter().enumerate().filter(|(i, _)| !matches!(i, 4 | 28 | 29 | 31 | 42 | 43 | 68..=70 | 72..=83)).map(|(_, v)| v.to_bits()));
+        self.base_key.extend(&runs[..2]);
+        self.base_key.extend([*g0, wg, topo.0[0].as_ref().map_or(0, |t| Arc::as_ptr(&t.data) as usize as u64), topo.0[1].as_ref().map_or(0, |t| Arc::as_ptr(&t.data) as usize as u64)].iter().flat_map(|v| [*v as u32, (*v >> 32) as u32]));
+        self.base_key.extend(data[..runs[1] as usize * 12].iter().map(|v| v.to_bits()));
+        self.base_up = l.up;
         true
     }
 
@@ -726,8 +745,39 @@ impl Gpu {
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
             });
             self.snap = Some((size, tex, bg));
+            self.kept = None;
         }
         &self.snap.as_ref().unwrap().1
+    }
+
+    /// Is the whole-frame copy still what lies under the glass? `ui` is the UI below it.
+    /// A light turned by less than 0.75° counts as the same: nobody sees that step
+    /// through a menu, and a held phone is never quite still.
+    pub(crate) fn back_kept(&mut self, ui: &[u8]) -> Keep {
+        let mut now: Vec<u8> = self.base_key.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        now.extend_from_slice(ui);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let up = self.base_up;
+        let lit = |k: [f32; 3]| dot(k, up) >= 0.999_914 * (dot(k, k) * dot(up, up)).sqrt();
+        if self.kept.as_ref().is_some_and(|(k, u)| lit(*u) && *k == now) { self.last = now; return Keep::Kept }
+        // Just opened, or settled again: worth a whole copy. While it keeps
+        // changing (a drag) only what the lens reads is copied.
+        let fresh = self.last.is_empty() || self.last == now;
+        self.last.clone_from(&now);
+        self.kept = fresh.then_some((now, up));
+        if fresh { Keep::Whole } else { Keep::Lens }
+    }
+
+    /// The copy in `snap` is no longer (only) what lies under the glass.
+    pub(crate) fn back_lost(&mut self) { self.kept = None; self.last.clear() }
+
+    /// The kept copy, in place of everything under the glass.
+    pub(crate) fn draw_back(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let (Some((_, _, bg)), Some((_, _, sbg))) = (self.tex.as_ref(), self.snap.as_ref()) else { return };
+        pass.set_bind_group(0, bg, &[]);
+        pass.set_bind_group(1, sbg, &[]);
+        pass.set_pipeline(&self.back);
+        pass.draw(0..3, 0..1);
     }
 
     pub(crate) fn snap_tex(&self) -> Option<&wgpu::Texture> { self.snap.as_ref().map(|s| &s.1) }
