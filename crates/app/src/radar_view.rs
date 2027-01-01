@@ -522,7 +522,7 @@ impl LauncherView {
             // the online layers are simply missing and the rest still draws.
             // v2: the terrain is the paper's own relief instead of a printed shade.
             let relief = if paper { terrain.relief(&http, v.z, v.ox, v.oy, CW, CH) } else { None };
-            let mut c = (!paper).then(|| terrain.render(&http, v.z, v.ox, v.oy, CW, CH, ink, 120)).flatten().unwrap_or_else(|| vec![0u8; CW * CH * 4]);
+            let mut c = (!paper).then(|| terrain.render(&http, v.z, v.ox, v.oy, CW, CH, ink, 120)).flatten().unwrap_or_else(|| vec![0u8; CW * CH * 4]); // motion: static (pixels, not an element)
             let roads = streets.render(&http, v.z, v.ox, v.oy, CW, CH, &tang_radar::streets::Style { ink, water: Some([water[0], water[1], water[2], 140]) }, &mut c);
             basemap::over(&mut c, &basemap::render(v.z, v.ox, v.oy, CW, CH, &st));
             log::info!("radar: base map z{} in {} ms (roads {roads}{})", v.z, t0.elapsed().as_millis(), if shown { "" } else { ", ahead" });
