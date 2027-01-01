@@ -1053,6 +1053,9 @@ struct LauncherView {
     /// What the drawer's rows were laid out from last frame: same again = their
     /// heights still hold, and rows far off screen can be spacers.
     drawer_rows_sig: std::cell::Cell<u64>,
+    /// How tall the drawer's rows are (the recent apps, a plain row, one under a
+    /// letter; NaN: not seen yet), and a hash of what that depends on.
+    drawer_rows_h: std::cell::Cell<(u64, [f32; 3])>,
     /// C15: home grid cells (install / remove / move).
     home_cells: tang_ui::flip::Cells<Item>,
     /// Dock slots: same FLIP as home (push-aside preview, drops, Remove, Undo).
@@ -1451,6 +1454,7 @@ impl LauncherView {
             icons: HashMap::new(),
             icon_arrived: HashMap::new(),
             drawer_rows_sig: Default::default(),
+            drawer_rows_h: std::cell::Cell::new((0, [f32::NAN; 3])),
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
             drawer_glass: Default::default(),
@@ -9565,15 +9569,60 @@ impl LauncherView {
         let known = quiet && !self.a11y.on() && self.drawer_rows_sig.replace(rows_sig) == rows_sig;
         if !quiet { self.drawer_rows_sig.set(0) }
         let (view, off) = (self.drawer_scroll.bounds(), f32::from(self.drawer_scroll.offset().y));
-        let built_at = known.then_some(off);
+        let n_top = rows.len();
+        let heads = |r: usize| !filtering && first_of.contains_key(&(r * cols as usize));
+        // Every row's height follows from its kind, so once each kind was measured
+        // the rows out of sight are spacers from the first frame, and while cells
+        // move (each opening after a search built every app, every frame).
+        let hs = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (labels, cols, [vw, cell_w, icon, tang_ui::font_scale()].map(f32::to_bits)).hash(&mut h);
+            let key = h.finish();
+            let (k, mut hs) = self.drawer_rows_h.get();
+            if k != key { hs = [f32::NAN; 3] }
+            let n = drawn.len().div_ceil(cols as usize);
+            if known && ((n_top > 0 && hs[0].is_nan()) || (0..n).any(|r| hs[1 + heads(r) as usize].is_nan())) {
+                let mut seen = [f32::NAN; 3];
+                let mut even = true;
+                for ix in 0..n_top + n {
+                    let kind = if ix < n_top { 0 } else { 1 + heads(ix - n_top) as usize };
+                    let Some(h) = self.drawer_scroll.bounds_for_item(ix).map(|b| f32::from(b.size.height)) else { even = false; break };
+                    if seen[kind].is_nan() { seen[kind] = h } else if (seen[kind] - h).abs() > 0.6 { even = false; break }
+                }
+                if even { for i in 0..3 { if !seen[i].is_nan() { hs[i] = seen[i] } } }
+            }
+            self.drawer_rows_h.set((key, hs));
+            (!self.a11y.on() && n_top <= 1 && (n_top == 0 || !hs[0].is_nan()) && (0..n).all(|r| !hs[1 + heads(r) as usize].is_nan())).then_some(hs)
+        };
+        // What can be seen, in the list's own coordinates. At rest with room to
+        // scroll in before the next build; a sliding sheet is built every frame.
+        let (see_from, see_to) = {
+            let pos = self.drawer.pos.clamp(0.0, 1.05);
+            let list_top = (vh * (1.0 - pos)).max(-24.0) + top + SEARCH_MT + SEARCH_H + 8.0;
+            let room = if pos > 0.99 { 0.35 } else { 0.05 } * vh;
+            (-off - room, vh - list_top - off + room)
+        };
+        let built_at = (known || hs.is_some()).then_some(off);
+        let mut next_y = if n_top > 0 { hs.map_or(0.0, |h| h[0]) } else { 0.0 };
         let far = |ix: usize| -> Option<gpui::Pixels> {
             let b = self.drawer_scroll.bounds_for_item(ix).filter(|_| known)?;
             let (y, h, vh) = (f32::from(b.origin.y - view.origin.y) + off, f32::from(b.size.height), f32::from(view.size.height));
             (y + h < -0.5 * vh || y > 1.5 * vh).then_some(b.size.height)
         };
         for (r, chunk) in drawn.chunks(cols as usize).enumerate() {
+            let learnt = hs.map(|h| h[1 + heads(r) as usize]);
+            let y = next_y;
+            next_y += learnt.unwrap_or(0.0);
             // (The first two rows measure the row pitch.)
-            if let Some(h) = far(rows.len()).filter(|_| r > 1) {
+            let hidden = match learnt {
+                Some(h) => {
+                    let (lo, hi) = chunk.iter().flatten().fold((0.0f32, 0.0f32), |(a, b), (_, fx)| (a.min(fx.dy), b.max(fx.dy)));
+                    (y + h + hi < see_from || y + lo > see_to).then_some(px(h))
+                }
+                None => far(rows.len()),
+            };
+            if let Some(h) = hidden.filter(|_| r > 1) {
                 // motion: static (an off-screen slot keeper)
                 rows.push(div().flex_none().h(h).into_any_element());
                 continue;
@@ -9650,7 +9699,7 @@ impl LauncherView {
                 row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), Some(band), cx));
             }
             // A row whose height is known is laid out once, in its own box.
-            let h = known.then(|| self.drawer_scroll.bounds_for_item(rows.len())).flatten().map(|b| b.size.height).filter(|h| f32::from(*h) > 1.0);
+            let h = learnt.map(px).or_else(|| known.then(|| self.drawer_scroll.bounds_for_item(rows.len())).flatten().map(|b| b.size.height)).filter(|h| f32::from(*h) > 1.0);
             rows.push(match h { Some(h) => boxed(row.into_any_element()).w_full().h(h).flex_none().into_any_element(), None => row.into_any_element() });
         }
         if tang_android_bridge::keytrace::ON {
@@ -12203,6 +12252,132 @@ pub(crate) fn boxed(el: AnyElement) -> gpui::Canvas<AnyElement> {
     }, |_, mut el, window, cx| el.paint(window, cx))
 }
 
+impl LauncherView {
+    /// Hand the renderer the raised paper and the glass of the frame just painted.
+    /// At the end of the paint, so the shapes sit where the text and icons on them
+    /// do: done before it, they trailed a moving sheet or list by one frame.
+    fn sync_paper(&mut self, window: &mut Window) {
+        if !emboss_proto::on() { return }
+        // The tiles this paint recorded (the next render takes them for everything else).
+        self.icon_anchor = self.icon_bounds.borrow().clone();
+        self.icon_clip_anchor = self.icon_clip.borrow().clone();
+        self.drawer_anchor_from = self.drawer_tiles_from.get();
+        if emboss_proto::on() {
+            // Only while home itself is the screen showing: a sheet, menu, drawer
+            // or folder over it hides the tiles, so the sheet's shapes go too.
+            let glass = self.glass_menus();
+            // Something floats over home: its glass goes over the bumps, which stay as they were.
+            let floats = glass && (self.menu.is_some() || self.fx.folder_menu.mounted() || self.fx.shape_picker.mounted() || self.fx.home_menu.mounted() || self.fx.widget_menu.mounted()
+                || self.fx.lowdown_menu.mounted() || self.fx.day_sheet.mounted() || self.fx.weather_details.mounted() || self.fx.weather_sheet.mounted() || self.fx.calendars.mounted()
+                || self.fx.icon_picker.mounted() || self.fx.pin.mounted() || self.fx.folder_remove.mounted() || self.fx.config_import.mounted() || self.preview.is_some() || self.fx.widget_edit.mounted());
+            let covered = self.page_over()
+                || (!glass && (self.shape_picker || self.menu.is_some() || self.folder_menu.is_some() || self.preview.is_some()))
+                || (!glass && self.widget_edit.is_some())
+                // Menus over home: the keys' gloss is drawn over the UI and would shine through
+                // opaque cards. Glass menus are drawn by the renderer over the bumps instead.
+                || ((self.home_menu.is_some() || self.lowdown_menu.is_some()) && !self.glass_menus())
+                || self.drawer_open();
+            // The recordings screen over home raises its own paper (and clears home's).
+            let rec_over = self.page_over() && glass;
+            // An open folder sits on top: home keeps its raised tiles (the ones
+            // from just before it opened; a11y then lists the folder's apps).
+            let (mut u, mut o) = if covered {
+                (Vec::new(), Vec::new())
+            } else if self.folder_open.is_some() || floats {
+                self.home_tiles_cache.borrow().clone()
+            } else {
+                let t = self.a11y_tiles();
+                *self.home_tiles_cache.borrow_mut() = t.clone();
+                t
+            };
+            if let Some([x, y, w, h]) = self.cmd_rect.get().filter(|_| (!covered && !self.special_page_shown()) || (self.drawer_open() && !self.settings_open)) {
+                use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
+                o.retain(|n| !n.text.starts_with("Command bar"));
+                o.push(tang_core::a11y::Node { key: "cmd".into(), rect: [x - RL, y - RA, w + RL + RR, h + RA + RB], role: tang_core::a11y::Role::EditText, text: "Command bar".into(), flags: 0 });
+            }
+            // Folders: their a11y node is the whole cell, so hand the shader
+            // each painted folder's face box instead.
+            let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
+            let dock_b = self.dock_painted.take().filter(|_| !covered);
+            let label_b = self.folder_label_painted.take().filter(|_| self.folder_open.is_some());
+            for (id, (b, d)) in painted.iter().enumerate().filter(|_| !covered) {
+                u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
+            }
+            // Open folder: a glass palette behind its ring of icons, growing in.
+            let lobes: Vec<[f32; 6]> = (|| {
+                let (_, slots, first) = self.folder_ring_now()?;
+                let m = self.folder_motion.as_ref()?;
+                let f = self.layout.folder(&m.id)?;
+                let face = self.folder_faces.borrow().get(&m.id).copied();
+                let icon = face.map_or(48.0, |b| f32::from(b.size.width)).clamp(40.0, 64.0);
+                let n = f.apps.len().saturating_sub(first).min(slots.len());
+                let k = (m.opened_at.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
+                let k = 1.0 - (1.0 - k).powi(3);
+                if k < 1.0 { window.request_animation_frame(); }
+                // One arc per ring: centre, radius, half thickness, mid angle, half span.
+                let (c, _, _) = self.folder_ring_now()?;
+                let mut arcs = Vec::new();
+                for ring in 0..4u8 {
+                    let on: Vec<_> = slots.iter().take(n).filter(|s| s.ring == ring).collect();
+                    if on.is_empty() { continue; }
+                    let r = on.iter().map(|s| ((s.pos.x - c.x).powi(2) + (s.pos.y - c.y).powi(2)).sqrt()).sum::<f32>() / on.len() as f32;
+                    let (sx, sy) = on.iter().fold((0.0f32, 0.0f32), |a, s| (a.0 + s.theta.sin(), a.1 + s.theta.cos()));
+                    let mid = sx.atan2(sy);
+                    let half = on.iter().map(|s| { let d = (s.theta - mid + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d.abs() }).fold(0.0f32, f32::max);
+                    // Half thickness: an icon's half-diagonal (square corners stay inside) plus 10 dp of glass.
+                    arcs.push([c.x, c.y, r, (icon * 0.71 + 10.0) * k, mid, half * k]);
+                }
+                Some(arcs)
+            })().unwrap_or_default();
+            *self.palette_lobes.borrow_mut() = lobes.clone();
+            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() && !rec_over { let mut g = g; if floats { g.extend(hg) } g } else if !covered || rec_over { hg } else { Vec::new() } };
+            // The home wordmark's letters: a distance field the paper pass raises like a card.
+            // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
+            let paper_cards: Vec<emboss_proto::PaperCard> = {
+                let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
+                // Pills: trimmed to the well they ride in (r < 0), inset 6 dp.
+                for p in std::mem::take(&mut *self.paper_pills.borrow_mut()) {
+                    let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
+                    let (x0, x1) = (p[0].max(wl[0] + 6.0), (p[0] + p[2]).min(wl[0] + wl[2] - 6.0));
+                    if x1 - x0 > 1.0 {
+                        let mut c = emboss_proto::card([x0, p[1], x1 - x0, p[3], p[3] * 0.5]);
+                        // Its slope lands on the well's floor, inside the walls.
+                        let room = (p[1] - wl[1]).min(wl[1] + wl[3] - p[1] - p[3]).clamp(3.0, 10.0);
+                        c[7] = 10.0 / room;
+                        v.push(c);
+                    }
+                }
+                if covered && !rec_over { v.clear(); }
+                let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
+                if self.drawer_open() && !rec_over { v.extend(bars); }
+                tang_ui::skin::settle(&mut v);
+                if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push(emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0])); }
+                v
+            };
+            // The word rides its page: at rest on the grid page, or beside a
+            // special page (feed…) only while a swipe shows that grid page.
+            let (word_r, word_dx) = {
+                let vw = f32::from(window.viewport_size().width);
+                let off = self.page_offset_px(vw);
+                let is_word = |id: i32| self.layout.widgets.iter().any(|w| w.id == id && w.provider == "tang:wordmark");
+                if self.special_page_shown() {
+                    match self.neighbour_widget_rects(vw, true).into_iter().find(|(id, _, _)| is_word(*id)) {
+                        Some((_, _, r)) if off != 0.0 => { let bx = r[0].rem_euclid(vw); (Some([bx, r[1], r[2], r[3]]), r[0] - bx + off) }
+                        _ => (None, 0.0),
+                    }
+                } else {
+                    (self.widget_rects.iter().find(|(id, _)| is_word(*id)).map(|(_, r)| *r), off)
+                }
+            };
+            wordmark_field::shift(word_dx, window.scale_factor());
+            wordmark_field::update((!covered && emboss_proto::on()).then_some(word_r).flatten(), window.scale_factor());
+            // Over the drawer and an open folder a frame costs too much to draw one just for the light.
+            if emboss_proto::glide() && !self.drawer_open() && self.folder_open.is_none() { window.request_animation_frame(); }
+            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &paper_cards, None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
+        }
+    }
+}
+
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
@@ -12241,6 +12416,9 @@ impl Render for LauncherView {
             self.drawer_opened_at = Some(Instant::now());
         }
         self.drawer_was_open = drawer_open;
+        // Out of sight the grid changes at once: clearing a search as the drawer
+        // closes must not shuffle every app into place the next time it opens.
+        if !self.drawer_open() { self.drawer_flip.reset() }
         if self.icons_moving.replace(false) {
             window.request_animation_frame();
         }
@@ -12501,121 +12679,8 @@ impl Render for LauncherView {
         if self.a11y.flush(under, over, window.scale_factor()) {
             window.request_animation_frame();
         }
-        // Prototype: wallpaper raised under the icons (files/emboss).
-        if emboss_proto::on() {
-            // Only while home itself is the screen showing: a sheet, menu, drawer
-            // or folder over it hides the tiles, so the sheet's shapes go too.
-            let glass = self.glass_menus();
-            // Something floats over home: its glass goes over the bumps, which stay as they were.
-            let floats = glass && (self.menu.is_some() || self.fx.folder_menu.mounted() || self.fx.shape_picker.mounted() || self.fx.home_menu.mounted() || self.fx.widget_menu.mounted()
-                || self.fx.lowdown_menu.mounted() || self.fx.day_sheet.mounted() || self.fx.weather_details.mounted() || self.fx.weather_sheet.mounted() || self.fx.calendars.mounted()
-                || self.fx.icon_picker.mounted() || self.fx.pin.mounted() || self.fx.folder_remove.mounted() || self.fx.config_import.mounted() || self.preview.is_some() || self.fx.widget_edit.mounted());
-            let covered = self.page_over()
-                || (!glass && (self.shape_picker || self.menu.is_some() || self.folder_menu.is_some() || self.preview.is_some()))
-                || (!glass && self.widget_edit.is_some())
-                // Menus over home: the keys' gloss is drawn over the UI and would shine through
-                // opaque cards. Glass menus are drawn by the renderer over the bumps instead.
-                || ((self.home_menu.is_some() || self.lowdown_menu.is_some()) && !self.glass_menus())
-                || self.drawer_open();
-            // The recordings screen over home raises its own paper (and clears home's).
-            let rec_over = self.page_over() && glass;
-            // An open folder sits on top: home keeps its raised tiles (the ones
-            // from just before it opened; a11y then lists the folder's apps).
-            let (mut u, mut o) = if covered {
-                (Vec::new(), Vec::new())
-            } else if self.folder_open.is_some() || floats {
-                self.home_tiles_cache.borrow().clone()
-            } else {
-                let t = self.a11y_tiles();
-                *self.home_tiles_cache.borrow_mut() = t.clone();
-                t
-            };
-            if let Some([x, y, w, h]) = self.cmd_rect.get().filter(|_| (!covered && !self.special_page_shown()) || (self.drawer_open() && !self.settings_open)) {
-                use tang_ui::pill::{RESERVED_ABOVE as RA, RESERVED_BELOW as RB, RESERVED_LEFT as RL, RESERVED_RIGHT as RR};
-                o.retain(|n| !n.text.starts_with("Command bar"));
-                o.push(tang_core::a11y::Node { key: "cmd".into(), rect: [x - RL, y - RA, w + RL + RR, h + RA + RB], role: tang_core::a11y::Role::EditText, text: "Command bar".into(), flags: 0 });
-            }
-            // Folders: their a11y node is the whole cell, so hand the shader
-            // each painted folder's face box instead.
-            let painted = std::mem::take(&mut *self.folder_faces_painted.borrow_mut());
-            let dock_b = self.dock_painted.take().filter(|_| !covered);
-            let label_b = self.folder_label_painted.take().filter(|_| self.folder_open.is_some());
-            for (id, (b, d)) in painted.iter().enumerate().filter(|_| !covered) {
-                u.push(tang_core::a11y::Node { key: format!("{}/{id}", if *d { "dock-face" } else { "folder-face" }), rect: [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)], role: tang_core::a11y::Role::Button, text: String::new(), flags: 0 });
-            }
-            // Open folder: a glass palette behind its ring of icons, growing in.
-            let lobes: Vec<[f32; 6]> = (|| {
-                let (_, slots, first) = self.folder_ring_now()?;
-                let m = self.folder_motion.as_ref()?;
-                let f = self.layout.folder(&m.id)?;
-                let face = self.folder_faces.borrow().get(&m.id).copied();
-                let icon = face.map_or(48.0, |b| f32::from(b.size.width)).clamp(40.0, 64.0);
-                let n = f.apps.len().saturating_sub(first).min(slots.len());
-                let k = (m.opened_at.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
-                let k = 1.0 - (1.0 - k).powi(3);
-                if k < 1.0 { window.request_animation_frame(); }
-                // One arc per ring: centre, radius, half thickness, mid angle, half span.
-                let (c, _, _) = self.folder_ring_now()?;
-                let mut arcs = Vec::new();
-                for ring in 0..4u8 {
-                    let on: Vec<_> = slots.iter().take(n).filter(|s| s.ring == ring).collect();
-                    if on.is_empty() { continue; }
-                    let r = on.iter().map(|s| ((s.pos.x - c.x).powi(2) + (s.pos.y - c.y).powi(2)).sqrt()).sum::<f32>() / on.len() as f32;
-                    let (sx, sy) = on.iter().fold((0.0f32, 0.0f32), |a, s| (a.0 + s.theta.sin(), a.1 + s.theta.cos()));
-                    let mid = sx.atan2(sy);
-                    let half = on.iter().map(|s| { let d = (s.theta - mid + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d.abs() }).fold(0.0f32, f32::max);
-                    // Half thickness: an icon's half-diagonal (square corners stay inside) plus 10 dp of glass.
-                    arcs.push([c.x, c.y, r, (icon * 0.71 + 10.0) * k, mid, half * k]);
-                }
-                Some(arcs)
-            })().unwrap_or_default();
-            *self.palette_lobes.borrow_mut() = lobes.clone();
-            gpui_wgpu::emboss::clear_topo();
-            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() && !rec_over { let mut g = g; if floats { g.extend(hg) } g } else if !covered || rec_over { hg } else { Vec::new() } };
-            // The home wordmark's letters: a distance field the paper pass raises like a card.
-            // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
-            let paper_cards: Vec<emboss_proto::PaperCard> = {
-                let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
-                // Pills: trimmed to the well they ride in (r < 0), inset 6 dp.
-                for p in std::mem::take(&mut *self.paper_pills.borrow_mut()) {
-                    let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
-                    let (x0, x1) = (p[0].max(wl[0] + 6.0), (p[0] + p[2]).min(wl[0] + wl[2] - 6.0));
-                    if x1 - x0 > 1.0 {
-                        let mut c = emboss_proto::card([x0, p[1], x1 - x0, p[3], p[3] * 0.5]);
-                        // Its slope lands on the well's floor, inside the walls.
-                        let room = (p[1] - wl[1]).min(wl[1] + wl[3] - p[1] - p[3]).clamp(3.0, 10.0);
-                        c[7] = 10.0 / room;
-                        v.push(c);
-                    }
-                }
-                if covered && !rec_over { v.clear(); }
-                let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
-                if self.drawer_open() && !rec_over { v.extend(bars); }
-                tang_ui::skin::settle(&mut v);
-                if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push(emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0])); }
-                v
-            };
-            // The word rides its page: at rest on the grid page, or beside a
-            // special page (feed…) only while a swipe shows that grid page.
-            let (word_r, word_dx) = {
-                let vw = f32::from(window.viewport_size().width);
-                let off = self.page_offset_px(vw);
-                let is_word = |id: i32| self.layout.widgets.iter().any(|w| w.id == id && w.provider == "tang:wordmark");
-                if self.special_page_shown() {
-                    match self.neighbour_widget_rects(vw, true).into_iter().find(|(id, _, _)| is_word(*id)) {
-                        Some((_, _, r)) if off != 0.0 => { let bx = r[0].rem_euclid(vw); (Some([bx, r[1], r[2], r[3]]), r[0] - bx + off) }
-                        _ => (None, 0.0),
-                    }
-                } else {
-                    (self.widget_rects.iter().find(|(id, _)| is_word(*id)).map(|(_, r)| *r), off)
-                }
-            };
-            wordmark_field::shift(word_dx, window.scale_factor());
-            wordmark_field::update((!covered && emboss_proto::on()).then_some(word_r).flatten(), window.scale_factor());
-            // Over the drawer and an open folder a frame costs too much to draw one just for the light.
-            if emboss_proto::glide() && !self.drawer_open() && self.folder_open.is_none() { window.request_animation_frame(); }
-            if emboss_proto::update(&u, &o, &drawer_glass, dock_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &lobes, label_b.map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]), &paper_cards, None, window.scale_factor(), self.themes.active().bg(), self.themes.active().text(), { let b = window.viewport_size(); f32::from(b.width) * window.scale_factor() }, { let b = window.viewport_size(); f32::from(b.height) * window.scale_factor() }) { window.request_animation_frame(); }
-        }
+        // (`sync_paper` raises this frame's shapes once everything has painted.)
+        if emboss_proto::on() { gpui_wgpu::emboss::clear_topo(); }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
         // The drawer filters its own grid (drawer_entries); the command bar's
@@ -13539,6 +13604,12 @@ impl Render for LauncherView {
 .children(ov_preview)
             .children(ov_safe)
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
+            // Last of all to paint, popups included.
+            // motion: static (nothing drawn: places the paper's shapes)
+            .when(emboss_proto::on(), |d| {
+                let this = cx.entity().downgrade();
+                d.child(gpui::deferred(canvas(|_, _, _| {}, move |_, _, window, app| { let _ = this.update(app, |v, _| v.sync_paper(window)); }).absolute().size_0()).with_priority(1000))
+            })
             // Keystroke timing (keytrace builds only): end of layout+prepaint and of paint.
             // motion: static (invisible timing probe)
             .when(kt_on, |d| d.child(canvas(|_, _, _| tang_android_bridge::keytrace::mark("prepaint", ""), |_, _, _, _| tang_android_bridge::keytrace::mark("paint", "")).absolute().size_0()))
