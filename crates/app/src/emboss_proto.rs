@@ -243,6 +243,12 @@ pub type PaperCard = [f32; 8];
 /// A card nothing cuts off, with the usual slope.
 pub fn card([x, y, w, h, r]: [f32; 5]) -> PaperCard { [x, y, w, h, r, f32::MIN, f32::MAX, 1.0] }
 
+/// `files/emboss-debug`, read once: flat colours per region, else the glass's tint.
+fn debug_tint() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 })
+}
+
 pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f32; 4]>, lobes: &[[f32; 6]], label: Option<[f32; 4]>, cards: &[PaperCard], lit: Option<[f32; 4]>, s: f32, bg: tang_theme::Rgb, ink: tang_theme::Rgb, _vw: f32, _vh: f32) -> bool {
     use gpui_wgpu::emboss::{set_look, set_shapes, Finish, Look, Shape};
     let f = |v: f32| v * s;
@@ -271,7 +277,7 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         up: light_up(),
         sheen: 0.22,
         // Glass is tinted with the theme's background colour.
-        tint: [bg.r() as f32 / 255.0, bg.g() as f32 / 255.0, bg.b() as f32 / 255.0, match std::fs::read_to_string(tang_android_bridge::actions::files_dir().join("emboss-debug")) { Ok(s) if s.contains("glow") => -2.0, Ok(_) => -1.0, Err(_) => 0.35 }],
+        tint: [bg.r() as f32 / 255.0, bg.g() as f32 / 255.0, bg.b() as f32 / 255.0, debug_tint()],
         // Specks are black / white at the opacity that makes the lightness step.
         alphas: { let l = oklab_l(base).clamp(0.05, 0.95); let k = if paper() { GRAIN } else { GRAIN_PHOTO }; [(k / l).min(0.3), (k / (1.0 - l)).min(0.3)] },
         // Photo wallpapers wear a wash of the theme's background, so every background reads as printed on Tang's paper.
@@ -357,8 +363,8 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
         shapes.push(Shape { rect: [f(x), f(y), f(r), f(th)], radius: mid, height: half, finish: Finish::Lobe, corners: [1.0; 4], clip: Shape::OPEN, squeeze: 1.0 });
     }
     #[allow(non_snake_case)] let SCALE_FOR_LOG = f(1.0);
-    // Log the glass shapes when they change (finding a stray glass plate).
-    {
+    // With emboss-debug on, log the shapes when they change (finding a stray glass plate).
+    if debug_tint() < 0.0 {
         static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
         let g = format!("dock={dock:?} lobes={lobes:?} shapes={:?}", shapes.iter().map(|s| (s.finish, s.rect.map(|v| (v / SCALE_FOR_LOG).round()))).collect::<Vec<_>>());
         if let Ok(mut l) = LAST.lock() { if *l != g { log::info!("emboss: {g}"); *l = g; } }

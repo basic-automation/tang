@@ -217,8 +217,8 @@ pub(crate) struct Gpu {
     /// edge), so `gloss` lights what the UI drew and `lustre` the paper; then
     /// `fix` sets alpha back to 1 when the sheet is opaque.
     gloss: wgpu::RenderPipeline,
-    lustre: wgpu::RenderPipeline,
-    lustre_opaque: wgpu::RenderPipeline,
+    lustre: [wgpu::RenderPipeline; 2],
+    lustre_opaque: [wgpu::RenderPipeline; 2],
     #[allow(dead_code)]
     fix: wgpu::RenderPipeline,
     opaque: bool,
@@ -235,17 +235,79 @@ pub(crate) struct Gpu {
     field: Option<((u32, u32), wgpu::Texture, wgpu::Texture)>,
     field_key: Vec<f32>,
     field_dirty: bool,
-    /// The floating glass's reach this frame (x, y, w, h).
-    pub(crate) float_rect: (u32, u32, u32, u32),
+    /// The floating glass's reach this frame: one rect per group of near pieces.
+    pub(crate) float_rects: Vec<Rect>,
     field_pipe: wgpu::RenderPipeline,
     field_layout: wgpu::BindGroupLayout,
     field_bg: Option<wgpu::BindGroup>,
+    /// The field's tiles (see `bin`) and how many.
+    bins: wgpu::Buffer,
+    tiles: u32,
+    /// Where the gloss can land this frame.
+    gloss_rect: Rect,
     float: wgpu::RenderPipeline,
     float_shadow: wgpu::RenderPipeline,
     tall: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
     snap_layout: wgpu::BindGroupLayout,
     snap: Option<((u32, u32), wgpu::Texture, wgpu::BindGroup)>,
+}
+
+/// x, y, w, h in px, inside the viewport.
+pub(crate) type Rect = (u32, u32, u32, u32);
+/// The side of a field tile, px.
+const TILE: u32 = 96;
+const MAX_BINS: usize = 64 * 1024;
+
+fn clip_rect([x0, y0, x1, y1]: [f32; 4], vp: (u32, u32)) -> Rect {
+    let (x0, y0) = (x0.clamp(0.0, vp.0 as f32).floor(), y0.clamp(0.0, vp.1 as f32).floor());
+    let (x1, y1) = (x1.clamp(x0, vp.0 as f32).ceil(), y1.clamp(y0, vp.1 as f32).ceil());
+    (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
+}
+/// What's left of the viewport around `holes` (which don't overlap), as rects.
+fn around(holes: &[Rect], vp: (u32, u32)) -> Vec<Rect> {
+    let mut ys: Vec<u32> = holes.iter().flat_map(|h| [h.1, h.1 + h.3]).chain([0, vp.1]).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    let mut out = Vec::new();
+    for b in ys.windows(2) {
+        let mut row: Vec<Rect> = holes.iter().filter(|h| h.1 <= b[0] && h.1 + h.3 >= b[1]).copied().collect();
+        row.sort_unstable();
+        let mut x = 0;
+        for h in row { if h.0 > x { out.push((x, b[0], h.0 - x, b[1] - b[0])); } x = h.0 + h.2; }
+        if x < vp.0 { out.push((x, b[0], vp.0 - x, b[1] - b[0])); }
+    }
+    out
+}
+fn grow(r: [f32; 4], m: f32) -> [f32; 4] { [r[0] - m, r[1] - m, r[2] + m, r[3] + m] }
+fn touch(a: [f32; 4], b: [f32; 4]) -> bool { a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3] }
+fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])] }
+/// A shape's box (a palette arc's: its whole ring).
+fn bounds(sh: &Shape) -> [f32; 4] {
+    if sh.finish == Finish::Lobe { let e = sh.rect[2] + sh.rect[3]; [sh.rect[0] - e, sh.rect[1] - e, sh.rect[0] + e, sh.rect[1] + e] } else { sh.rect }
+}
+
+/// The field's tiles: (x, y, first, end) each, then the lists those point into: the
+/// shapes that can matter in a tile. Past its foot, and what it fuses with, paper is
+/// flat whatever the distance; the dock's and the panels' shadows reach further.
+fn bin(shapes: &[(Shape, f32)], word: Option<[f32; 4]>, dp: f32, vp: (u32, u32)) -> (Vec<u32>, u32) {
+    let boxes: Vec<[f32; 4]> = shapes.iter().map(|(s, _)| {
+        let far = matches!(s.finish, Finish::Dock | Finish::Lobe | Finish::Panel | Finish::Float);
+        grow(bounds(s), if far { 144.0 } else { 56.0 } * dp)
+    }).collect();
+    let (mut tiles, mut lists) = (Vec::new(), Vec::new());
+    for y in (0..vp.1).step_by(TILE as usize) {
+        for x in (0..vp.0).step_by(TILE as usize) {
+            let t = [x as f32, y as f32, (x + TILE) as f32, (y + TILE) as f32];
+            let from = lists.len() as u32;
+            lists.extend(boxes.iter().enumerate().filter(|(_, b)| touch(t, **b)).map(|(i, _)| i as u32));
+            if lists.len() as u32 > from || word.is_some_and(|w| touch(t, grow(w, 2.0))) { tiles.push([x, y, from, lists.len() as u32]); }
+        }
+    }
+    let base = tiles.len() as u32 * 4;
+    let mut out: Vec<u32> = tiles.iter().flat_map(|&[x, y, a, b]| [x, y, a + base, b + base]).collect();
+    out.extend(lists);
+    (out, tiles.len() as u32)
 }
 
 impl Gpu {
@@ -308,12 +370,14 @@ impl Gpu {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         });
         let gloss = mk("emboss-gloss", "fs_gloss", add(wgpu::BlendFactor::DstAlpha), wgpu::ColorWrites::COLOR);
-        let lustre = mk("emboss-lustre", "fs_lustre", add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR);
         // Opaque sheets: the lustre also sets alpha to 1 (no separate fix pass).
-        let lustre_opaque = mk("emboss-lustre-opaque", "fs_lustre", Some(wgpu::BlendState {
+        // Each comes twice: plain, and for near the floating glass.
+        let seal = Some(wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDstAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
-        }), wgpu::ColorWrites::ALL);
+        });
+        let lustre = ["fs_lustre", "fs_lustre_float"].map(|e| mk("emboss-lustre", e, add(wgpu::BlendFactor::OneMinusDstAlpha), wgpu::ColorWrites::COLOR));
+        let lustre_opaque = ["fs_lustre", "fs_lustre_float"].map(|e| mk("emboss-lustre-opaque", e, seal, wgpu::ColorWrites::ALL));
         let fix = mk("emboss-fix", "fs_fix", None, wgpu::ColorWrites::ALPHA);
         let sheet = mk("emboss-sheet", "fs_sheet", Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } }), wgpu::ColorWrites::COLOR);
         let snap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -358,10 +422,11 @@ impl Gpu {
         let field_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("emboss-field"),
             entries: &[
-                entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+                wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }) },
                 entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
                 entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                 entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(9, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }) },
             ],
         });
         let fpl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss-field"), bind_group_layouts: &[Some(&field_layout)], immediate_size: 0 });
@@ -369,7 +434,7 @@ impl Gpu {
         let field_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("emboss-field"),
             layout: Some(&fpl),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_tile"), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_field"), targets: &[ft.clone(), ft], compilation_options: Default::default() }),
             primitive: Default::default(),
             depth_stencil: None,
@@ -379,11 +444,12 @@ impl Gpu {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 336, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 48) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let bins = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-bins"), size: (MAX_BINS * 4) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
         Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None,
-            field: None, field_key: Vec::new(), field_dirty: true, float_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
+            field: None, field_key: Vec::new(), field_dirty: true, float_rects: Vec::new(), bins, tiles: 0, gloss_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -450,6 +516,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 1, resource: self.shapes.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&wv) },
+                    wgpu::BindGroupEntry { binding: 9, resource: self.bins.as_entire_binding() },
                 ],
             }));
         }
@@ -514,11 +581,6 @@ impl Gpu {
         for (sh, riding) in &sorted { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, pack_corners(sh.corners), sh.clip[0], sh.clip[1], sh.squeeze, *riding]); }
         if data.is_empty() { data.resize(12, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
-        // The fields depend on the shapes, their count and the floating-glass flag.
-        // (Not on the floating glass, which is worked out where it's drawn.)
-        let mut key = data[..runs[1] as usize * 12].to_vec();
-        key.push(if float_ok() { 1.0 } else { 0.0 });
-        if key != self.field_key { self.field_key = key; self.field_dirty = true; }
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
         let l = st.look;
         let pc = l.paper.unwrap_or([0.0; 3]);
@@ -533,18 +595,36 @@ impl Gpu {
             }
         }
         if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
-        // All the floating glass, with room for its shadow and for what its lens reads.
-        let mut fb = [1e9f32, 1e9, -1e9, -1e9];
+        // The floating glass, with room for its shadow and for what its lens reads:
+        // pieces that come near each other share a rect.
+        let mut rects: Vec<[f32; 4]> = Vec::new();
         for (sh, _) in &sorted[runs[3] as usize..] {
-            let b = if sh.finish == Finish::Lobe { let e = sh.rect[2] + sh.rect[3]; [sh.rect[0] - e, sh.rect[1] - e, sh.rect[0] + e, sh.rect[1] + e] } else { sh.rect };
-            fb = [fb[0].min(b[0]), fb[1].min(b[1]), fb[2].max(b[2]), fb[3].max(b[3])];
+            let b = grow(bounds(sh), l.shadow * 8.0);   // 64 dp
+            let mut b = [b[0].floor(), b[1].floor(), b[2].ceil(), b[3].ceil()];
+            while let Some(i) = rects.iter().position(|q| touch(*q, b)) { b = join(b, rects.swap_remove(i)); }
+            rects.push(b);
         }
-        let m = st.look.shadow * 8.0;   // 64 dp
-        let (x0, y0) = ((fb[0] - m).clamp(0.0, viewport.0 as f32), (fb[1] - m).clamp(0.0, viewport.1 as f32));
-        let (x1, y1) = ((fb[2] + m).clamp(x0, viewport.0 as f32), (fb[3] + m).clamp(y0, viewport.1 as f32));
-        self.float_rect = (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
+        self.float_rects = rects.into_iter().map(|q| clip_rect(q, viewport)).filter(|q| q.2 > 0 && q.3 > 0).collect();
         let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
         let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
+        let word_box = (wr[2] >= 1.0).then(|| [wr[0], wr[1], wr[0] + wr[2], wr[1] + wr[3]]);
+        // The gloss lands on keys, cards, the lit widgets and the wordmark.
+        self.gloss_rect = sorted.iter().filter(|(s, _)| matches!(s.finish, Finish::Gloss | Finish::Card | Finish::Lit)).map(|(s, _)| s.rect).chain(word_box)
+            .reduce(join).map_or((0, 0, 0, 0), |b| clip_rect(grow(b, 2.0), viewport));
+        // The fields depend on the shapes, the wordmark's place and the floating-glass
+        // flag (not on the floating glass, which is worked out where it's drawn).
+        let mut key = data[..runs[1] as usize * 12].to_vec();
+        key.extend(wr);
+        key.push(if float { 1.0 } else { 0.0 });
+        if key != self.field_key { self.field_key = key; self.field_dirty = true; }
+        if self.field_dirty {
+            let (mut b, n) = bin(&sorted[..runs[1] as usize], word_box, l.shadow / 8.0, viewport);
+            b.truncate(MAX_BINS);
+            if b.is_empty() { b.push(0) }
+            self.tiles = n;
+            // SAFETY: u32 has no padding; any byte view of it is valid.
+            queue.write_buffer(&self.bins, 0, unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 4) });
+        }
         let (tr, trr) = st.shapes[..n].iter().find(|sh| matches!(sh.finish, Finish::Card) && sh.height > 1.5).map_or(([0.0; 4], [0.0; 4]), |sh| (sh.rect, [sh.radius, 1.0, 0.0, 0.0]));
         // The list on show: the lines its content fades at.
         let mut trr = trr;
@@ -559,7 +639,7 @@ impl Gpu {
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
             l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3],
             ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab,
-            tw[0], tw[1], reach, 0.0, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3]];
+            tw[0], tw[1], reach, TILE as f32, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
@@ -569,12 +649,12 @@ impl Gpu {
         if !self.field_dirty { return }
         let Some((_, fa, fb)) = self.field.as_ref() else { return };
         let (av, bv) = (fa.create_view(&Default::default()), fb.create_view(&Default::default()));
-        let att = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, depth_slice: None });
+        let att = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 6.0e4, g: 6.0e4, b: 6.0e4, a: 6.0e4 }), store: wgpu::StoreOp::Store }, depth_slice: None });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("emboss-field"), color_attachments: &[att(&av), att(&bv)], timestamp_writes: prof.and_then(|p| p.pass("field")), ..Default::default() });
         pass.set_pipeline(&self.field_pipe);
         let Some(fbg) = self.field_bg.as_ref() else { return };
         pass.set_bind_group(0, fbg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw(0..6, 0..self.tiles);
         drop(pass);
         self.field_dirty = false;
     }
@@ -635,20 +715,34 @@ impl Gpu {
         let (Some((_, _, bg)), Some((_, _, sbg))) = (self.tex.as_ref(), self.snap.as_ref()) else { return };
         pass.set_bind_group(0, bg, &[]);
         pass.set_bind_group(1, sbg, &[]);
-        pass.set_pipeline(&self.float_shadow);
-        pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.float);
-        pass.draw(0..3, 0..1);
+        for &(x, y, w, h) in &self.float_rects {
+            pass.set_scissor_rect(x, y, w, h);
+            pass.set_pipeline(&self.float_shadow);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.float);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     /// The light and grain pass, after the UI.
-    pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(crate) fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>, viewport: (u32, u32)) {
         let Some((_, _, bg)) = self.tex.as_ref() else { return };
         pass.set_bind_group(0, bg, &[]);
-        pass.set_pipeline(&self.gloss);
-        pass.draw(0..3, 0..1);
-        pass.set_pipeline(if self.opaque { &self.lustre_opaque } else { &self.lustre });
-        pass.draw(0..3, 0..1);
+        let (x, y, w, h) = self.gloss_rect;
+        if w > 0 && h > 0 {
+            pass.set_scissor_rect(x, y, w, h);
+            pass.set_pipeline(&self.gloss);
+            pass.draw(0..3, 0..1);
+        }
+        let [plain, near] = if self.opaque { &self.lustre_opaque } else { &self.lustre };
+        for (pipe, rects) in [(near, &self.float_rects), (plain, &around(&self.float_rects, viewport))] {
+            pass.set_pipeline(pipe);
+            for &(x, y, w, h) in rects {
+                pass.set_scissor_rect(x, y, w, h);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        pass.set_scissor_rect(0, 0, viewport.0, viewport.1);
     }
 }
 
@@ -695,4 +789,17 @@ fn pack_corners(c: [f32; 4]) -> f32 {
 fn bytemuck_f32(v: &[f32]) -> &[u8] {
     // SAFETY: f32 has no padding; any byte view of it is valid.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn around_covers_each_pixel_once() {
+        let (vp, holes) = ((40, 50), [(0, 5, 10, 10), (20, 10, 20, 15), (3, 30, 7, 20)]);
+        let mut n = vec![0; 40 * 50];
+        for (x, y, w, h) in around(&holes, vp).into_iter().chain(holes) { for j in y..y + h { for i in x..x + w { n[(j * 40 + i) as usize] += 1; } } }
+        assert!(n.iter().all(|&c| c == 1));
+        assert_eq!(around(&[], vp), vec![(0, 0, 40, 50)]);
+    }
 }

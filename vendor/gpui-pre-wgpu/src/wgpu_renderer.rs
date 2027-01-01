@@ -1637,18 +1637,22 @@ impl WgpuRenderer {
                             self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass);
                             from = m + 1;
                             // The area it paints (the float glass: its cards and their shadow).
-                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => self.emboss.as_ref().map(|e| e.float_rect) }.unwrap_or_default();
+                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
                             if w == 0 || h == 0 { continue; }
                             if kind == 1 || kind == 2 {
                                 // Copy what's drawn so far, to read it back bent.
                                 drop(pass);
                                 if let Some(dst) = self.emboss.as_ref().and_then(|e| e.snap_tex()) {
-                                    let origin = wgpu::Origin3d { x, y, z: 0 };
-                                    encoder.copy_texture_to_texture(
-                                        wgpu::TexelCopyTextureInfo { origin, ..frame_tex.as_image_copy() },
-                                        wgpu::TexelCopyTextureInfo { origin, ..dst.as_image_copy() },
-                                        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                                    );
+                                    let all = [(x, y, w, h)];
+                                    let rects = if kind == 2 { &self.emboss.as_ref().unwrap().float_rects[..] } else { &all[..] };
+                                    for &(x, y, width, height) in rects {
+                                        let origin = wgpu::Origin3d { x, y, z: 0 };
+                                        encoder.copy_texture_to_texture(
+                                            wgpu::TexelCopyTextureInfo { origin, ..frame_tex.as_image_copy() },
+                                            wgpu::TexelCopyTextureInfo { origin, ..dst.as_image_copy() },
+                                            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                                        );
+                                    }
                                 }
                                 pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                                     label: Some("main_pass_float"),
@@ -1760,7 +1764,7 @@ impl WgpuRenderer {
                 }
             }
             // Tang prototype: light and grain over everything just drawn.
-            if sheet { if let Some(e) = self.emboss.as_ref() { e.draw_over(&mut pass) } }
+            if sheet { if let Some(e) = self.emboss.as_ref() { e.draw_over(&mut pass, viewport) } }
         }
 
         self.prof_buf = self.prof.as_ref().and_then(|p| p.end(&mut encoder));

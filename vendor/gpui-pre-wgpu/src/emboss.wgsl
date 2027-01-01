@@ -36,7 +36,7 @@ struct U {
     topo_b: vec4<f32>,
     topo_k: vec4<f32>,
     // The same for every pixel, so worked out once a frame (emboss.rs, `light`):
-    // toward the light on screen (xy), its reach (z); the strip light's axis and
+    // toward the light on screen (xy), its reach (z), a field tile's size (w, px); the strip light's axis and
     // its direction square to that axis.
     lit: vec4<f32>,
     strip_a: vec4<f32>,
@@ -96,7 +96,20 @@ const FAR: f32 = 6.0e4;
 
 struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
 // Written into Rgba16Float targets: clamp so "no shape" (1e9) stays finite.
-@fragment fn fs_field(v: VO) -> FieldOut {
+// Drawn as tiles, each with the shapes near enough to matter in it (emboss.rs,
+// `bin`): x, y (screen px), first and end index into `bins`. Elsewhere: far away.
+@group(0) @binding(9) var<storage, read> bins: array<u32>;
+struct TO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) run: vec2<u32> };
+@vertex fn vs_tile(@builtin(vertex_index) i: u32, @builtin(instance_index) t: u32) -> TO {
+    var q = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
+    let c = q[i];
+    let p = vec2(f32(bins[4u * t]), f32(bins[4u * t + 1u])) + c * u.lit.w;
+    var o: TO;
+    o.pos = vec4(p.x / u.viewport.x * 2.0 - 1.0, 1.0 - p.y / u.viewport.y * 2.0, 0.0, 1.0);
+    o.run = vec2(bins[4u * t + 2u], bins[4u * t + 3u]);
+    return o;
+}
+@fragment fn fs_field(v: TO) -> FieldOut {
     // Half resolution: this texel's centre in screen px.
     let p = v.pos.xy * 2.0;
     // One walk over the shapes fills every field.
@@ -104,7 +117,8 @@ struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
     var dock = 1e9; var blob = 1e9; var panel = 1e9;
     var bar = 1e9; var card = 1e9; var lit = 1e9;
     let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
-    for (var i = 0u; i < u.runs.y; i = i + 1u) {
+    for (var n = v.run.x; n < v.run.y; n = n + 1u) {
+        let i = bins[n];
         let a = shapes[3u * i];
         let b = shapes[3u * i + 1u];
         let z = b.z;
@@ -360,16 +374,18 @@ fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 { return pow(spec_base(p, n),
 // for a highlight of that sharpness (one base serves several).
 fn spec_base(p: vec2<f32>, n: vec3<f32>) -> f32 {
     let vp = u.viewport;
-    let pt = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, 0.0);
-    let eye = vec3(0.0, 0.0, vp.y * 0.8);
-    let v = normalize(eye - pt);
-    let r = reflect(-v, n);
+    // From the eye to p (its length doesn't matter: only the mirrored ray's
+    // direction across the strip counts, and that is scaled at the end).
+    let v = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, -0.8 * vp.y);
+    let r = v - n * (2.0 * dot(v, n));
     // Along the strip every direction is lit: compare only across it.
     let a = u.strip_a.xyz;
-    let rp = normalize(r - a * dot(r, a));
-    let lp = u.strip_l.xyz;
-    return max(dot(rp, lp), 0.0);
+    let rp = r - a * dot(r, a);
+    return max(dot(rp, u.strip_l.xyz), 0.0) * inverseSqrt(dot(rp, rp));
 }
+
+// b^10, b^40, b^70: one log for the three highlights.
+fn lobes(b: f32) -> vec3<f32> { return exp2(vec3(10.0, 40.0, 70.0) * log2(max(b, 1e-6))); }
 
 fn photo_at(p: vec2<f32>) -> vec3<f32> {
     // Cover-fit the wallpaper to the viewport, centred.
@@ -393,12 +409,13 @@ fn wall_k_glass(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, select(0.0,
 fn wall_k_raised(p: vec2<f32>, raised: f32) -> vec2<f32> {
     if (!(u.paper.a > 0.5 && u.paper.a < 1.5)) { return vec2(1.0, 0.0); }
     let b = spec_base(p, vec3(0.0, 0.0, 1.0));
-    let lift = 1.0 + 3.0 * (pow(b, 10.0) * 0.6 + pow(b, 70.0) * 0.4);   // tooth_lift
+    let hl = lobes(b);
+    let lift = 1.0 + 3.0 * (hl.x * 0.6 + hl.z * 0.4);   // tooth_lift
     if (u.has_wall < 0.5) { return vec2(lift, 0.0); }
     // The wallpaper peeks through the paper: faintly everywhere, more
     // where the room's light glares on the sheet (it follows the tilt);
     // in a key's cup the paper is pressed thicker: a quarter as much shows.
-    let g = clamp(pow(b, 40.0) * u.sheen.z / 0.15, 0.0, 1.0);
+    let g = clamp(hl.y * u.sheen.z / 0.15, 0.0, 1.0);
     let cup = mix(1.0, 0.25, raised);   // fading up the slope
     // Under the app drawer's sheet the paper is thicker: less of the wallpaper shows.
     let sheet = select(1.0, 0.3, p.y > u.clip.y);
@@ -642,56 +659,63 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
 // The paper: lustre, tilted by the bumps' slopes.
 fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
 
-@fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
-    let p = v.pos.xy;
-    if (u.tint.a < 0.0) { discard; }   // debug: no light passes
-    let fa_ = fld_a(p);
+// The glare on glass: sharp on its flat top, a bright line where its edge curves
+// (out: outward at the edge, ed: distance to it).
+fn glare(p: vec2<f32>, ed: f32, out: vec2<f32>) -> f32 {
+    let t = clamp(1.0 + ed / (1.25 * u.shadow), 0.0, 1.0);
+    let sb_ = spec_base(p, normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0)));
+    return (pow(sb_, 420.0) * 0.7 + pow(sb_, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
+}
+// The room light on the sheet at p: lustre on paper, glare on its glass (the dock).
+fn sheen_at(p: vec2<f32>, fa_: vec4<f32>) -> f32 {
+    let gd = min(fa_.z, fa_.w);
+    if (gd < 0.0) {
+        var out = vec2(0.0);
+        // Only the outer 10 dp curve; the rest of the top is flat.
+        if (gd > -1.25 * u.shadow) {
+            out = grad_n(vec2(glass_d(p + vec2(1.0, 0.0)) - glass_d(p - vec2(1.0, 0.0)),
+                              glass_d(p + vec2(0.0, 1.0)) - glass_d(p - vec2(0.0, 1.0))));
+        }
+        return glare(p, gd, out);
+    }
     var g = topo_up(p) * 2.2 / foot_px(1.0);
     // Flat paper and the floor of a cup have no slope.
     if ((fa_.x < foot_px(1.0) + 2.0 && fa_.x > -u.shadow * 1.275 - 2.0) || tall_d(p) < foot_px(2.0) + 2.0) {
         g += vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
                   height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
     }
-    let n = normalize(vec3(-g.x, g.y, 1.0));
-    // Glass (dock, palettes, panels) takes the light like glass: a sharp
-    // glare on its flat top and a bright line where its rounded edge curves.
-    // Floating glass (menus, folder palette) takes the same glare: it is
-    // looked for only in the rows it covers (clip.zw).
-    let fl = p.y > u.clip.z - 2.0 && p.y < u.clip.w + 2.0;
-    var fd = 1e9;
-    if (fl) { fd = float_d(p); }
-    let gd = min(min(fa_.z, fa_.w), fd);
-    if (gd < 0.0) {
-        let sc = u.shadow / 8.0;
-        var out = vec2(0.0);
-        // Only the outer 10 dp curve; the rest of the top is flat.
-        if (gd > -10.0 * sc) {
-            if (fd <= gd + 0.001) {
-                out = grad_n(vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
-                                  float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0))));
-            } else {
-                out = grad_n(vec2(glass_d(p + vec2(1.0, 0.0)) - glass_d(p - vec2(1.0, 0.0)),
-                                  glass_d(p + vec2(0.0, 1.0)) - glass_d(p - vec2(0.0, 1.0))));
-            }
-        }
-        var ed = gd;
-        if (fl) {
-            let wd = well_d(p);
-            if (wd < 0.0) { ed = wd; out = -sd_n(p, 0); }
-            let bd = bead_d(p);
-            if (bd < 0.0) { ed = bd; out = sd_n(p, 1); }
-        }
-        let t = clamp(1.0 + ed / (10.0 * sc), 0.0, 1.0);
-        let gn = normalize(vec3(out.x, -out.y, 0.0) * t * t * 2.0 + vec3(0.0, 0.0, 1.0));
-        let sb_ = spec_base(p, gn);
-        var gs = (pow(sb_, 420.0) * 0.7 + pow(sb_, 60.0) * 0.3) * 0.35 * u.sheen.z / 0.15;
-        return vec4(vec3(gs), 1.0);
+    let hl = lobes(spec_base(p, normalize(vec3(-g.x, g.y, 1.0))));
+    return (hl.x * 0.6 + hl.z * 0.4) * u.sheen.z * 0.14;   // a soft sheen, well under the glass's glare
+}
+// The floating glass's own glare (menus, sheets, the folder palette): its wells
+// and pills curve too.
+fn float_glare(p: vec2<f32>, fd: f32) -> f32 {
+    var out = vec2(0.0);
+    var ed = fd;
+    if (fd > -1.25 * u.shadow) {
+        out = grad_n(vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
+                          float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0))));
     }
-    let sb_ = spec_base(p, n);
-    let s = (pow(sb_, 10.0) * 0.6 + pow(sb_, 70.0) * 0.4) * u.sheen.z * 0.14;   // lustre: a soft sheen, well under the glass's glare
-    return vec4(vec3(s), 1.0);
+    let wd = well_d(p);
+    if (wd < 0.0) { ed = wd; out = -sd_n(p, 0); }
+    let bd = bead_d(p);
+    if (bd < 0.0) { ed = bd; out = sd_n(p, 1); }
+    return glare(p, ed, out);
 }
 
+// Near the floating glass, which takes its own glare.
+@fragment fn fs_lustre_float(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    if (u.tint.a < 0.0) { discard; }   // debug: no light passes
+    let fd = float_d(p);
+    if (fd < 0.0) { return vec4(vec3(float_glare(p, fd)), 1.0); }
+    return vec4(vec3(sheen_at(p, fld_a(p))), 1.0);
+}
+@fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
+    let p = v.pos.xy;
+    if (u.tint.a < 0.0) { discard; }
+    return vec4(vec3(sheen_at(p, fld_a(p))), 1.0);
+}
 // Opaque sheet: alpha back to 1 after the light passes have read it.
 @fragment fn fs_fix(v: VO) -> @location(0) vec4<f32> {
     return vec4(0.0, 0.0, 0.0, 1.0);
