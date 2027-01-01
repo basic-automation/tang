@@ -35,6 +35,15 @@ struct U {
     topo_a: vec4<f32>,
     topo_b: vec4<f32>,
     topo_k: vec4<f32>,
+    // The same for every pixel, so worked out once a frame (emboss.rs, `light`):
+    // toward the light on screen (xy), its reach (z); the strip light's axis and
+    // its direction square to that axis.
+    lit: vec4<f32>,
+    strip_a: vec4<f32>,
+    strip_l: vec4<f32>,
+    // The shapes come sorted by kind; where each run ends: keys and cards, all that
+    // the fields hold, wells, raised pills (the floating glass runs to `count`).
+    runs: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -90,9 +99,48 @@ struct FieldOut { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
 @fragment fn fs_field(v: VO) -> FieldOut {
     // Half resolution: this texel's centre in screen px.
     let p = v.pos.xy * 2.0;
-    let c = vec4(FAR);
-    let a = min(vec4(key_d_slow(p), key_hard_slow(p), dock_d_slow(p).x, panel_d_slow(p)), c);
-    let b = min(vec4(finish_d_slow(p, 1.5, 2.5), finish_d_slow(p, 5.5, 6.5), finish_d_slow(p, 5.5, 7.5), finish_d_slow(p, 6.5, 7.5)), c);
+    // One walk over the shapes fills every field.
+    var d = 1e9; var own = 1e9; var hard = 1e9;      // keys: fused, on their own, unfused
+    var dock = 1e9; var blob = 1e9; var panel = 1e9;
+    var bar = 1e9; var card = 1e9; var lit = 1e9;
+    let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
+    for (var i = 0u; i < u.runs.y; i = i + 1u) {
+        let a = shapes[3u * i];
+        let b = shapes[3u * i + 1u];
+        let z = b.z;
+        if (z > 2.5 && z < 5.5 || z > 7.5) {
+            if (z > 3.5 && z < 4.5) {
+                let ld = lobe_d(p, a, b);
+                if (blob > 1e8) { blob = ld; } else {
+                    let h = clamp(0.5 + 0.5 * (blob - ld) / kk, 0.0, 1.0);
+                    blob = mix(blob, ld, h) - kk * h * (1.0 - h);
+                }
+            } else if (z > 4.5 && z < 5.5) { panel = min(panel, sd_shape(p, a, b)); }
+            else { dock = min(dock, sd_shape(p, a, b)); }
+            continue;
+        }
+        let c = shapes[3u * i + 2u];
+        let di = raised_d(p, a, b, c);
+        if (z > 1.5 && z < 2.5) { bar = min(bar, di); continue; }
+        if (z > 6.5) { lit = min(lit, di); continue; }
+        if (z > 5.5) { card = min(card, di); }
+        if (is_tall(b)) { continue; }
+        hard = min(hard, di);
+        // Smooth union: neighbouring bulges flow into each other instead of
+        // meeting at a crease. Cards in a list and pills in a well keep to themselves.
+        if (c.x > -1e8 || c.y < 1e8 || c.z != 1.0) { own = min(own, di); continue; }
+        // The first key takes its own distance: blending against the 1e9
+        // start loses f32 precision (64 px steps) and swelled that key into
+        // a blocky plate.
+        if (d > 1e8) { d = di; continue; }
+        let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
+        d = mix(d, di, hh) - kk * hh * (1.0 - hh);
+    }
+    // The wordmark's letters are raised like a card (on their own: no fusing).
+    let wd = word_d(p);
+    card = min(card, wd);
+    let a = min(vec4(min(min(d, own), wd), min(hard, wd), min(dock, blob), panel), vec4(FAR));
+    let b = min(vec4(bar, card, min(card, lit), lit), vec4(FAR));
     return FieldOut(a, b);
 }
 
@@ -173,10 +221,11 @@ fn cup_lit(col: vec3<f32>, d: f32, toward: f32, away: f32) -> vec3<f32> {
     return mix(mix(col, col * 0.93, di * rim), vec3(1.0), li * rim * 0.25);
 }
 // Cards and keys: their slopes and cups.
-fn keys_lit(p: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> {
-    let kd = key_d(p);
-    let c = slope_lit(col, key_up(p) * steep(kd, 1.0), tw, reach);
-    if (kd > 0.0) { return c; }
+fn keys_lit(p: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> { return keys_lit_at(p, key_d(p), key_up(p), col, tw, reach); }
+fn keys_lit_at(p: vec2<f32>, kd: f32, up: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> {
+    let c = slope_lit(col, up * steep(kd, 1.0), tw, reach);
+    // (The cup's shading is all in its first ~2 dp-steps: none deeper in.)
+    if (kd > 0.0 || -kd - u.shadow * 0.375 > u.shadow * 0.9) { return c; }
     let io = tw * u.shadow * 0.2 * reach;
     return cup_lit(c, kd, key_d(p + io), key_d(p - io));
 }
@@ -190,8 +239,6 @@ fn prof(d: f32) -> f32 {
     return 1.0 - 0.3 * q * q * (3.0 - 2.0 * q);
 }
 
-// Signed distance to the nearest key (negative inside one).
-// Hard (plain min) distance to the nearest key: each tile on its own.
 // A raised shape's distance. Sliding under a list's edge the sheet settles flat
 // just inside it (its foot ends on the line: nothing shows past it); a squeezed
 // shape's slope is that much narrower.
@@ -205,104 +252,18 @@ fn raised_d(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> f32 {
     }
     return select(d, d * c.z, d > 0.0);
 }
-fn key_hard_slow(p: vec2<f32>) -> f32 {
-    var d = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; }
-        d = min(d, raised_d(p, a, b, shapes[3u * i + 2u]));
+// A palette arc (finish 4): a band around centre a.xy, radius a.z, half thickness
+// a.w, mid angle b.x (0 up, clockwise), half span b.y; round ends.
+fn lobe_d(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>) -> f32 {
+    let q = p - a.xy;
+    let ang = atan2(q.x, -q.y);
+    var dphi = ang - b.x;
+    dphi = dphi - 6.2831853 * floor((dphi + 3.14159265) / 6.2831853);
+    if (abs(dphi) > b.y) {
+        let e = b.x + sign(dphi) * b.y;
+        return length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
     }
-    return min(d, word_d(p));
-}
-
-fn key_d_slow(p: vec2<f32>) -> f32 {
-    var d = 1e9;
-    var own = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if ((b.z > 1.5 && b.z < 5.5) || b.z > 6.5 || is_tall(b)) { continue; } // glass (command bar, dock) isn't raised; cards are
-        // Smooth union: neighbouring bulges flow into each other instead of
-        // meeting at a crease.
-        let c = shapes[3u * i + 2u];
-        let di = raised_d(p, a, b, c);
-        // Cards in a list and pills in a well keep to themselves.
-        if (c.x > -1e8 || c.y < 1e8 || c.z != 1.0) { own = min(own, di); continue; }
-        let kk = u.shadow * 3.0;                // 24 dp: close tiles fuse into one
-        // The first key takes its own distance: blending against the 1e9
-        // start loses f32 precision (64 px steps) and swelled that key into
-        // a blocky plate.
-        if (d > 1e8) { d = di; continue; }
-        let hh = clamp(0.5 + 0.5 * (d - di) / kk, 0.0, 1.0);
-        d = mix(d, di, hh) - kk * hh * (1.0 - hh);
-    }
-    // The wordmark's letters are raised like a card (on their own: no fusing).
-    return min(min(d, own), word_d(p));
-}
-
-// The dock: (signed distance, centre, half size, radius) of the nearest dock shape.
-// Lobes (finish 4) are circles merged with a smooth minimum into one blob.
-fn dock_d_slow(p: vec2<f32>) -> vec4<f32> {
-    var r = vec4(1e9, 0.0, 0.0, 0.0);
-    var blob = 1e9;
-    let k = u.shadow * 3.0;                    // ~24 dp of merging
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if ((b.z < 2.5 || b.z > 4.5) && abs(b.z - 8.0) > 0.5) { continue; }
-        // Floating glass (palette, name pill) is drawn later, over the UI.
-        if (u.cells.w > 0.5 && (b.z > 3.5 && b.z < 4.5 || b.z > 7.5)) { continue; }
-        if (b.z > 3.5 && b.z < 4.5) {
-            // Arc band around centre a.xy: radius a.z, half thickness a.w,
-            // mid angle b.x (0 up, clockwise), half span b.y; round ends.
-            let q = p - a.xy;
-            let ang = atan2(q.x, -q.y);
-            var dphi = ang - b.x;
-            dphi = dphi - 6.2831853 * floor((dphi + 3.14159265) / 6.2831853);
-            var d = abs(length(q) - a.z) - a.w;
-            if (abs(dphi) > b.y) {
-                let e = b.x + sign(dphi) * b.y;
-                d = length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
-            }
-            if (blob > 1e8) { blob = d; } else {
-                let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
-                blob = mix(blob, d, h) - k * h * (1.0 - h);
-            }
-            continue;
-        }
-        let d = sd_shape(p, a, b);
-        if (d < r.x) { r = vec4(d, f32(i), 0.0, 0.0); }
-    }
-    // Pills (dock, folder name) and the palette flow together.
-    // The palette and the dock are separate pieces of glass: no blending.
-    r.x = min(r.x, blob);
-    return r;
-}
-
-// Cards (flat-topped raised paper) and the command bar (pressed in).
-fn finish_d_slow(p: vec2<f32>, lo: f32, hi: f32) -> f32 {
-    var d = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if (b.z < lo || b.z > hi) { continue; }
-        d = min(d, raised_d(p, a, b, shapes[3u * i + 2u]));
-    }
-    if (lo < 6.0 && hi > 6.0) { d = min(d, word_d(p)); }   // the wordmark is a card
-    return d;
-}
-
-// Floating glass panels (dock folders): hard union of their pills.
-fn panel_d_slow(p: vec2<f32>) -> f32 {
-    var d = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if (b.z < 4.5 || b.z > 5.5) { continue; }
-        d = min(d, sd_shape(p, a, b));
-    }
-    return d;
+    return abs(length(q) - a.z) - a.w;
 }
 
 // The liquid-glass body at p, gd px inside an edge whose outward normal is
@@ -349,13 +310,6 @@ fn glass_body(p: vec2<f32>, gd: f32, outn: vec2<f32>, tw: vec2<f32>, sc: f32) ->
 
 // Outward normal of a distance field at p.
 fn grad_n(gd_px: vec2<f32>) -> vec2<f32> { return gd_px / max(length(gd_px), 1e-5); }
-
-// Direction to the room's (overhead) light, screen axes with y down. Shadows
-// and slope shading use this real light; the sheen uses its reflection.
-fn key_light() -> vec3<f32> {
-    let g0 = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
-    return vec3(g0.x, -g0.y, g0.z);
-}
 
 // ---- Paper: hash noise in device px, so the grain is as fine as the screen. ----
 fn hash(p: vec2<f32>) -> f32 {
@@ -406,25 +360,14 @@ fn spec(p: vec2<f32>, n: vec3<f32>, k: f32) -> f32 { return pow(spec_base(p, n),
 // for a highlight of that sharpness (one base serves several).
 fn spec_base(p: vec2<f32>, n: vec3<f32>) -> f32 {
     let vp = u.viewport;
-    // The light hangs above and in front of the viewer: "up" turned 45° toward
-    // the viewer, so the bar crosses the middle with the phone at 45° (most
-    // grips are 30–60°), enters at the top near 13° and leaves the bottom near 77°.
-    let g0 = normalize(vec3(u.sheen.x, u.sheen.y, u.sheen.w));
-    let k45 = 0.70710678;
-    let up = normalize(vec3(g0.x, g0.y * k45 - g0.z * k45, g0.y * k45 + g0.z * k45));
     let pt = vec3(p.x - vp.x * 0.5, vp.y * 0.5 - p.y, 0.0);
     let eye = vec3(0.0, 0.0, vp.y * 0.8);
     let v = normalize(eye - pt);
     let r = reflect(-v, n);
-    // The strip runs across the screen, turned by the phone's real roll
-    // angle (sideways tilt against the rest of gravity): 30° of roll turns
-    // it 30°. (Taking it from `up` spun it wildly: at a 45° grip `up` points
-    // out of the screen, so a 1–2° roll swung the strip a quarter turn.)
-    let roll = 2.0 * atan2(g0.x, max(length(g0.yz), 1e-4)); // 2:1 — between 1:1 and the old over-spin
-    let a = vec3(cos(roll), -sin(roll), 0.0);
     // Along the strip every direction is lit: compare only across it.
+    let a = u.strip_a.xyz;
     let rp = normalize(r - a * dot(r, a));
-    let lp = normalize(up - a * dot(up, a));
+    let lp = u.strip_l.xyz;
     return max(dot(rp, lp), 0.0);
 }
 
@@ -493,10 +436,8 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     let free = rate(td, 2.0);
     let rise = 2.0 - prof(key_d(p));
     let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
-    let l = key_light();
-    let lxy = length(l.xy);
-    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
-    let reach = clamp(lxy / 0.7, 0.4, 1.6);
+    let tw = u.lit.xy;   // toward the light
+    let reach = u.lit.z;
     // The print and the content ride up with the sheet.
     let q = p + up * ride(td, 2.0) * mix(rise, 1.5, free) / 1.5;
     // Raised paper (a card's top, the hill's) shows a quarter of the wallpaper: as
@@ -532,31 +473,41 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
 @fragment fn fs_sheet(v: VO) -> @location(0) vec4<f32> { return vec4(fs_body(v).rgb, 0.6); }
 fn fs_body(v: VO) -> vec4<f32> { return body_at(v.pos.xy); }
 fn body_at(p: vec2<f32>) -> vec4<f32> {
-    let l = key_light();
-    let lxy = length(l.xy);
-    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);   // toward the light
+    let tw = u.lit.xy;   // toward the light
     // The light's reach: ~1 at a normal hold, more as it drops (phone tilted),
     // less as it climbs overhead (phone flat).
-    let reach = clamp(lxy / 0.7, 0.4, 1.6);
-    let kd = key_d(p);
-    // The print rides up the slope with the sheet: read it from further in.
-    let shift = key_up(p) * ride(kd, 1.0);
-    var col = keys_lit(p, wall_with(p + shift, wall_k(p)), tw, reach);
+    let reach = u.lit.z;
+    let fa_ = fld_a(p);
+    let fb_ = fld_b(p);
+    let kd = fa_.x;
+    var shift = vec2(0.0);
+    var col = vec3(0.0);
+    if (kd >= foot_px(1.0)) {
+        // Flat paper, which is most of the screen: no slope to work out.
+        col = wall_with(p, wall_k_raised(p, 0.0));
+    } else {
+        // Well inside a top nothing slopes either.
+        var up = vec2(0.0);
+        if (kd > -1.1 * foot_px(1.0)) { up = key_up(p); }
+        // The print rides up the slope with the sheet: read it from further in.
+        shift = up * ride(kd, 1.0);
+        col = keys_lit_at(p, kd, up, wall_with(p + shift, wall_k_raised(p, rate(kd, 1.0))), tw, reach);
+    }
     // The map's terrain pushes the sheet up the same way, at each contour.
     let topo = topo_up(p);
     if (any(topo != vec2(0.0))) { col = slope_lit(col, topo, tw, reach); }
-    if (kd <= 0.0) {
+    if (kd <= 0.0 && fb_.y > 0.0) {
         // The icon sits in the cup and casts a crisp shadow onto its floor,
         // away from the light (icon = key inset by its 10 dp pad).
         let sc = u.shadow / 8.0;
         let idist = key_hard(p + tw * 3.0 * sc * reach) + 10.0 * sc;
         let ish = 1.0 / (1.0 + exp(idist * 1.7 / (2.0 * sc)));
         // (A card has no icon in it: no icon shadow.)
-        if (finish_d(p, 5.5, 6.5) > 0.0) { col = mix(col, col * 0.8, ish); }
+        col = mix(col, col * 0.8, ish);
     }
     // The command bar is pressed into the paper (the design): shadow inside
     // its lit (top) wall, a highlight along the far (bottom) one.
-    let bd = finish_d(p, 1.5, 2.5);
+    let bd = fb_.x;
     if (bd < 0.0) {
         let sc = u.shadow / 8.0;
         // The walls follow the room light like the keys: the shadow falls from
@@ -576,10 +527,9 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     // The liquid-glass dock (the design's Dock (glass)): a soft drop shadow
     // under it, then a frosted pill that bends what's behind it at its edges,
     // a white inner glow, and a white rim brightest on the side facing the light.
-    let dd = dock_d(p);
-    if (dd.x < 5.0e4) {
+    let gd = fa_.z;
+    if (gd < u.shadow * 15.0) {                        // (its shadow is gone by 120 dp)
         let sc = u.shadow / 8.0;                       // px per dp
-        let gd = dd.x;
         if (gd > 0.0) {
             let sdo = dock_d(p - vec2(0.0, 14.0 * sc)).x;
             let s = 1.0 / (1.0 + exp(sdo * 1.7 / (14.0 * sc)));
@@ -594,8 +544,8 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     }
     // Dock folders: glass panels floating above the dock, casting a soft
     // shadow on it.
-    let pd = panel_d(p);
-    if (pd < 5.0e4) {
+    let pd = fa_.w;
+    if (pd < u.shadow * 15.0) {
         let sc = u.shadow / 8.0;
         if (pd > 0.0) {
             // Cast away from the light and down onto the dock (the panels float
@@ -651,13 +601,13 @@ fn tooth_lift(p: vec2<f32>) -> f32 {
     var c = vec2(0.0);
     var hs = vec2(0.0);
     var rr = 0.0;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
+    for (var i = 0u; i < u.runs.x; i = i + 1u) {
         let b = shapes[3u * i + 1u];
+        if (b.z > 1.5) { continue; }           // glass/dock/cards: lit in the paper and lustre passes
+        let a = shapes[3u * i];
         let ci = (a.xy + a.zw) * 0.5;
         let hi = (a.zw - a.xy) * 0.5;
         let di = sd_round_rect(p, ci, hi, b.x);
-        if (b.z > 1.5) { continue; }           // glass/dock/cards: lit in the paper and lustre passes
         if (di < d) { d = di; fin = b.z; c = ci; hs = hi; rr = b.x; }
     }
     // Only the known shapes for now; text and other UI are left unlit.
@@ -695,24 +645,35 @@ fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
 @fragment fn fs_lustre(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
     if (u.tint.a < 0.0) { discard; }   // debug: no light passes
-    let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
-                 height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0 + topo_up(p) * 2.2 / foot_px(1.0);
+    let fa_ = fld_a(p);
+    var g = topo_up(p) * 2.2 / foot_px(1.0);
+    // Flat paper and the floor of a cup have no slope.
+    if ((fa_.x < foot_px(1.0) + 2.0 && fa_.x > -u.shadow * 1.275 - 2.0) || tall_d(p) < foot_px(2.0) + 2.0) {
+        g += vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
+                  height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
+    }
     let n = normalize(vec3(-g.x, g.y, 1.0));
     // Glass (dock, palettes, panels) takes the light like glass: a sharp
     // glare on its flat top and a bright line where its rounded edge curves.
     // Floating glass (menus, folder palette) takes the same glare: it is
     // looked for only in the rows it covers (clip.zw).
     let fl = p.y > u.clip.z - 2.0 && p.y < u.clip.w + 2.0;
-    let gd = min(glass_d(p), select(1e9, float_d(p), fl));
+    var fd = 1e9;
+    if (fl) { fd = float_d(p); }
+    let gd = min(min(fa_.z, fa_.w), fd);
     if (gd < 0.0) {
         let sc = u.shadow / 8.0;
-        var gg = vec2(glass_d(p + vec2(1.0, 0.0)) - glass_d(p - vec2(1.0, 0.0)),
-                      glass_d(p + vec2(0.0, 1.0)) - glass_d(p - vec2(0.0, 1.0)));
-        if (fl && float_d(p) <= gd + 0.001) {
-            gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
-                      float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
+        var out = vec2(0.0);
+        // Only the outer 10 dp curve; the rest of the top is flat.
+        if (gd > -10.0 * sc) {
+            if (fd <= gd + 0.001) {
+                out = grad_n(vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
+                                  float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0))));
+            } else {
+                out = grad_n(vec2(glass_d(p + vec2(1.0, 0.0)) - glass_d(p - vec2(1.0, 0.0)),
+                                  glass_d(p + vec2(0.0, 1.0)) - glass_d(p - vec2(0.0, 1.0))));
+            }
         }
-        var out = grad_n(gg);
         var ed = gd;
         if (fl) {
             let wd = well_d(p);
@@ -744,29 +705,16 @@ fn snap_at(p: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(snap, smp, clamp(p, vec2(0.5), u.viewport - 0.5) / u.viewport, 0.0).rgb;
 }
 
-// The palette's arcs (smooth-merged) and the name pill (finish 8).
+// The palette's arcs (smooth-merged) and the glass cards (finish 8).
 fn float_d(p: vec2<f32>) -> f32 {
     var blob = 1e9;
     var pill = 1e9;
     let k = u.shadow * 3.0;
-    for (var i = 0u; i < u.count; i = i + 1u) {
+    for (var i = u.runs.w; i < u.count; i = i + 1u) {
         let a = shapes[3u * i];
         let b = shapes[3u * i + 1u];
-        if (abs(b.z - 8.0) < 0.5) {
-            if (b.y < -0.5) { continue; }   // a well, not glass of its own
-            pill = min(pill, sd_shape(p, a, b));
-            continue;
-        }
-        if (abs(b.z - 4.0) > 0.5) { continue; }
-        let q = p - a.xy;
-        let ang = atan2(q.x, -q.y);
-        var dphi = ang - b.x;
-        dphi = dphi - 6.2831853 * floor((dphi + 3.14159265) / 6.2831853);
-        var d = abs(length(q) - a.z) - a.w;
-        if (abs(dphi) > b.y) {
-            let e = b.x + sign(dphi) * b.y;
-            d = length(q - a.z * vec2(sin(e), -cos(e))) - a.w;
-        }
+        if (b.z > 7.5) { pill = min(pill, sd_shape(p, a, b)); continue; }
+        let d = lobe_d(p, a, b);
         if (blob > 1e8) { blob = d; } else {
             let h = clamp(0.5 + 0.5 * (blob - d) / k, 0.0, 1.0);
             blob = mix(blob, d, h) - k * h * (1.0 - h);
@@ -778,15 +726,12 @@ fn float_d(p: vec2<f32>) -> f32 {
 // Raised glass pills sitting on floating glass (finish 8, height -2).
 fn bead_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if (abs(b.z - 8.0) < 0.5 && b.y < -1.5) {
-            // A pill riding in a well is trimmed to the well; one on open glass (a button) isn't.
-            var di = sd_shape(p, a, b);
-            if (well_d((a.xy + a.zw) * 0.5) < 0.0) { di = max(di, well_d(p) + 2.0); }
-            d = min(d, di);
-        }
+    var wd = 1e9;
+    if (u.runs.w > u.runs.z) { wd = well_d(p); }
+    for (var i = u.runs.z; i < u.runs.w; i = i + 1u) {
+        // A pill riding in a well (the third vector's w) is trimmed to the well; one on open glass (a button) isn't.
+        let di = sd_shape(p, shapes[3u * i], shapes[3u * i + 1u]);
+        d = min(d, select(di, max(di, wd + 2.0), shapes[3u * i + 2u].w > 0.5));
     }
     return d;
 }
@@ -794,11 +739,7 @@ fn bead_d(p: vec2<f32>) -> f32 {
 // Wells pressed into the floating glass (finish 8, height -1): inset tracks.
 fn well_d(p: vec2<f32>) -> f32 {
     var d = 1e9;
-    for (var i = 0u; i < u.count; i = i + 1u) {
-        let a = shapes[3u * i];
-        let b = shapes[3u * i + 1u];
-        if (abs(b.z - 8.0) < 0.5 && b.y < -0.5 && b.y > -1.5) { d = min(d, sd_shape(p, a, b)); }
-    }
+    for (var i = u.runs.y; i < u.runs.z; i = i + 1u) { d = min(d, sd_shape(p, shapes[3u * i], shapes[3u * i + 1u])); }
     return d;
 }
 
@@ -825,14 +766,15 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
     let p = v.pos.xy;
     let gd = float_d(p);
     let sc = u.shadow / 8.0;
-    let l = key_light();
-    let lxy = length(l.xy);
-    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
+    let tw = u.lit.xy;   // toward the light
     if (gd > 0.5) { discard; }
     if (u.tint.a < -0.5) { return vec4(1.0, 0.0, 0.0, 1.0); }   // debug: the floating glass in red
-    let gg = vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
-                  float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0)));
-    let outn = grad_n(gg);
+    // Past 72 dp in nothing bends: the edge's direction isn't needed.
+    var outn = vec2(0.0);
+    if (gd > -72.0 * sc) {
+        outn = grad_n(vec2(float_d(p + vec2(1.0, 0.0)) - float_d(p - vec2(1.0, 0.0)),
+                           float_d(p + vec2(0.0, 1.0)) - float_d(p - vec2(0.0, 1.0))));
+    }
     // The dock's glass (glass_warp / glass_finish), reading the frame copy.
     let w = glass_warp(p, gd, outn, sc);
     var gc = vec3(snap_at(w.q - w.dsp).r, snap_at(w.q).g, snap_at(w.q + w.dsp).b) * 2.0;
@@ -857,9 +799,7 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
         // its light-side lip casts down onto the floor.
         let ws = sc * 1.8;
         var wc = glass_at(p, wd, -sd_n(p, 0), tw, ws);
-        let lip = well_d(p - tw * 7.0 * sc + vec2(0.0, 7.0 * sc));
-        let ls = 1.0 / (1.0 + exp(-lip * 1.7 / (6.0 * sc)));
-        wc = min(wc, vec3(1.0)) * (1.0 - 0.0 * ls);   // the lips' shade is a UI overlay (it covers the contents too)
+        wc = min(wc, vec3(1.0));   // the lips' shade is a UI overlay (it covers the contents too)
         // The pill's shadow on the floor, cast away from the light.
         let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
         let ps = 1.0 / (1.0 + exp(so * 1.7 / (6.0 * sc)));
@@ -870,7 +810,7 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
     }
     // A raised pill on it: the same glass again, normal outward.
     let bd = bead_d(p);
-    if (bd > 0.0 && wd > 0.5) {
+    if (bd > 0.0 && bd < 56.0 * sc && wd > 0.5) {
         // A pill standing on the open glass (a sheet's button) casts a shadow on it.
         let so = bead_d(p + tw * 4.0 * sc - vec2(0.0, 4.0 * sc));
         gc = gc * (1.0 - 0.25 / (1.0 + exp(so * 1.7 / (6.0 * sc))));
@@ -891,9 +831,7 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
 @fragment fn fs_float_shadow(v: VO) -> @location(0) vec4<f32> {
     let p = v.pos.xy;
     let sc = u.shadow / 8.0;
-    let l = key_light();
-    let lxy = length(l.xy);
-    let tw = select(vec2(-0.7071, 0.7071), l.xy / max(lxy, 1e-5), lxy > 0.02);
+    let tw = u.lit.xy;   // toward the light
     if (float_d(p) < 0.0) { discard; }
     let so = float_d(p + tw * 6.0 * sc - vec2(0.0, 6.0 * sc));
     let s = 1.0 / (1.0 + exp(so * 1.7 / (10.0 * sc)));

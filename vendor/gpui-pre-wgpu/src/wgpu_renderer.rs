@@ -1636,8 +1636,8 @@ impl WgpuRenderer {
                             let Some(m) = m.filter(|m| range.contains(m)) else { continue };
                             self.draw_instances(&instance_bindings.quads, &self.resources().pipelines.quads, instance_range(from..m), &mut pass);
                             from = m + 1;
-                            // The area it paints (the float glass: everything).
-                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => Some((0, 0, viewport.0, viewport.1)) }.unwrap_or_default();
+                            // The area it paints (the float glass: its cards and their shadow).
+                            let (x, y, w, h) = match kind { 0 => paper_rect, 1 => tall_rect, 3 => edge_rect, _ => self.emboss.as_ref().map(|e| e.float_rect) }.unwrap_or_default();
                             if w == 0 || h == 0 { continue; }
                             if kind == 1 || kind == 2 {
                                 // Copy what's drawn so far, to read it back bent.

@@ -235,6 +235,8 @@ pub(crate) struct Gpu {
     field: Option<((u32, u32), wgpu::Texture, wgpu::Texture)>,
     field_key: Vec<f32>,
     field_dirty: bool,
+    /// The floating glass's reach this frame (x, y, w, h).
+    pub(crate) float_rect: (u32, u32, u32, u32),
     field_pipe: wgpu::RenderPipeline,
     field_layout: wgpu::BindGroupLayout,
     field_bg: Option<wgpu::BindGroup>,
@@ -375,13 +377,13 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 272, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 336, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 48) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
         Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None,
-            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
+            field: None, field_key: Vec::new(), field_dirty: true, float_rect: (0, 0, 0, 0), field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -488,11 +490,33 @@ impl Gpu {
         }
         let n = st.shapes.len().min(MAX_SHAPES);
         let mut data: Vec<f32> = Vec::with_capacity(n.max(1) * 12);
-        for sh in &st.shapes[..n] { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, pack_corners(sh.corners), sh.clip[0], sh.clip[1], sh.squeeze, 0.0]); }
+        // Sorted by kind, so each effect walks only its own shapes: keys and cards, the
+        // rest the fields hold, then (drawn later, over the UI) wells, pills, glass.
+        let float = float_ok();
+        let kind = |sh: &Shape| match sh.finish {
+            Finish::Gloss => 0,
+            Finish::Card if sh.height <= 1.5 => 0,
+            Finish::Float if float && sh.height < -1.5 => 3,
+            Finish::Float if float && sh.height < -0.5 => 2,
+            Finish::Float | Finish::Lobe if float => 4,
+            _ => 1,
+        };
+        let mut sorted: Vec<(Shape, f32)> = st.shapes[..n].iter().map(|s| (s.clone(), 0.0)).collect();
+        sorted.sort_by_key(|(s, _)| kind(s));
+        let upto = |k: i32| sorted.iter().filter(|(s, _)| kind(s) <= k).count();
+        let runs = [upto(0) as u32, upto(1) as u32, upto(2) as u32, upto(3) as u32];
+        // Does a pill ride in a well (its centre inside one)?
+        let wells: Vec<Shape> = sorted[runs[1] as usize..runs[2] as usize].iter().map(|s| s.0.clone()).collect();
+        for (s, riding) in &mut sorted[runs[2] as usize..runs[3] as usize] {
+            let c = [(s.rect[0] + s.rect[2]) * 0.5, (s.rect[1] + s.rect[3]) * 0.5];
+            *riding = if wells.iter().any(|w| inside(c, w.rect, w.radius)) { 1.0 } else { 0.0 };
+        }
+        for (sh, riding) in &sorted { data.extend_from_slice(&sh.rect); data.extend_from_slice(&[sh.radius, sh.height, match sh.finish { Finish::Gloss => 1.0, Finish::Glass => 2.0, Finish::Dock => 3.0, Finish::Lobe => 4.0, Finish::Panel => 5.0, Finish::Card => 6.0, Finish::Lit => 7.0, Finish::Float => 8.0 }, pack_corners(sh.corners), sh.clip[0], sh.clip[1], sh.squeeze, *riding]); }
         if data.is_empty() { data.resize(12, 0.0) }
         queue.write_buffer(&self.shapes, 0, bytemuck_f32(&data));
         // The fields depend on the shapes, their count and the floating-glass flag.
-        let mut key = data.clone();
+        // (Not on the floating glass, which is worked out where it's drawn.)
+        let mut key = data[..runs[1] as usize * 12].to_vec();
         key.push(if float_ok() { 1.0 } else { 0.0 });
         if key != self.field_key { self.field_key = key; self.field_dirty = true; }
         self.opaque = st.wall.is_some() || (st.look.paper.is_some() && !st.look.grain_over);
@@ -509,6 +533,16 @@ impl Gpu {
             }
         }
         if !float_ok() { (fy0, fy1) = (1e9, -1e9); }
+        // All the floating glass, with room for its shadow and for what its lens reads.
+        let mut fb = [1e9f32, 1e9, -1e9, -1e9];
+        for (sh, _) in &sorted[runs[3] as usize..] {
+            let b = if sh.finish == Finish::Lobe { let e = sh.rect[2] + sh.rect[3]; [sh.rect[0] - e, sh.rect[1] - e, sh.rect[0] + e, sh.rect[1] + e] } else { sh.rect };
+            fb = [fb[0].min(b[0]), fb[1].min(b[1]), fb[2].max(b[2]), fb[3].max(b[3])];
+        }
+        let m = st.look.shadow * 8.0;   // 64 dp
+        let (x0, y0) = ((fb[0] - m).clamp(0.0, viewport.0 as f32), (fb[1] - m).clamp(0.0, viewport.1 as f32));
+        let (x1, y1) = ((fb[2] + m).clamp(x0, viewport.0 as f32), (fb[3] + m).clamp(y0, viewport.1 as f32));
+        self.float_rect = (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
         let wdx = f32::from_bits(WORD_DX.load(std::sync::atomic::Ordering::Relaxed)).round();
         let wr = st.word.as_ref().map_or([0.0; 4], |w| [w.0 + wdx, w.1, w.2 as f32, w.3 as f32]);
         let (tr, trr) = st.shapes[..n].iter().find(|sh| matches!(sh.finish, Finish::Card) && sh.height > 1.5).map_or(([0.0; 4], [0.0; 4]), |sh| (sh.rect, [sh.radius, 1.0, 0.0, 0.0]));
@@ -517,12 +551,15 @@ impl Gpu {
         (trr[2], trr[3]) = *EDGE.lock().unwrap();
         let tp = |i: usize| topo.0[i].as_ref().map_or(([0.0f32, 0.0, 1.0, 1.0], 0.0f32), |t| (t.rect, t.alpha));
         let ((ra, aa), (rb, ab)) = (tp(0), tp(1));
-        let u: [f32; 68] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let (tw, reach, strip_a, strip_l) = light(l.up);
+        let rb_ = runs.map(f32::from_bits);
+        let u: [f32; 84] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
             l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3],
-            ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab];
+            ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab,
+            tw[0], tw[1], reach, 0.0, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }
@@ -613,6 +650,38 @@ impl Gpu {
         pass.set_pipeline(if self.opaque { &self.lustre_opaque } else { &self.lustre });
         pass.draw(0..3, 0..1);
     }
+}
+
+/// Is `c` inside the rounded rect?
+fn inside(c: [f32; 2], r: [f32; 4], rad: f32) -> bool {
+    let q = [0, 1].map(|i| (c[i] - (r[i] + r[i + 2]) * 0.5).abs() - (r[i + 2] - r[i]) * 0.5 + rad);
+    q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - rad < 0.0
+}
+
+/// The room light for a frame, from the direction up to it (screen axes, y up):
+/// toward it on screen (y down) and its reach, for shadows and slopes; then, for
+/// the sheen, the strip light's axis and its direction square to that axis.
+fn light(up: [f32; 3]) -> ([f32; 2], f32, [f32; 3], [f32; 3]) {
+    let norm = |v: [f32; 3]| { let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9); v.map(|x| x / n) };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let g = norm(up);
+    let lxy = g[0].hypot(g[1]);
+    let tw = if lxy > 0.02 { [g[0] / lxy, -g[1] / lxy] } else { [-0.7071, 0.7071] };
+    // ~1 at a normal hold, more as the light drops (phone tilted), less overhead (flat).
+    let reach = (lxy / 0.7).clamp(0.4, 1.6);
+    // The light hangs above and in front of the viewer: "up" turned 45° toward
+    // the viewer, so the bar crosses the middle with the phone at 45° (most
+    // grips are 30–60°), enters at the top near 13° and leaves the bottom near 77°.
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    let l = norm([g[0], g[1] * k - g[2] * k, g[1] * k + g[2] * k]);
+    // The strip runs across the screen, turned by the phone's real roll angle
+    // (sideways tilt against the rest of gravity), 2:1. (Taking it from `l` spun it
+    // wildly: at a 45° grip it points out of the screen, so a 1–2° roll swung the
+    // strip a quarter turn.)
+    let roll = 2.0 * g[0].atan2(g[1].hypot(g[2]).max(1e-4));
+    let a = [roll.cos(), -roll.sin(), 0.0];
+    let d = dot(l, a);
+    (tw, reach, a, norm([l[0] - a[0] * d, l[1] - a[1] * d, l[2] - a[2] * d]))
 }
 
 /// Four corner shares packed as bytes into an f32's bits (0 = uniform).
