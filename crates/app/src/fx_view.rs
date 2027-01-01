@@ -246,6 +246,8 @@ impl Motion {
                 // Exiting scrim: drawn as a plain, non-occluding dim so a tap
                 // during the exit reaches what is below (taps stay immediate).
                 if exiting && layers == Layers::ScrimFirst && i == 0 {
+                    // Glass has no scrim to take away.
+                    if tang_ui::skin::on() { return div().absolute().size_0().into_any_element() }
                     return div().absolute().inset_0().bg(gpui::rgba(0x0000_0059)).opacity(scrim.alpha).into_any_element();
                 }
                 let l = match layers {
@@ -253,7 +255,8 @@ impl Motion {
                     Layers::One => one,
                     _ => full,
                 };
-                wrap(div().absolute().top_0().left_0().size_full(), &l).child(el).into_any_element()
+                wrap(div().absolute().top_0().left_0().size_full(), &l)
+                    .child(tang_ui::skin::level(l.alpha)).child(el).child(tang_ui::skin::level(1.0)).into_any_element()
             })
             .collect();
         // Only single-element modal sheets (their scrim is inside the element

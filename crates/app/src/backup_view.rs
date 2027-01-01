@@ -154,7 +154,7 @@ impl LauncherView {
             b.render(&t).children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
         };
         vec![
-            div().id("cfg-import-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+            div().id("cfg-import-scrim").absolute().inset_0().occlude().bg(tang_ui::scrim(t.bg(), 0x8c))
                 .children(self.a11y.mark(format!("{}cfg-import", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.config_import = None;

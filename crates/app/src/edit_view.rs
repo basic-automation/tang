@@ -324,7 +324,7 @@ impl LauncherView {
             .items_center()
             .ty(Type::P)
             .text_color(c(t.text()))
-            .bg(c(popup::muted(t)))
+            .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(t))) })
             .child(label.into())
     }
 
@@ -416,7 +416,7 @@ impl LauncherView {
                 d.relative()
                     .left(px(dx))
                     .top(px(dy - 6.0))
-                    .shadow(tang_ui::hard_shadow(t.text(), 3.0, 3.0))
+                    .when(!tang_ui::skin::on(), |d| d.shadow(tang_ui::hard_shadow(t.text(), 3.0, 3.0)))
             }
             // Drop cursor: an accent bar on the side the card will land
             // (before the target when moving back, after it when moving on).
@@ -919,7 +919,7 @@ impl LauncherView {
                     .inset_0()
                     .pt(px(top + 8.0))
                     .pb(px(bottom + 8.0))
-                    .bg(ca(t.bg(), 0xf0))
+                    .map(|d| if tang_ui::skin::on() { d.child(self.own_sheet()) } else { d.bg(ca(t.bg(), 0xf0)) })
                     .occlude()
                     .children(self.a11y.mark("cover/edit", ax::Role::Pane, title, 0))
                     .flex()
@@ -951,7 +951,7 @@ impl LauncherView {
                                     t.accent(),
                                     48.0,
                                 )
-                                .mr(px(-12.0))
+                                .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Raised)) } else { d.mr(px(-12.0)) })
                                 .on_click(cx.listener(
                                     |v, _, _w, cx| {
                                         v.workspace_rename_submit();
@@ -973,7 +973,7 @@ impl LauncherView {
                         } else {
                             (-32.0 * lv, 1.0 - lv)
                         };
-                        div()
+                        let el = div()
                             .id("edit-body")
                             .flex_1()
                             .min_h_0()
@@ -983,7 +983,8 @@ impl LauncherView {
                             .relative()
                             .left(px(dx))
                             .opacity(a)
-                            .child(body)
+                            .child(body);
+                        if tang_ui::skin::on() { super::feed_view::list_edges(el.into_any_element(), 0.0) } else { el.into_any_element() }
                     })
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .children({
@@ -993,6 +994,10 @@ impl LauncherView {
                             - self
                                 .tog(55, 0, matches!(screen, Edit::Pages))
                                 .clamp(0.0, 1.0);
+                        // An overlay's glass is drawn under the + glyph: the key leaves while one is open.
+                        let over = tang_ui::skin::on()
+                            && (self.edit.renaming.is_some() || self.edit.ws_menu.is_some() || self.edit.confirm.is_some() || self.edit.picker.is_some() || self.edit.add_page);
+                        let lv = lv * (1.0 - self.tog(705, 0, over).clamp(0.0, 1.0));
                         (lv > 0.0).then(|| {
                             div()
                                 .absolute()
@@ -1000,13 +1005,14 @@ impl LauncherView {
                                 .bottom(px(bottom + 80.0))
                                 .opacity(lv)
                                 .occlude()
+                                .children(tang_ui::skin::on().then(|| div().absolute().inset_0().child(tang_ui::skin::level(lv)).child(tang_ui::skin::float(24.0)).child(tang_ui::skin::level(1.0))))
                                 .child(
                                     self.fab(
                                         "ws-new",
                                         ax::NEW_WORKSPACE,
                                         tang_ui::glyph::Glyph::Plus,
                                         t.accent(),
-                                        t.bg(),
+                                        if tang_ui::skin::on() { t.accent() } else { t.bg() },
                                     )
                                     .on_click(cx.listener(
                                         |v, _, _w, cx| {
@@ -1203,7 +1209,7 @@ impl LauncherView {
                     gpui::anchored()
                         .anchor(gpui::Anchor::TopRight)
                         .snap_to_window_with_margin(px(8.0))
-                        .child(div().mt(px(popup::ROW_HIT)).child(m)),
+                        .child(div().mt(px(popup::ROW_HIT)).child(tang_ui::skin::level(lv)).child(m).child(tang_ui::skin::level(1.0))),
                 )
                 .with_priority(1)
                 .into_any_element()
@@ -1380,9 +1386,7 @@ impl LauncherView {
                 .h(px(chh))
                 .rounded(px(16.0))
                 .bg(c(th.bg()))
-                .border(px(if is_def { 2.5 } else { 1.5 }))
-                .border_color(c(if is_def { th.accent() } else { th.text() }))
-                .shadow(tang_ui::hard_shadow(th.accent(), 3.0, 3.0))
+                .map(|d| card_frame(d, &th, is_def))
                 // Clipped here, not on the card: the drop cursor sits outside it.
                 // A system-wallpaper look Tang can't read (no media permission): say so.
                 // motion: static (a label for a look with no readable wallpaper; it never comes and goes on its own)
@@ -1553,9 +1557,7 @@ impl LauncherView {
                             .h(px(card_h))
                             .rounded(px(16.0))
                             .bg(c(th.bg()))
-                            .border(px(if is_home { 2.5 } else { 1.5 }))
-                            .border_color(c(if is_home { th.accent() } else { th.text() }))
-                            .shadow(tang_ui::hard_shadow(th.accent(), 3.0, 3.0))
+                            .map(|d| card_frame(d, &th, is_home))
                             .opacity(1.0 - 0.45 * lv_dim.clamp(0.0, 1.0))
                             // Grid pages show the workspace wallpaper behind their icons.
                             .when(matches!(kind, PageKind::Grid), |d| {
@@ -1637,9 +1639,7 @@ impl LauncherView {
             .w(px(CARD_W))
             .h(px(card_h))
             .rounded(px(16.0))
-            .border_2()
-            .border_dashed()
-            .border_color(c(t.text_dim()))
+            .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Well)) } else { d.border_2().border_dashed().border_color(c(t.text_dim())) })
             .flex()
             .items_center()
             .justify_center()
@@ -1756,7 +1756,7 @@ impl LauncherView {
                 gpui::anchored()
                     .anchor(gpui::Anchor::TopRight)
                     .snap_to_window_with_margin(px(8.0))
-                    .child(div().mt(px(popup::ROW_HIT)).child(m)),
+                    .child(div().mt(px(popup::ROW_HIT)).child(tang_ui::skin::level(lv)).child(m).child(tang_ui::skin::level(1.0))),
             )
             .with_priority(1)
             .into_any_element()
@@ -1844,13 +1844,14 @@ impl LauncherView {
         kb: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let v2 = tang_ui::skin::on();
         let t = self.themes.active().clone();
         div()
             .id(id)
             .absolute()
             .inset_0()
             .occlude()
-            .bg(ca(tang_theme::Rgb(0), (popup::SCRIM * 255.0) as u8))
+            .bg(tang_ui::scrim(tang_theme::Rgb(0), (popup::SCRIM * 255.0) as u8))
             .children(self.a11y.mark(
                 format!("cover/{id}"),
                 ax::Role::Pane,
@@ -1872,7 +1873,7 @@ impl LauncherView {
                     cx.notify();
                 }),
             )
-            .child(
+            .child(div().relative().when(v2, |d| d.child(tang_ui::skin::sheet(24.0))).child(
                 div()
                     .id(SharedString::from(format!("{id}-body")))
                     .occlude()
@@ -1881,11 +1882,7 @@ impl LauncherView {
                     .overflow_y_scroll()
                     // Design: Sheet (component) — surface, r24 top, 2 dp text
                     // edge, grabber, title, body slot, literal buttons.
-                    .rounded_t(px(24.0))
-                    .bg(c(t.surface()))
-                    .border_2()
-                    .border_b_0()
-                    .border_color(c(t.text()))
+                    .when(!v2, |d| d.rounded_t(px(24.0)).bg(c(t.surface())).border_2().border_b_0().border_color(c(t.text())))
                     .px_4()
                     .pt(px(8.0))
                     .pb(px(32.0 + kb))
@@ -1908,7 +1905,7 @@ impl LauncherView {
                             .child(title.to_string()),
                     )
                     .children(rows),
-            )
+            ))
             .into_any_element()
     }
 
@@ -2016,8 +2013,8 @@ impl LauncherView {
                         ax::flag::CLICKABLE | if enabled { 0 } else { ax::flag::DISABLED },
                     ))
                     .p_3()
-                    .rounded(px(12.0))
-                    .bg(c(popup::muted(&t)))
+                    .rounded(px(if tang_ui::skin::on() { 16.0 } else { 12.0 }))
+                    .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(&t))) })
                     .opacity(
                         1.0 - 0.45
                             * self
@@ -2415,8 +2412,8 @@ impl LauncherView {
                         ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 },
                     ))
                     .p_2()
-                    .rounded(px(12.0))
-                    .bg(c(popup::muted(&t)))
+                    .rounded(px(if tang_ui::skin::on() { 16.0 } else { 12.0 }))
+                    .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(&t))) })
                     .border_2()
                     .border_color(tang_ui::enter::fade(
                         c(t.accent()),
@@ -2690,4 +2687,14 @@ fn bundle_uses_system(b: &Bundle) -> bool {
 
 fn actions_toast(msg: &str) {
     tang_android_bridge::actions::toast(msg);
+}
+
+/// A workspace / page card's edge: a raised paper frame (v2), else an outline
+/// with a hard shadow. The default one wears an accent ring either way.
+fn card_frame<E: Styled + ParentElement>(d: E, th: &tang_theme::Theme, marked: bool) -> E {
+    if tang_ui::skin::on() {
+        let d = d.child(div().absolute().inset(px(-4.0)).child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Raised)));
+        return if marked { d.border_2().border_color(c(th.accent())) } else { d };
+    }
+    d.border(px(if marked { 2.5 } else { 1.5 })).border_color(c(if marked { th.accent() } else { th.text() })).shadow(tang_ui::hard_shadow(th.accent(), 3.0, 3.0))
 }

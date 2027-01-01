@@ -231,8 +231,7 @@ impl LauncherView {
 
     /// As the overlay, this screen owns the sheet: drop what home raised under it.
     fn rec_own_sheet(&self) -> impl IntoElement {
-        let (cards, pills) = (self.paper_cards.clone(), self.paper_pills.clone());
-        canvas(|_, _, _| {}, move |_, _, _, _| { cards.borrow_mut().clear(); pills.borrow_mut().clear(); }).absolute().size_0()
+        self.own_sheet()
     }
 
     // ---------- page API (Phase 5 pager) ----------

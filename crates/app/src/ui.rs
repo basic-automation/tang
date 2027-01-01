@@ -1755,6 +1755,8 @@ impl LauncherView {
                 self.folder_menu = None;
                 self.folder_confirm_remove = None;
                 self.widget_picker = None;
+                self.icon_picker = None;
+                self.shape_picker = false;
                 self.editing_wordmark = false;
                 self.settings_open = false;
                 self.edit = Default::default();
@@ -2490,7 +2492,7 @@ impl LauncherView {
         let t = self.themes.active();
         let g = self.geo;
         let e = vis * vis * (3.0 - 2.0 * vis);
-        let mut bar = tang_ui::card(t)
+        let mut bar = div().child(tang_ui::skin::level(e)).child(tang_ui::card(t).absolute().inset_0())
             .id("undo-snack")
             .absolute()
             .left(px(g.x0 + 8.0))
@@ -2582,6 +2584,10 @@ impl LauncherView {
         let name = format!("{id}:{key}");
         // The disc's own outline waves on press (plain circle at rest).
         let face = match self.icon_btn_ripple(&name) {
+            // v2: a raised key, its glyph in the disc's colour.
+            _ if tang_ui::skin::on() => div().relative().size(px(40.0)).flex().items_center().justify_center()
+                .child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Raised))
+                .child(tang_ui::glyph::glyph_at(glyph, c(disc), 24.0)),
             Some(t) => div().relative().size(px(40.0)).flex().items_center().justify_center()
                 .child(tang_ui::menu::wave_burst(c(disc), t).absolute().inset_0())
                 .child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0)),
@@ -2600,6 +2606,7 @@ impl LauncherView {
         const S: f32 = 48.0;
         let name = id.to_string();
         let face = match self.icon_btn_ripple(&name) {
+            _ if tang_ui::skin::on() => div().absolute().inset_0(),
             Some(t) => div().absolute().inset_0().child(tang_ui::icon_wave(c(fill), t).size_full()),
             None => tang_ui::icon_fill(div().absolute().inset_0(), S, c(fill)),
         };
@@ -2631,7 +2638,7 @@ impl LauncherView {
         let focused = self.focused == Some(f);
         let foc = self.tog(251, key, focused).clamp(0.0, 1.0);
         // v2 (recordings): the pill is a latex well pressed into the paper.
-        let paper = matches!(f, FocusedField::RecSearch | FocusedField::RecNote) && self.glass_menus();
+        let paper = self.glass_menus();
         let has = self.tog(252, key, self.field_state(f).is_some_and(|s| !s.text().is_empty())).clamp(0.0, 1.0);
         let fill = if paper { 0.0 } else { fill.max(foc).clamp(0.0, 1.0) };
         let accent = c(t.accent());
@@ -2686,7 +2693,7 @@ impl LauncherView {
             // No focus halo (user, 2026-12-04): the 2 dp accent border alone marks focus.
             .child(
                 div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0))
-                    .when(paper, |d| d.child(div().absolute().inset(px(-2.0)).child(feed_view::paper_bump(self.paper_cards.clone(), -24.0))))
+                    .when(paper, |d| d.child(div().absolute().inset(px(-2.0)).child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Well))))
                     // A keystroke waves this box's fill and border (text_motion::key_wave).
                     .map(|d| match self.key_wave(f) {
                         Some(tw) => d.child(tang_ui::text_motion::key_wave(tang_ui::enter::fade(muted, fill), Some((tang_ui::enter::fade(accent, foc), 2.0)), 24.0, tw).absolute().inset_0()),
@@ -3837,7 +3844,7 @@ impl LauncherView {
         let t = self.themes.active();
         let n = f.apps.len();
         Some(
-            div().id("folder-remove").absolute().inset_0().occlude().children(self.a11y.mark(format!("{}folder-remove", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE)).bg(ca(tang_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
+            div().id("folder-remove").absolute().inset_0().occlude().children(self.a11y.mark(format!("{}folder-remove", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE)).bg(tang_ui::scrim(tang_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
                         .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Ditch “{}”?", f.name)))
@@ -5141,7 +5148,7 @@ impl LauncherView {
                     div().flex().items_center().gap_3()
                         .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(label))
                         .child(
-                            div().max_w(px(192.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
+                            div().max_w(px(192.0)).h(px(32.0)).px_3().rounded(px(16.0)).map(|d| if tang_ui::skin::on() { d.relative().child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(t))) }).flex().items_center()
                                 .overflow_hidden().whitespace_nowrap().text_ellipsis()
                                 .ty(Type::P).text_color(c(t.text())).child(value),
                         ),
@@ -5265,7 +5272,7 @@ impl LauncherView {
                 .inset_0()
                 .children(self.a11y.mark(format!("{}weather", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .occlude()
-                .bg(ca(t.bg(), 0x80))
+                .bg(tang_ui::scrim(t.bg(), 0x80))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.weather_sheet = None;
                     v.blur_field();
@@ -5324,10 +5331,7 @@ impl LauncherView {
             .right_0()
             .bottom_0()
             .occlude()
-            .bg(c(t.surface()))
-            .rounded_t(px(24.0))
-            .border_2()
-            .border_color(c(t.text()))
+            .map(|d| tang_ui::sheet_face(t, d))
             .pb_8()
             .flex()
             .flex_col()
@@ -5379,7 +5383,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(t.bg(), 0x8c))
+                .bg(tang_ui::scrim(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.day_sheet = false;
                     cx.notify();
@@ -5401,7 +5405,7 @@ impl LauncherView {
         let cell_w = ((vw - 48.0) / 6.0).floor();
         let strip = div().px_4().flex().children(f.hours.iter().enumerate().map(|(i, h)| {
             div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
-                .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
+                .when(i == 0, |d| if tang_ui::skin::on() { d.relative().rounded(px(12.0)).child(tang_ui::skin::piece(12.0, tang_ui::skin::Kind::Well)) } else { d.rounded(px(12.0)).bg(c(popup::muted(t))) })
                 // C28 (P5): each hour's label and temperature roll on a refresh.
                 .child(self.rolled(100, i as u64, &h.label).ty(Type::Details).text_color(c(t.text_dim())))
                 .child(div().size(px(16.0)).flex().items_center().justify_center().child(glyph_px(16.0, popup::weather_glyph(h.glyph), c(t.text()))))
@@ -5420,10 +5424,7 @@ impl LauncherView {
             .right_0()
             .bottom_0()
             .occlude()
-            .bg(c(t.surface()))
-            .rounded_t(px(24.0))
-            .border_2()
-            .border_color(c(t.text()))
+            .map(|d| tang_ui::sheet_face(t, d))
             .pb_8()
             .flex()
             .flex_col()
@@ -5454,7 +5455,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(t.bg(), 0x8c))
+                .bg(tang_ui::scrim(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.weather_details = false;
                     cx.notify();
@@ -5560,9 +5561,8 @@ impl LauncherView {
                 .mx_4()
                 .p_3()
                 .rounded(px(16.0))
-                .bg(c(if sel { popup::muted(t) } else { t.bg() }))
-                .border_2()
-                .border_color(c(if sel { t.accent() } else { popup::muted(t) }))
+                .relative()
+                .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, if sel { tang_ui::skin::Kind::Well } else { tang_ui::skin::Kind::Raised })) } else { d.bg(c(if sel { popup::muted(t) } else { t.bg() })).border_2().border_color(c(if sel { t.accent() } else { popup::muted(t) })) })
                 .flex()
                 .items_center()
                 .gap_3()
@@ -5593,10 +5593,7 @@ impl LauncherView {
             .right_0()
             .bottom_0()
             .occlude()
-            .bg(c(t.surface()))
-            .rounded_t(px(24.0))
-            .border_2()
-            .border_color(c(t.text()))
+            .map(|d| tang_ui::sheet_face(t, d))
             .pb_8()
             .flex()
             .flex_col()
@@ -5620,7 +5617,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(t.bg(), 0x73))
+                .bg(tang_ui::scrim(t.bg(), 0x73))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.icon_picker = None;
                     cx.notify();
@@ -5648,7 +5645,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .when(!self.glass_menus(), |d| d.bg(ca(t.bg(), 0x8c)))
+                .when(!self.glass_menus(), |d| d.bg(tang_ui::scrim(t.bg(), 0x8c)))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.lowdown_menu = None;
                     cx.notify();
@@ -5793,7 +5790,7 @@ impl LauncherView {
                     .active(|d| d.bg(c(popup::muted(&t))))
                     // Long-press: drag it onto home (tap still adds).
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.to_string(), 0, true, tsp))
-                    .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
+                    .child(div().relative().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(12.0, tang_ui::skin::Kind::Well)) } else { d.bg(ca(t.bg(), 0x60)) }).overflow_hidden().flex().items_center().justify_center().child(preview))
                     .child(
                         div().flex_1().min_w_0().flex().flex_col()
                             .child(div().ty(Type::P).line_height(gpui::relative(popup::LINE)).text_color(c(t.text())).child(label))
@@ -5822,7 +5819,7 @@ impl LauncherView {
                     .active(|d| d.bg(c(popup::muted(&t))))
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.clone(), serial, false, sp))
                     .child(
-                        div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center()
+                        div().relative().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(12.0, tang_ui::skin::Kind::Well)) } else { d.bg(ca(t.bg(), 0x60)) }).overflow_hidden().flex().items_center().justify_center()
                             .children(self.widget_previews.get(&p.provider).map(|im| {
                                 // C29 (P6): a preview arriving fades in over the muted slot.
                                 let (a, mv) = self.toggles.appear(&(150, tkey(&p.provider)), Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
@@ -5862,14 +5859,14 @@ impl LauncherView {
                 .occlude()
                 // TalkBack: home behind the picker is out of reach.
                 .children(self.a11y.mark(format!("{}widget-picker", crate::a11y::COVER), tang_core::a11y::Role::Pane, tang_core::a11y::HM_WIDGETS, tang_core::a11y::flag::DISMISSABLE))
-                .bg(c(t.surface()))
+                .map(|d| if tang_ui::skin::on() { d.child(self.own_sheet()) } else { d.bg(c(t.surface())) })
                 .pt(px(top))
                 .flex()
                 .flex_col()
                 .child(
-                    div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
+                    div().min_h(px(48.0)).px_2().flex().items_center().gap_2().flex_none().map(|d| if tang_ui::skin::on() { d.px_4().pt(px(8.0)).pb(px(8.0)).gap_4() } else { d })
                         .child(
-                            div().id("widgets-back").relative().size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                            div().id("widgets-back").relative().size(px(48.0)).flex().items_center().justify_center().children(tang_ui::skin::on().then(|| tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Raised))).active(|d| d.opacity(0.7)).child(tang_ui::rec_glyph(tang_ui::RecGlyph::Back, c(t.text()), 24.0))
                                 .children(self.a11y.mark("widgets-back", AxRole::Button, ax::WIDGET_PICKER_BACK, axf::CLICKABLE | axf::DISMISSABLE))
                                 .on_click(cx.listener(|v, _, _w, cx| {
                                     v.widget_picker = None;
@@ -5878,7 +5875,7 @@ impl LauncherView {
                         )
                         .child(div().relative().ty(Type::H2).text_color(c(t.text())).child(tang_core::a11y::HM_WIDGETS).children(self.a11y.mark("widgets-title", AxRole::View, tang_core::a11y::HM_WIDGETS, axf::HEADING))),
                 )
-                .child(body)
+                .child(if tang_ui::skin::on() { feed_view::list_edges(body.into_any_element(), 0.0) } else { body.into_any_element() })
                 .into_any_element(),
         )
     }
@@ -6170,7 +6167,7 @@ impl LauncherView {
         // Handles sit on the frame border (Launcher3; 24 dp, 48 dp hit area
         // via edit_pan's 28 dp radius); widget rects keep ≥16 dp from the
         // screen edge, so a dot is never clipped.
-        let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
+        let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).when(!tang_ui::skin::on(), |d| d.border_2().border_color(c(t.text())));
         let hp = tang_core::reorder::handle_points([rect[0], rect[1], rect[2], rect[3]]);
         // The bar clears the top/bottom handle dot (12 dp radius on the border).
         let bar_y = if rect[1] > 76.0 { rect[1] - 60.0 } else { rect[1] + rect[3] + 20.0 };
@@ -6229,6 +6226,8 @@ impl LauncherView {
             // The bar starts at the widget's left edge but stays on screen:
             // the leading spacer shrinks first (a widget right of centre
             // otherwise pushed "Done" off the edge).
+            // The bar's keys are glass: drawn from here, under their glyphs.
+            self.float_marker().unwrap_or_else(|| div().into_any_element()),
             div()
                 .absolute()
                 .left(px(WEDIT_BAR_MARGIN))
@@ -6240,7 +6239,7 @@ impl LauncherView {
                 .child(
                     // Common actions are icon buttons with literal labels:
                     // Remove = ✕ (as the drag Remove target; undo snackbar after).
-                    self.icon_btn("wedit-remove", "", "Remove", tang_ui::glyph::Glyph::Close, t.bg(), 40.0).bg(c(t.text()))
+                    self.icon_btn("wedit-remove", "", "Remove", tang_ui::glyph::Glyph::Close, if tang_ui::skin::on() { t.text() } else { t.bg() }, 40.0).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::float(20.0)) } else { d.bg(c(t.text())) })
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.remove_widget_with_undo(id, cx);
@@ -6250,9 +6249,9 @@ impl LauncherView {
                 // Tang-only settings (wordmark text, lowdown) live behind ⋮.
                 // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
                 .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_LOWDOWN), |d| d.child(
-                    div().id("wedit-more").relative().flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
+                    div().id("wedit-more").relative().flex_none().px_3().py_2().rounded(px(16.0)).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::float(16.0)) } else { d.bg(c(t.text())) }).flex().flex_col().gap(px(2.0)).items_center().justify_center()
                         .children(self.a11y.mark("wedit-more", tang_core::a11y::Role::Button, "More options", tang_core::a11y::flag::CLICKABLE))
-                        .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(t.bg()))))
+                        .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(if tang_ui::skin::on() { t.text() } else { t.bg() }))))
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.widget_menu = Some(gpui::point(px(rect[0] + rect[2] / 2.0), px(rect[1] + rect[3] / 2.0)));
@@ -6261,7 +6260,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    self.icon_btn("wedit-done", "", "Done", tang_ui::glyph::Glyph::Check, t.bg(), 40.0).bg(c(t.accent()))
+                    self.icon_btn("wedit-done", "", "Done", tang_ui::glyph::Glyph::Check, if tang_ui::skin::on() { t.accent() } else { t.bg() }, 40.0).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::float(20.0)) } else { d.bg(c(t.accent())) })
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_edit = None;
                             cx.notify();
@@ -6410,7 +6409,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(tang_theme::Rgb(0), 0x80))
+                .bg(tang_ui::scrim(tang_theme::Rgb(0), 0x80))
                 .flex()
                 .flex_col()
                 .justify_end()
@@ -6571,7 +6570,7 @@ impl LauncherView {
                 .occlude()
                 // Home dims behind the menu (bg at ~55 %, Phase 6 design); the
                 // long-pressed widget is redrawn above it.
-                .bg(ca(t.bg(), 0x8c))
+                .bg(tang_ui::scrim(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.widget_menu = None;
                     cx.notify();
@@ -6602,15 +6601,15 @@ impl LauncherView {
                 .when(!placed, |d| d.child(
                     div().h(px(48.0)).px_4().flex().items_center().gap_3()
                         .child(div().flex_1().min_w_0().text_color(c(t.text())).child("Size (rows)"))
-                        .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
+                        .child(div().flex().map(|d| if tang_ui::skin::on() { d.relative().rounded(px(24.0)).child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Well)) } else { d.rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden() }).children(
                             range.map(|n| {
                                 let on = cur == n;
                                 // Full 48 dp tiles like the dock-rows segments (the audit
                                 // minimum): the inset-0 node IS the hit area, no slop.
                                 div().id(("wm-rows", n as usize)).relative().flex_none().w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
                                     .children(self.a11y.mark(format!("widget-rows/{n}"), tang_core::a11y::Role::Button, format!("Size {n} rows"), tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 }))
-                                    .when(on, |d| d.bg(c(t.accent())))
-                                    .text_color(c(if on { t.bg() } else { t.text() }))
+                                    .when(on, |d| if tang_ui::skin::on() { d.child(div().absolute().inset(px(4.0)).child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Pill))) } else { d.bg(c(t.accent())) })
+                                    .text_color(c(match (on, tang_ui::skin::on()) { (true, true) => t.accent(), (true, false) => t.bg(), _ => t.text() }))
                                     .child(n.to_string())
                                     .on_click(cx.listener(move |v, _, _w, cx| {
                                         match target {
@@ -7647,12 +7646,27 @@ impl LauncherView {
         if !self.glass_menus() {
             return tang_ui::card(t);
         }
-        let out = self.home_glass.clone();
-        div().relative().rounded(px(24.0)).child(canvas(|_, _, _| {}, move |b, _, window, _| {
-            let m = b.intersect(&window.content_mask().bounds);
-            let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, -24.0, 0.0]) }
-        }).absolute().inset_0())
+        tang_ui::card(t)
+    }
+
+    /// A screen over home with its own paper: first child of the screen. What
+    /// was under it takes its shapes along (home fades out meanwhile).
+    fn own_sheet(&self) -> AnyElement {
+        let (cards, pills, glass) = (self.paper_cards.clone(), self.paper_pills.clone(), self.home_glass.clone());
+        let on = self.glass_menus();
+        div().absolute().size_0().child(canvas(|_, _, _| {}, move |_, _, _, _| {
+            if on {
+                cards.borrow_mut().clear();
+                pills.borrow_mut().clear();
+                glass.borrow_mut().clear();
+                gpui_wgpu::emboss::clear_topo();
+            }
+        }).absolute().size_0()).child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Paper)).into_any_element()
+    }
+
+    /// A full screen with its own paper is open over home.
+    fn page_over(&self) -> bool {
+        self.settings_open || self.rec.open || self.edit.screen.is_some() || self.widget_picker.is_some()
     }
 
     /// The marker the renderer copies the frame at to draw floating glass:
@@ -7660,7 +7674,7 @@ impl LauncherView {
     fn float_marker(&self) -> Option<AnyElement> {
         self.glass_menus().then(|| {
             let [h, s, l] = gpui_wgpu::emboss::FLOAT_MARK;
-            div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }).into_any_element()
+            div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }).child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Glass)).into_any_element()
         })
     }
 
@@ -8022,6 +8036,9 @@ impl LauncherView {
     fn settings_switch(&self, t: &tang_theme::Theme, id: &str, on: bool) -> gpui::Div {
         use tang_ui::menu::{KNOB, SWITCH_H, SWITCH_W};
         let l = self.tog(73, tkey(id), on).clamp(0.0, 1.0);
+        if tang_ui::skin::on() {
+            return tang_ui::menu::switch_at(t, l);
+        }
         let inset = (SWITCH_H - KNOB) / 2.0;
         let knob_c = tang_ui::enter::fade(c(t.surface()), l);
         div()
@@ -8061,7 +8078,7 @@ impl LauncherView {
         let flash = self.settings_flash_lv(id);
         let trailing = match trail {
             SetTrail::Switch(on) => self.settings_switch(t, id, on).into_any_element(),
-            SetTrail::Value(v) => div().flex_none().max_w(px(136.0)).text_color(c(t.text_dim())).child(v).into_any_element(),
+            SetTrail::Value(v) => div().flex_none().max_w(px(136.0)).ty(Type::P).text_color(c(t.text_dim())).child(v).into_any_element(),
             SetTrail::Chevron => div().flex_none().ty(Type::H3).text_color(c(t.text_dim())).child("›").into_any_element(),
         };
         div()
@@ -8075,8 +8092,9 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_4()
+            .rounded(px(if tang_ui::skin::on() { 24.0 } else { 0.0 }))
             .bg(tang_ui::enter::fade(c(t.accent()), 0.28 * flash))
-            .active(|d| d.bg(c(popup::muted(t))))
+            .active(|d| if tang_ui::skin::on() { d.opacity(0.7) } else { d.bg(c(popup::muted(t))) })
             .child(
                 div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::P).text_color(c(t.text())).child(title))
@@ -8103,6 +8121,8 @@ impl LauncherView {
         let sub_exposed = pc > 0.5;
         let top_exposed = !sub_exposed;
         let shift = 0.3 * vw;
+        // How far the whole screen is in (its raised pieces grow with it).
+        let page_a = self.fx.settings.look(&self.fx.a, self.fx.ds()).alpha.clamp(0.0, 1.0);
         let page = self.settings_page.unwrap_or(self.settings_page_last);
 
         // ── Top level ──
@@ -8143,8 +8163,8 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap_4()
-                    .active(|d| d.bg(c(popup::muted(&t))))
-                    .child(div().flex_none().size(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(&t))).flex().items_center().justify_center().child(glyph_px(22.0, Self::settings_glyph(s), c(t.accent()))))
+                    .active(|d| if tang_ui::skin::on() { d.opacity(0.7) } else { d.bg(c(popup::muted(&t))) })
+                    .child(div().flex_none().relative().size(px(40.0)).rounded(px(20.0)).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(&t))) }).flex().items_center().justify_center().child(glyph_px(22.0, Self::settings_glyph(s), c(t.accent()))))
                     .child(
                         div().flex_1().min_w_0().flex().flex_col()
                             .child(div().ty(Type::P).text_color(c(t.text())).child(s.header()))
@@ -8209,9 +8229,9 @@ impl LauncherView {
             );
         }
         list = list.child(div().h(px(24.0 + bottom)).flex_none());
-        let top_bar = div().min_h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
+        let top_bar = div().min_h(px(48.0)).px_2().flex().items_center().gap_2().flex_none().map(|d| if tang_ui::skin::on() { d.px_4().pt(px(8.0)).pb(px(8.0)).gap_4() } else { d })
             .child(
-                div().id("settings-back").flex_none().relative().children(top_exposed.then(|| self.a11y.mark("settings-back", Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                div().id("settings-back").flex_none().relative().children(top_exposed.then(|| self.a11y.mark("settings-back", Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().children(tang_ui::skin::on().then(|| tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Raised))).active(|d| d.opacity(0.7)).child(tang_ui::rec_glyph(tang_ui::RecGlyph::Back, c(t.text()), 24.0))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.settings_open = false;
                         if v.focused == Some(FocusedField::SettingsSearch) { v.blur_field(); }
@@ -8228,12 +8248,13 @@ impl LauncherView {
             .opacity(1.0 - pc)
             .flex()
             .flex_col()
+            .child(tang_ui::skin::level(page_a * (1.0 - pc)))
             .child(top_bar)
-            .child(list);
+            .child(if tang_ui::skin::on() && pc < 0.5 { feed_view::list_edges(list.into_any_element(), 0.0) } else { list.into_any_element() });
 
         // ── Subpage ── (drawn while in or leaving)
         let sub = (page_lv > 0.001).then(|| self.settings_subpage(&t, page, vw, bottom, sub_exposed, cx)).map(|body| {
-            div().absolute().top_0().bottom_0().w(px(vw)).left(px(shift * (1.0 - pc))).opacity(pc).bg(c(t.surface())).flex().flex_col().child(body)
+            div().absolute().top_0().bottom_0().w(px(vw)).left(px(shift * (1.0 - pc))).opacity(pc).when(!tang_ui::skin::on(), |d| d.bg(c(t.surface()))).flex().flex_col().child(tang_ui::skin::level(page_a * pc)).child(body)
         });
 
         div()
@@ -8243,7 +8264,7 @@ impl LauncherView {
             .occlude()
             // TalkBack: home behind the settings screen is out of reach.
             .children(self.a11y.mark(format!("{}settings", crate::a11y::COVER), Role::Pane, tang_core::a11y::HM_SETTINGS, flag::DISMISSABLE))
-            .bg(c(t.surface()))
+            .map(|d| if tang_ui::skin::on() { d.child(self.own_sheet()) } else { d.bg(c(t.surface())) })
             .pt(px(top))
             .flex()
             .flex_col()
@@ -8301,7 +8322,7 @@ impl LauncherView {
                     .child(div().flex_1().min_w_0().flex().flex_col()
                         .child(div().ty(Type::P).text_color(c(t.text())).child("Rows"))
                         .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc("set-dock-rows"))))
-                    .child(div().flex().flex_none().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
+                    .child(div().flex().flex_none().map(|d| if tang_ui::skin::on() { d.relative().rounded(px(24.0)).child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Well)) } else { d.rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden() }).children(
                         (1u32..=3).map(|n| {
                             let on = dock.rows == n;
                             // GPUI doesn't clip children to the border's radius:
@@ -8309,9 +8330,9 @@ impl LauncherView {
                             div().id(("dock-rows", n as usize)).relative().children(ex.then(|| self.a11y.mark(format!("dock-rows/{n}"), Role::Button, format!("Dock rows {n}"), flag::CLICKABLE | if on { flag::SELECTED } else { 0 })).flatten()).w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
                                 .when(n == 1, |d| d.rounded_l(px(10.0)))
                                 .when(n == 3, |d| d.rounded_r(px(10.0)))
-                                .bg(tang_ui::enter::fade(c(t.accent()), self.tog(60, n as u64, on).clamp(0.0, 1.0)))
+                                .map(|d| { let lv = self.tog(60, n as u64, on).clamp(0.0, 1.0); if tang_ui::skin::on() { d.when(on, |d| d.child(div().absolute().inset(px(4.0 + 12.0 * (1.0 - lv))).child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Pill)))) } else { d.bg(tang_ui::enter::fade(c(t.accent()), lv)) } })
                                 // A3: the selected segment crossfades (P5/P10); text flips at half-way.
-                                .text_color(c(if self.tog(60, n as u64, on) > 0.5 { t.bg() } else { t.text() }))
+                                .text_color(c(match (self.tog(60, n as u64, on) > 0.5, tang_ui::skin::on()) { (true, true) => t.accent(), (true, false) => t.bg(), _ => t.text() }))
                                 .child(n.to_string())
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     let d = v.layout.ws_dock(v.current_ws()).clone();
@@ -8565,11 +8586,24 @@ impl LauncherView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.settings_sub_scroll)
-            .children(kids.into_iter().map(|(_, e)| e))
+            .children({
+                // v2: runs of rows share a raised card; headings and the preview sit between.
+                let v2 = tang_ui::skin::on();
+                let row: Vec<bool> = kids.iter().map(|(id, _)| id.is_some() || page == TSection::Hidden).collect();
+                kids.into_iter().enumerate().map(move |(i, (_, e))| {
+                    if !v2 || !row[i] {
+                        return e;
+                    }
+                    let (first, last) = (i == 0 || !row[i - 1], i + 1 == row.len() || !row[i + 1]);
+                    div().relative().flex_none().mx(px(16.0)).when(first, |d| d.mt(px(8.0)).pt(px(8.0))).when(last, |d| d.mb(px(8.0)).pb(px(8.0)))
+                        .child(tang_ui::skin::group(first, last, 24.0)).child(e).into_any_element()
+                }).collect::<Vec<_>>()
+            })
             .child(div().h(px(24.0 + bottom)).flex_none());
-        let bar = div().min_h(px(48.0)).py_1().px_2().flex().items_center().gap_2().flex_none()
+        let list = if tang_ui::skin::on() && ex { feed_view::list_edges(list.into_any_element(), 0.0) } else { list.into_any_element() };
+        let bar = div().min_h(px(48.0)).py_1().px_2().flex().items_center().gap_2().flex_none().map(|d| if tang_ui::skin::on() { d.px_4().pt(px(8.0)).pb(px(8.0)).gap_4() } else { d })
             .child(
-                div().id("settings-sub-back").flex_none().relative().children(ex.then(|| self.a11y.mark("settings-sub-back", Role::Button, "Back to settings", flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                div().id("settings-sub-back").flex_none().relative().children(ex.then(|| self.a11y.mark("settings-sub-back", Role::Button, "Back to settings", flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().children(tang_ui::skin::on().then(|| tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Raised))).active(|d| d.opacity(0.7)).child(tang_ui::rec_glyph(tang_ui::RecGlyph::Back, c(t.text()), 24.0))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.settings_go(None);
                         cx.notify();
@@ -8612,7 +8646,7 @@ impl LauncherView {
                 div().id(("hidden", n)).flex_none().min_h(px(56.0 * fx.grow)).max_h(px(160.0 * fx.grow)).overflow_hidden().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).px_4().flex().items_center().gap_3()
                     .child(div().flex_1().min_w_0().ty(Type::P).text_color(c(t.text())).child(name.clone()))
                     .child(
-                        div().id(("unhide", n)).relative().children(ex.then(|| self.a11y.mark(format!("unhide/{n}"), tang_core::a11y::Role::Button, format!("Unhide {name}"), tang_core::a11y::flag::CLICKABLE)).flatten()).flex_none().min_h(px(48.0)).px_4().flex().items_center().rounded(px(24.0)).bg(c(popup::muted(t))).text_color(c(t.text())).child("Unhide")
+                        div().id(("unhide", n)).relative().children(ex.then(|| self.a11y.mark(format!("unhide/{n}"), tang_core::a11y::Role::Button, format!("Unhide {name}"), tang_core::a11y::flag::CLICKABLE)).flatten()).flex_none().min_h(px(48.0)).px_4().flex().items_center().map(|d| if tang_ui::skin::on() { tang_ui::pill_key(d, 24.0, t.text(), t.bg()) } else { d.rounded(px(24.0)).bg(c(popup::muted(t))).text_color(c(t.text())) }).child("Unhide")
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.unhide(&entry);
                                 cx.notify();
@@ -8711,7 +8745,7 @@ impl LauncherView {
             .flex()
             .justify_center()
             .child(
-                div().w(px(w)).h(px(h)).p(px(pad)).rounded(px(20.0)).border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80))
+                div().w(px(w)).h(px(h)).p(px(pad)).rounded(px(20.0)).relative().map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Well)) } else { d.border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80)) })
                     .flex().flex_col().items_center().child(div().h(px(16.0))).child(grid).child(div().flex_1())
                     .child(div().flex().flex_col().items_center().child(dock)),
             )
@@ -8838,10 +8872,10 @@ impl LauncherView {
                         .absolute()
                         .inset_0()
                     })
-                    .child(div().absolute().top(px(20.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
+                    .child(if tang_ui::skin::on() { div().absolute().top(px(14.0)).left(px(-8.0)).right(px(-8.0)).h(px(16.0)).child(tang_ui::skin::piece(8.0, tang_ui::skin::Kind::Well)) } else { div().absolute().top(px(20.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)) })
                     .child(div().absolute().top(px(20.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
                     .children(ticks)
-                    .child(div().absolute().top(px(12.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
+                    .child(div().absolute().top(px(12.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).when(!tang_ui::skin::on(), |d| d.border_2().border_color(c(t.text()))))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
                         let val = v.slider_value_at(key, e.position.x.into(), min, max);
                         v.slider_pending = None;
@@ -9110,8 +9144,8 @@ impl LauncherView {
                     .flex_col()
                     .items_center()
                     .gap_1()
-                    .rounded(px(12.0))
-                    .when(on, |d| d.bg(c(popup::muted(t))))
+                    .rounded(px(16.0))
+                    .when(on, |d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Well)) } else { d.bg(c(popup::muted(t))) })
                     .child(swatch)
                     .child(div().ty(Type::Details).text_color(c(t.text())).child(name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
@@ -9129,7 +9163,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(tang_theme::Rgb(0), 0x60))
+                .bg(tang_ui::scrim(tang_theme::Rgb(0), 0x60))
                 .flex()
                 .flex_col()
                 .justify_end()
@@ -9259,7 +9293,8 @@ impl LauncherView {
         let work_serial = self.raw.iter().find(|r| r.flags & tang_android_bridge::raw::FLAG_WORK != 0).map(|r| r.serial);
         let work_paused = self.raw.iter().any(|r| r.flags & tang_android_bridge::raw::FLAG_WORK != 0 && r.flags & tang_android_bridge::raw::FLAG_QUIET != 0);
         let private_locked = self.profile_facts.private.unwrap_or(false);
-        let bar = div().flex().mx_4().rounded(px(16.0)).border_2().border_color(c(t.text())).overflow_hidden().children(tabs.iter().map(|&tab| {
+        let v2 = tang_ui::skin::on();
+        let bar = div().flex().mx_4().map(|d| if v2 { d.relative().h(px(48.0)).rounded(px(24.0)).child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Well)) } else { d.rounded(px(16.0)).border_2().border_color(c(t.text())).overflow_hidden() }).children(tabs.iter().map(|&tab| {
             let on = tab == self.drawer_tab;
             let label = match tab {
                 DrawerTab::Personal => "Personal",
@@ -9269,13 +9304,14 @@ impl LauncherView {
             div()
                 .id(("drawer-tab", tab as usize))
                 .flex_1()
-                .h(px(36.0))
+                .h(px(if v2 { 48.0 } else { 36.0 }))
+                .relative()
                 .flex()
                 .items_center()
                 .justify_center()
                 .ty(Type::P)
-                .when(on, |d| d.bg(c(t.accent())))
-                .text_color(c(if on { t.bg() } else { t.text() }))
+                .when(on, |d| if v2 { d.child(div().absolute().inset(px(4.0)).child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Pill))) } else { d.bg(c(t.accent())) })
+                .text_color(c(match (on, v2) { (true, true) => t.accent(), (true, false) => t.bg(), _ => t.text() }))
                 .child(label)
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.drawer_tab = tab;
@@ -9288,8 +9324,8 @@ impl LauncherView {
         let control: Option<AnyElement> = match self.drawer_tab {
             DrawerTab::Work => work_serial.map(|serial| {
                 let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
-                div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
-                    .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child(label)
+                div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(20.0)).relative()
+                    .map(|d| if v2 { d.child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(t))) }).ty(Type::P).text_color(c(t.text())).child(label)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         let ok = if work_paused { actions::unpause_profile(serial) } else { actions::pause_profile(serial) };
                         if !ok {
@@ -9303,8 +9339,8 @@ impl LauncherView {
                     .into_any_element()
             }),
             DrawerTab::Private => Some(
-                div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
-                    .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text()))
+                div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(20.0)).relative()
+                    .map(|d| if v2 { d.child(tang_ui::skin::piece(20.0, tang_ui::skin::Kind::Raised)) } else { d.bg(c(popup::muted(t))) }).ty(Type::P).text_color(c(t.text()))
                     .child(if private_locked { "Unlock private space" } else { "Lock private space" })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if !actions::set_private_locked(!private_locked) {
@@ -9318,7 +9354,7 @@ impl LauncherView {
             ),
             DrawerTab::Personal => None,
         };
-        Some(div().flex().flex_col().flex_none().mb_2().child(bar).children(control).into_any_element())
+        Some(div().flex().flex_col().flex_none().mb_2().child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Drawer)).child(bar).children(control).child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Paper)).into_any_element())
     }
 
     /// One pan step on the sheet (opening from home or closing from the top).
@@ -9632,7 +9668,7 @@ impl LauncherView {
                 let [h, s, l] = gpui_wgpu::emboss::SHEET_MARK;
                 d.child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
             })
-            .child(div().absolute().inset_0().rounded_t(px(24.0)).border_2().border_color(c(t.text())))
+            .when(!emboss_proto::on(), |d| d.child(div().absolute().inset_0().rounded_t(px(24.0)).border_2().border_color(c(t.text()))))
             .rounded_t(px(24.0))
             .occlude()
             .pt(px(top))
@@ -9704,9 +9740,9 @@ impl LauncherView {
                                         .children(self.a11y.mark_slop("drawer-web", tang_core::a11y::Role::Button, "Search the web", tang_core::a11y::flag::CLICKABLE, 6.0))
                                         .px_4()
                                         .py_2()
-                                        .rounded(px(18.0))
-                                        .bg(c(t.accent()))
-                                        .text_color(c(t.bg()))
+                                        .child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Drawer))
+                                        .map(|d| tang_ui::pill_key(d, 18.0, t.accent(), t.bg()))
+                                        .child(tang_ui::skin::on_surface(tang_ui::skin::Surface::Paper))
                                         .child("Search the web ↗")
                                         .on_click(cx.listener(move |v, _, _w, cx| {
                                             actions::web_search(&filter_q);
@@ -9963,7 +9999,7 @@ impl LauncherView {
         let mut out = vec![];
         if !self.drawer_open() {
             // Soft dim over home so the bubble reads.
-            out.push(div().absolute().inset_0().bg(ca(t.bg(), 0x50)).into_any_element());
+            out.push(div().absolute().inset_0().bg(tang_ui::scrim(t.bg(), 0x50)).into_any_element());
         }
         if let Some(b) = self.tile_bounds.borrow().iter().rev().find(|(_, t, a)| t == id && a == at).map(|(b, _, _)| *b) {
             out.push(
@@ -9981,7 +10017,8 @@ impl LauncherView {
         // Bubble kept 12 dp inside the screen; the pointer still marks the finger.
         let left = (fx - w / 2.0).clamp(12.0, (vw - 12.0 - w).max(12.0));
         let top = f32::from(p.y) - 144.0;
-        let fill = c(t.text());
+        let v2 = tang_ui::skin::on();
+        let fill = if v2 { ca(t.text(), 0) } else { c(t.text()) };
         out.push(
             div()
                 .absolute()
@@ -9991,12 +10028,13 @@ impl LauncherView {
                 .p_3()
                 .rounded(px(20.0))
                 .bg(fill)
+                .when(v2, |d| d.child(tang_ui::skin::float(20.0)))
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_2()
                 .child(icon)
-                .child(div().ty(Type::P).text_color(c(t.bg())).child(self.apps[i].label.clone()))
+                .child(div().ty(Type::P).text_color(c(if v2 { t.text() } else { t.bg() })).child(self.apps[i].label.clone()))
                 .into_any_element(),
         );
         out.push(
@@ -11158,7 +11196,7 @@ impl LauncherView {
         // No shadow at all until it drops in: a zero-offset hard shadow still
         // fills the card's rect and tints it pink through the fading card.
         let mut card = popup::card(t)
-            .shadow(if sh > 0.05 { tang_ui::hard_shadow(t.accent(), sh, sh) } else { Vec::new() })
+            .shadow(if sh > 0.05 && !tang_ui::skin::on() { tang_ui::hard_shadow(t.accent(), sh, sh) } else { Vec::new() })
             .id("menu")
             .flex_none()
             .w(px(width * style.width))
@@ -11707,7 +11745,7 @@ impl LauncherView {
             .w(px(seg_w * wf))
             .h(px(seg_h))
             .rounded(px(seg_h / 2.0))
-            .bg(c(t.text()));
+            .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(seg_h / 2.0, tang_ui::skin::Kind::Pill)) } else { d.bg(c(t.text())) });
         let tab = |n: usize, glyph: popup::Glyph, selected: bool| {
             // 48 dp tall hit overlay over the 24 dp segment.
             let pad = (48.0 - seg_h) / 2.0;
@@ -11757,7 +11795,7 @@ impl LauncherView {
                 // The new tab's glyph plays its moment (bolt zaps, shield nods).
                 .child({
                     let (bump, prog) = if selected { tm.glyph } else { (0.0, 1.0) };
-                    div().size(px(popup::TAB_GLYPH)).child(popup::glyph_moment(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH, bump, prog))
+                    div().size(px(popup::TAB_GLYPH)).child(popup::glyph_moment(glyph, c(match (selected, tang_ui::skin::on()) { (true, true) => t.accent(), (true, false) => t.bg(), _ => t.text() }), popup::TAB_GLYPH, bump, prog))
                 })
                 .child(hit)
         };
@@ -11768,7 +11806,7 @@ impl LauncherView {
             .h(px(popup::TABS_H))
             .p(px(popup::TAB_INSET))
             .rounded(px(popup::TABS_H / 2.0))
-            .bg(c(popup::muted(t)))
+            .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(popup::TABS_H / 2.0, tang_ui::skin::Kind::Well)) } else { d.bg(c(popup::muted(t))) })
             .relative()
             .flex()
             .child(pill)
@@ -12116,6 +12154,13 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
+        // v2 materials for the shared pieces; safe mode stays flat.
+        tang_ui::skin::install((self.glass_menus() && !self.safe_mode).then(|| tang_ui::skin::Sinks {
+            glass: self.home_glass.clone(),
+            paper: self.paper_cards.clone(),
+            drawer: self.drawer_bumps.clone(),
+            mark: gpui_wgpu::emboss::FLOAT_MARK,
+        }));
         #[cfg(target_os = "android")]
         {
             // Start-time KPI (Phase 8): uptime ms of the first render; Tang's own
@@ -12402,19 +12447,25 @@ impl Render for LauncherView {
         if emboss_proto::on() {
             // Only while home itself is the screen showing: a sheet, menu, drawer
             // or folder over it hides the tiles, so the sheet's shapes go too.
-            let covered = self.settings_open || self.rec.open || self.edit.screen.is_some() || self.shape_picker
-                || self.menu.is_some() || self.folder_menu.is_some() || self.widget_edit.is_some() || self.preview.is_some()
+            let glass = self.glass_menus();
+            // Something floats over home: its glass goes over the bumps, which stay as they were.
+            let floats = glass && (self.menu.is_some() || self.fx.folder_menu.mounted() || self.fx.shape_picker.mounted() || self.fx.home_menu.mounted() || self.fx.widget_menu.mounted()
+                || self.fx.lowdown_menu.mounted() || self.fx.day_sheet.mounted() || self.fx.weather_details.mounted() || self.fx.weather_sheet.mounted() || self.fx.calendars.mounted()
+                || self.fx.icon_picker.mounted() || self.fx.pin.mounted() || self.fx.folder_remove.mounted() || self.fx.config_import.mounted() || self.preview.is_some() || self.fx.widget_edit.mounted());
+            let covered = self.page_over()
+                || (!glass && (self.shape_picker || self.menu.is_some() || self.folder_menu.is_some() || self.preview.is_some()))
+                || (!glass && self.widget_edit.is_some())
                 // Menus over home: the keys' gloss is drawn over the UI and would shine through
                 // opaque cards. Glass menus are drawn by the renderer over the bumps instead.
                 || ((self.home_menu.is_some() || self.lowdown_menu.is_some()) && !self.glass_menus())
                 || self.drawer_open();
             // The recordings screen over home raises its own paper (and clears home's).
-            let rec_over = self.rec.open && self.glass_menus() && !self.settings_open;
+            let rec_over = self.page_over() && glass;
             // An open folder sits on top: home keeps its raised tiles (the ones
             // from just before it opened; a11y then lists the folder's apps).
             let (mut u, mut o) = if covered {
                 (Vec::new(), Vec::new())
-            } else if self.folder_open.is_some() {
+            } else if self.folder_open.is_some() || floats {
                 self.home_tiles_cache.borrow().clone()
             } else {
                 let t = self.a11y_tiles();
@@ -12462,7 +12513,7 @@ impl Render for LauncherView {
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
             gpui_wgpu::emboss::clear_topo();
-            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered || rec_over { hg } else { Vec::new() } };
+            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() && !rec_over { let mut g = g; if floats { g.extend(hg) } g } else if !covered || rec_over { hg } else { Vec::new() } };
             // The home wordmark's letters: a distance field the paper pass raises like a card.
             // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
             let paper_cards: Vec<emboss_proto::PaperCard> = {
@@ -12481,7 +12532,8 @@ impl Render for LauncherView {
                 }
                 if covered && !rec_over { v.clear(); }
                 let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
-                if self.drawer_open() && !self.settings_open { v.extend(bars); }
+                if self.drawer_open() && !rec_over { v.extend(bars); }
+                tang_ui::skin::settle(&mut v);
                 if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push(emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0])); }
                 v
             };
@@ -12720,7 +12772,7 @@ impl Render for LauncherView {
         });
         // Top fade: six 6 dp surface bands, faded in / out at offset 0.
         let fade_a = self.tog(94, 0, tang_ui::results::fade_visible(max, off)).clamp(0.0, 1.0);
-        let fade = (fade_a > 0.0).then(|| {
+        let fade = (fade_a > 0.0 && !tang_ui::skin::on()).then(|| {
             use tang_ui::results::metrics::*;
             let s = t.surface();
             div()
@@ -12743,7 +12795,7 @@ impl Render for LauncherView {
         let empty_card = (empty_a > 0.0).then(|| {
             let q = self.search.text().to_string();
             tang_ui::card(&t)
-                .bg(c(t.surface()))
+                .when(!tang_ui::skin::on(), |d| d.bg(c(t.surface())))
                 .mx_4()
                 .mb_2()
                 .p_4()
@@ -12768,8 +12820,7 @@ impl Render for LauncherView {
                         .px_4()
                         .py_2()
                         .rounded(px(18.0))
-                        .bg(c(t.accent()))
-                        .text_color(c(t.bg()))
+                        .map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(18.0, tang_ui::skin::Kind::Raised)).text_color(c(t.accent())) } else { d.bg(c(t.accent())).text_color(c(t.bg())) })
                         .child("Search the web ↗")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             actions::web_search(&q);
@@ -12812,7 +12863,7 @@ impl Render for LauncherView {
                 d.child(
                     tang_ui::card(&t)
                         // Opaque: the match highlight's AA check is against solid surface (F).
-                        .bg(c(t.surface()))
+                        .when(!tang_ui::skin::on(), |d| d.bg(c(t.surface())))
                         .relative()
                         // Rise / sink from behind the pill (it is drawn above the card).
                         // C12: with recording rows the card rises on its own presence (no forced 0/1).
@@ -12902,7 +12953,7 @@ impl Render for LauncherView {
             self.rec.open = false;
         }
         // On paper that screen has no backdrop of its own, so home fades out under it.
-        let under_rec = if self.glass_menus() { 1.0 - self.tog(271, 0, self.rec.open).clamp(0.0, 1.0) } else { 1.0 };
+        let under_rec = if self.glass_menus() { 1.0 - self.tog(271, 0, self.page_over()).clamp(0.0, 1.0) } else { 1.0 };
         // No backdrop of our own: the window is transparent over the system
         // wallpaper, which follows the bundle in effect once things settle.
         self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
@@ -13114,6 +13165,7 @@ impl Render for LauncherView {
                     cx.notify();
                 }
             }))
+            .child(tang_ui::skin::begin(tang_ui::skin::Surface::Paper, 1.0))
             .capture_any_mouse_up(cx.listener(|v, _: &MouseUpEvent, _w, _cx| {
                 v.touch_down = false;
                 if let Some(p) = v.pending_removal.as_mut() {

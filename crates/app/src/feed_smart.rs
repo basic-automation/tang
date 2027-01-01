@@ -132,12 +132,12 @@ impl LauncherView {
 
     pub(super) fn feed_smart_card(&mut self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (label, keys) = self.feed.smart.topic.clone()?;
-        Some(tang_ui::card(t).id("feed-topic").p_4().flex().items_center().gap_2()
+        Some(tang_ui::inset_card(t).id("feed-topic").p_4().flex().items_center().gap_2()
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(t.text()), format!("Topic: {label}")))
                 .child(dm(Type::Details, c(t.text_dim()), format!("{} articles hang together here", keys.len()))))
-            .child(div().id("feed-topic-clear").h(px(36.0)).px_4().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
-                .child(dm(Type::P, c(t.bg()), "Show all"))
+            .child(div().id("feed-topic-clear").h(px(36.0)).px_4().map(|d| tang_ui::pill_key(d, 18.0, t.text(), t.bg())).flex().items_center()
+                .child(dm(Type::P, c(if tang_ui::skin::on() { t.text() } else { t.bg() }), "Show all"))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.smart.topic = None; v.feed_rerank(); cx.notify(); })))
             .into_any_element())
     }
@@ -187,9 +187,8 @@ impl LauncherView {
         for (k, tp) in self.feed.smart.topics.iter().enumerate() {
             let active = self.feed.smart.topic.as_ref().is_some_and(|(l, _)| *l == tp.label);
             let tp2 = tp.clone();
-            chips = chips.child(div().id(("fsm-topic", k)).h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if active { t.accent() } else { t.text() }))
-                .when(active, |d| d.bg(c(t.accent()))).flex().items_center()
-                .child(dm(Type::Details, c(if active { t.bg() } else { t.text() }), format!("{} · {}", tp.label, tp.keys.len())))
+            chips = chips.child(div().id(("fsm-topic", k)).h(px(32.0)).px_3().rounded(px(16.0)).map(|d| if tang_ui::skin::on() { d.relative().child(tang_ui::skin::piece(16.0, if active { tang_ui::skin::Kind::Well } else { tang_ui::skin::Kind::Raised })) } else { d.border_2().border_color(c(if active { t.accent() } else { t.text() })).when(active, |d| d.bg(c(t.accent()))) }).flex().items_center()
+                .child(dm(Type::Details, c(if active { if tang_ui::skin::on() { t.accent() } else { t.bg() } } else { t.text() }), format!("{} · {}", tp.label, tp.keys.len())))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.feed.smart.topic = Some((tp2.label.clone(), tp2.keys.iter().cloned().collect()));
                     v.feed.screen = Screen::List;

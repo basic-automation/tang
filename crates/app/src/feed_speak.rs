@@ -467,7 +467,7 @@ impl LauncherView {
                 let hear = div().id(("fra-tang-hear", i)).relative()
                     .children(self.a11y.mark(format!("fra-tang-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {label}"), tang_core::a11y::flag::CLICKABLE))
                     .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
-                    .child(div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                    .child(div().px_3().py_1().map(|d| if tang_ui::skin::on() { tang_ui::pill_key(d, 12.0, t.text(), t.bg()) } else { d.rounded(px(12.0)).bg(c(popup::muted(t))) }).child(dm(Type::Details, c(t.text()), "Hear it")))
                     .on_click(cx.listener(move |v, _, _w, cx| { v.feed.speak.sampling = true; eng::sample(&id_hear, SAMPLE_LINE); cx.stop_propagation(); }));
                 d = d.child(self.sheet_row(t, ("fra-tang-voice", i), format!("{} {label}", if on { "\u{3}" } else { "\u{4}" }), String::new(), on)
                     .child(hear)
@@ -489,7 +489,7 @@ impl LauncherView {
             let hear = div().id(("fra-hear", i)).relative()
                 .children(self.a11y.mark(format!("fra-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {}", vo.label), tang_core::a11y::flag::CLICKABLE))
                 .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
-                .child(div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                .child(div().px_3().py_1().map(|d| if tang_ui::skin::on() { tang_ui::pill_key(d, 12.0, t.text(), t.bg()) } else { d.rounded(px(12.0)).bg(c(popup::muted(t))) }).child(dm(Type::Details, c(t.text()), "Hear it")))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.feed.speak.sampling = true;
                     eng::sample(&id_hear, SAMPLE_LINE);

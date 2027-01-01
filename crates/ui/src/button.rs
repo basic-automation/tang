@@ -238,12 +238,27 @@ impl Button {
         });
         let (press, p_moving) = if self.disabled { (0.0, false) } else { press_level(live.down, live.up, now, k) };
         let (dots, b_moving) = busy_level(live.busy, live.busy_at, now, k);
-        let (fill, ink, border) = colours(t, self.style, self.fill, self.focused, self.disabled);
+        let (mut fill, mut ink, mut border) = colours(t, self.style, self.fill, self.focused, self.disabled);
+        // v2: a key raised out of whatever it lies on; the ink says what it does.
+        let v2 = crate::skin::on();
+        if v2 {
+            if !self.disabled {
+                ink = match (self.style, self.fill) {
+                    (Style::Outlined, _) | (_, Fill::Muted | Fill::Custom(_)) => t.text(),
+                    (_, Fill::Danger) => t.danger(),
+                    _ => t.accent(),
+                };
+            }
+            (fill, border) = (None, None);
+        }
 
         // Scale 0.98 as an inset of the face inside the fixed hit box.
         let iy = HEIGHT * 0.01 * press;
         let ix = 2.0 * press;
         let mut face = div().absolute().top(px(iy)).bottom(px(iy)).left(px(ix)).right(px(ix)).rounded(px(RADIUS)).flex().items_center().justify_center();
+        if v2 {
+            face = face.child(crate::skin::piece(RADIUS, crate::skin::Kind::Raised));
+        }
         if let Some(f) = fill {
             face = face.bg(c(f));
         }

@@ -26,6 +26,7 @@ pub mod motion_ext;
 pub mod pill;
 pub mod rec_row;
 pub mod results;
+pub mod skin;
 pub mod results_motion;
 pub mod text_field;
 pub mod text_motion;
@@ -82,8 +83,43 @@ pub fn hard_shadow(color: Rgb, dx: f32, dy: f32) -> Vec<BoxShadow> {
     }]
 }
 
+/// A card that lies in a page or sheet (not floating over it): raised out of
+/// its surface (v2), else [`card`].
+pub fn inset_card(t: &Theme) -> Div {
+    if skin::on() {
+        return div().relative().rounded(px(16.0)).child(skin::piece(16.0, skin::Kind::Raised));
+    }
+    card(t)
+}
+
+/// A small filled pill button's face and ink: a raised key (v2) in `fill`'s
+/// colour, else a `fill` pill with `ink` on it.
+pub fn pill_key<E: Styled + ParentElement>(d: E, r: f32, fill: Rgb, ink: Rgb) -> E {
+    if skin::on() {
+        return d.relative().rounded(px(r)).text_color(c(fill)).child(skin::piece(r, skin::Kind::Raised));
+    }
+    d.rounded(px(r)).bg(c(fill)).text_color(c(ink))
+}
+
+/// A bottom sheet's face: glass (v2), else a surface with an outline.
+pub fn sheet_face<E: Styled + ParentElement>(t: &Theme, d: E) -> E {
+    if skin::on() {
+        return d.child(skin::sheet(24.0));
+    }
+    d.rounded_t(px(24.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+}
+
+/// The dim behind a sheet or menu; glass has none (what is behind shows through).
+pub fn scrim(col: Rgb, a: u8) -> Rgba {
+    if skin::on() { ca(col, 0) } else { ca(col, a) }
+}
+
 /// Outlined card with a hard shadow: results panel, menus.
 pub fn card(t: &Theme) -> Div {
+    // v2: a floating card is glass.
+    if skin::on() {
+        return div().relative().rounded(px(24.0)).child(skin::float(24.0));
+    }
     div()
         .rounded(px(RADIUS_CARD))
         .bg(ca(t.surface(), CARD_ALPHA))

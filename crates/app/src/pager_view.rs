@@ -464,7 +464,7 @@ impl LauncherView {
             // 10 dp room above and below (pulled back) so the chips' 48 dp hits aren't clipped.
             .child(div().id("ws-widget").w_full().py(px(10.0)).my(px(-10.0)).overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
             // motion: static (edge fades follow the chip row layout)
-            .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
+            .when(est > width && !tang_ui::skin::on(), |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
     }
 
@@ -500,7 +500,8 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .ty(Type::P)
-                .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                .relative()
+                .when(on, |d| if tang_ui::skin::on() { d.text_color(c(t.accent())).child(tang_ui::skin::piece(12.0, tang_ui::skin::Kind::Pill)) } else { d.bg(c(t.text())).text_color(c(t.bg())) })
                 .when(!on, |d| d.text_color(c(t.text())))
                 .whitespace_nowrap()
                 .when(hot == Some(i), |d| d.border_2().border_color(c(t.accent())))
@@ -530,7 +531,7 @@ impl LauncherView {
             div()
                 .flex()
                 .justify_center()
-                .child(div().p_1().rounded(px(18.0)).bg(ca(t.surface(), 0xe6)).flex().gap_1().children(chips))
+                .child(div().relative().p_1().rounded(px(18.0)).map(|d| if tang_ui::skin::on() { d.child(tang_ui::skin::piece(18.0, tang_ui::skin::Kind::Well)) } else { d.bg(ca(t.surface(), 0xe6)) }).flex().gap_1().children(chips))
                 .into_any_element(),
         )
     }

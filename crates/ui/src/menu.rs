@@ -461,6 +461,9 @@ pub fn tint(t: &Theme) -> Rgba {
 /// The card: `RADIUS`, surface fill, `BORDER` text outline, hard (no-blur)
 /// accent shadow offset (`SHADOW`, `SHADOW`).
 pub fn card(t: &Theme) -> Div {
+    if crate::skin::on() {
+        return div().relative().rounded(px(RADIUS)).child(crate::skin::float(RADIUS));
+    }
     div()
         .rounded(px(RADIUS))
         .bg(c(t.surface()))
@@ -494,6 +497,9 @@ pub fn header(t: &Theme, label: &str, scale: f32) -> Div {
 /// Read-only state switch: `accent` track with a `surface` knob right when
 /// on, `muted` track with a `text_dim` knob left when off.
 pub fn switch(t: &Theme, on: bool) -> Div {
+    if crate::skin::on() {
+        return switch_at(t, if on { 1.0 } else { 0.0 });
+    }
     let inset = (SWITCH_H - KNOB) / 2.0;
     let knob = div()
         .absolute()
@@ -510,6 +516,26 @@ pub fn switch(t: &Theme, on: bool) -> Div {
         .rounded(px(SWITCH_H))
         .bg(c(if on { t.accent() } else { muted(t) }))
         .child(knob)
+}
+
+/// The v2 switch: a well pressed into what it lies on, with a knob that slides
+/// from left (off, `text_dim`) to right (on, `accent`) as `l` goes 0..1.
+pub fn switch_at(t: &Theme, l: f32) -> Div {
+    let l = l.clamp(0.0, 1.0);
+    let d = KNOB - 4.0;
+    let inset = (SWITCH_H - d) / 2.0;
+    let dot = |col: Rgba| div().absolute().inset_0().rounded(px(d / 2.0)).bg(col);
+    div()
+        .relative()
+        .flex_none()
+        .w(px(SWITCH_W))
+        .h(px(SWITCH_H))
+        .rounded(px(SWITCH_H / 2.0))
+        .child(crate::skin::piece(SWITCH_H / 2.0, crate::skin::Kind::Well))
+        .child(div().absolute().inset(px(2.0)).rounded(px(SWITCH_H / 2.0)).bg(ca(t.accent(), (0x50 as f32 * l).round() as u8)))
+        .child(div().absolute().top(px(inset)).left(px(inset + l * (SWITCH_W - d - 2.0 * inset))).size(px(d))
+            .child(dot(c(t.text_dim())).opacity(1.0 - l))
+            .child(dot(c(t.accent())).opacity(l)))
 }
 
 /// Vertical slop each side of a row's [`ROW_H`] visual inside its [`ROW_HIT`] target.
@@ -607,6 +633,8 @@ pub fn row(t: &Theme, id: impl Into<ElementId>, r: Row) -> Stateful<Div> {
 /// Small triangle pointing at the anchor: `down` when the card is above it.
 /// Filled `fill`, stroked `outline` on the two slanted sides only.
 pub fn notch(fill: Rgba, outline: Rgba, down: bool) -> impl IntoElement {
+    // Glass has no outline to point with.
+    let (fill, outline) = if crate::skin::on() { (Rgba { a: 0.0, ..fill }, Rgba { a: 0.0, ..outline }) } else { (fill, outline) };
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -670,7 +698,7 @@ pub fn scroll_cue(t: &Theme, view_h: f32, content_h: f32, scroll: f32) -> Vec<An
 /// Full-screen scrim strip from `top` to `bottom` (None = viewport bottom):
 /// the theme `bg` at `alpha`. The caller wires the dismiss handlers.
 pub fn scrim(t: &Theme, alpha: f32) -> Div {
-    div().absolute().left_0().right_0().bg(ca(t.bg(), (alpha.clamp(0.0, 1.0) * 255.0) as u8))
+    div().absolute().left_0().right_0().bg(crate::scrim(t.bg(), (alpha.clamp(0.0, 1.0) * 255.0) as u8))
 }
 
 /// The clear band of a result-row anchor centred on `y`: [top, bottom),
@@ -853,7 +881,7 @@ fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
 /// The round button with motion (spec O + review corrections). Returns the
 /// element and whether a timed moment is still running (request a frame).
 pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, m: RoundButtonMotion, reduce: bool) -> (AnyElement, bool) {
-    use gpui::{AnimationExt, SharedString, SpringAnimation};
+    use gpui::{prelude::FluentBuilder, AnimationExt, SharedString, SpringAnimation};
     let id: gpui::ElementId = id.into();
     let mut moving = false;
     let now = Instant::now();
@@ -875,7 +903,7 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
     let face = div()
         .absolute()
         .size(px(BUTTON))
-        .child(wave_disc(c(face_fill), rip_t).absolute().inset_0())
+        .when(!crate::skin::on(), |d| d.child(wave_disc(c(face_fill), rip_t).absolute().inset_0()))
         .child(div().absolute().top(px(g)).left(px(g)).child(glyph_moment(glyph, c(ink), GLYPH, bump, prog)));
     // Press: body onto its shadow and muted → accent, on HOLD_SPRING (reduce: jump).
     let face = if reduce {
@@ -898,7 +926,9 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
             .child(accent.opacity(if pressed { 1.0 } else { 0.0 }))
             .into_any_element()
     };
-    let shadow = div().absolute().top(px(BUTTON_SHADOW)).left(px(BUTTON_SHADOW)).size(px(BUTTON)).child(wave_disc(c(t.text()), rip_t).absolute().inset_0());
+    // v2: a glass key instead of a sticker with a hard shadow.
+    let v2 = crate::skin::on();
+    let shadow = if v2 { div().absolute().size(px(BUTTON)).child(crate::skin::piece(BUTTON / 2.0, crate::skin::Kind::Raised)) } else { div().absolute().top(px(BUTTON_SHADOW)).left(px(BUTTON_SHADOW)).size(px(BUTTON)).child(wave_disc(c(t.text()), rip_t).absolute().inset_0()) };
     let inset = (BUTTON_HIT - BUTTON) / 2.0;
     // Disabled tap: the pill's head shake at half travel.
     let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
@@ -1122,6 +1152,16 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, k: 
         }
         _ => 0.0,
     };
+    if crate::skin::on() {
+        let mut el = div().relative().left(px(shake)).child(switch_at(t, p + breathe / TRAVEL));
+        if m.focused {
+            el = el.child(div().absolute().inset(px(-4.0)).rounded(px(SWITCH_H)).border(px(2.0)).border_color(c(t.accent())));
+        }
+        if m.disabled {
+            el = el.opacity(0.38);
+        }
+        return (div().flex_none().child(el).into_any_element(), moving);
+    }
     let inset = (SWITCH_H - KNOB) / 2.0;
     let knob_w = if m.drag_x.is_some() { KNOB } else { toggle_stretch(p, flip_from, if m.refused_at.is_some() { 0.0 } else { target }) };
     let centre = inset + KNOB / 2.0 + p * TRAVEL + breathe;

@@ -115,14 +115,15 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
-                .when(primary, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
+                .when(tang_ui::skin::on(), |d| d.child(tang_ui::skin::piece(24.0, tang_ui::skin::Kind::Raised)))
+                .when(primary, |d| if tang_ui::skin::on() { d.text_color(c(t.accent())) } else { d.bg(c(t.accent())).text_color(c(t.bg())) })
                 .when(!primary, |d| d.text_color(c(t.text())))
                 .child(label)
         };
         Some(
-            div().absolute().inset_0().opacity(lv).occlude()
+            div().absolute().inset_0().opacity(lv).occlude().child(tang_ui::skin::level(lv))
                 .children(self.a11y.mark(format!("{}web-consent", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
-                .child(div().id("web-consent-scrim").absolute().inset_0().bg(ca(t.bg(), 0x8c)).on_click(cx.listener(|v, _, _w, cx| {
+                .child(div().id("web-consent-scrim").absolute().inset_0().bg(tang_ui::scrim(t.bg(), 0x8c)).on_click(cx.listener(|v, _, _w, cx| {
                     v.web.consent = false;
                     cx.notify();
                 })))

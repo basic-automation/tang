@@ -1559,8 +1559,8 @@ impl LauncherView {
         // Paper: a raised paper bump like the story cards, not the flat card.
         let (paper, pc) = (self.feed_paper(), self.paper_cards.clone());
         let card = |id: &'static str| (if paper { div().relative().rounded(px(20.0)).child(paper_bump(pc.clone(), 24.0)) } else { tang_ui::card(t) }).id(id).p_4().flex().flex_col().gap_2();
-        let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
-            .child(dm(Type::P, c(t.bg()), label));
+        let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().map(|d| tang_ui::pill_key(d, 18.0, t.text(), t.bg())).flex().items_center()
+            .child(dm(Type::P, c(if tang_ui::skin::on() { t.text() } else { t.bg() }), label));
         let mut out = vec![];
         if let Some(s) = self.feed.status.clone() {
             out.push((feed_key("feed-status"), card("feed-status").child(dm(Type::P, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element()));
@@ -1791,7 +1791,7 @@ impl LauncherView {
     }
 
     fn feed_digest_card(&mut self, t: &Theme, slot: i64, groups: &[rank::DigestGroup], cx: &mut Context<Self>) -> AnyElement {
-        let mut card = tang_ui::card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
+        let mut card = tang_ui::inset_card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
             .child(rt(Type::H3, c(t.text()), "Digest"))
             .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · rang since {}", age_label(now_s(), slot - 12 * 3600))));
         if groups.is_empty() {
@@ -2512,7 +2512,7 @@ impl LauncherView {
         });
         let row = div().id(id).relative()
             .children(mark)
-            .px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+            .px_5().min_h(px(48.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| if tang_ui::skin::on() { d.relative().child(div().absolute().top_0().bottom_0().left(px(8.0)).right(px(8.0)).child(tang_ui::skin::piece(16.0, tang_ui::skin::Kind::Well))) } else { d.bg(c(popup::muted(t))) })
             .children(indicator)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
@@ -2665,7 +2665,7 @@ impl LauncherView {
                 d = d.child(card.on_click(cx.listener(move |v, _, _w, cx| { v.feed.picked.clear(); v.feed.screen = Screen::ListDetail(i); cx.notify(); })));
                 continue;
             }
-            let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().border_color(if self.tog(177, i as u64, mine) > 0.5 { c(t.accent()) } else { c(t.text()) })
+            let mut card = tang_ui::inset_card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().border_color(if self.tog(177, i as u64, mine) > 0.5 { c(t.accent()) } else { c(t.text()) })
                 .border_color(tang_ui::enter::fade(c(t.accent()), self.tog(177, i as u64, mine).clamp(0.0, 1.0)))
                 .child(rt(Type::H4, c(t.text()), l.source.name.clone())).child(dm(Type::Details, c(t.text_dim()), sub));
             let mut row = div().flex().flex_wrap().gap_1();
@@ -3012,7 +3012,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Lowdown ranking script", "Rhai · fn score(item, hour) → number, or () to hide. No network, no files, no clock but hour. 20,000 ops per item."))
             .child(self.feed_code_view(t, cx).id("lsc-editor").relative().children(ax_edit).on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
-            .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
+            .children(self.feed.rules_test.clone().map(|s| tang_ui::inset_card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
             .child(div().flex()
                 .child(self.sheet_button(t, "lsc-test", "Test on today".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                     v.feed.rules_test = Some(match v.lowdown_rank_preview(v.feed.input.text()) {
@@ -3052,7 +3052,7 @@ impl LauncherView {
             .child(self.sheet_title(t, &name, "Rhai · fn score(a, me) → number, or () to hide. No network, no files, no clock but hour(). 50,000 ops per article."))
             .child(self.feed_code_view(t, cx).id("fsc-editor").relative().children(ax_edit).on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
-            .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
+            .children(self.feed.rules_test.clone().map(|s| tang_ui::inset_card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
             .child(div().flex()
                 .child(self.sheet_button(t, "fsc-test", "Test on top article".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                     let target = v.feed.ranked.first().map(|r| r.entry.clone()).or_else(|| v.feed.entries.first().cloned());
@@ -3181,15 +3181,14 @@ impl LauncherView {
         // D5 (P10): a tag chip's fill tweens when it is toggled.
         let pill = |id: (&'static str, usize), label: String, filled: bool| {
             let f = self.tog(174, super::tkey(&label), filled).clamp(0.0, 1.0);
-            div().id(id).h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if f > 0.5 { t.accent() } else { t.text() }))
-                .bg(tang_ui::enter::fade(c(t.accent()), f)).flex().items_center().gap_1().child(dm(Type::Details, c(if f > 0.5 { t.bg() } else { t.text() }), label))
+            div().id(id).h(px(32.0)).px_3().rounded(px(16.0)).map(|d| if tang_ui::skin::on() { d.relative().child(tang_ui::skin::piece(16.0, if f > 0.5 { tang_ui::skin::Kind::Well } else { tang_ui::skin::Kind::Raised })) } else { d.border_2().border_color(c(if f > 0.5 { t.accent() } else { t.text() })).bg(tang_ui::enter::fade(c(t.accent()), f)) }).flex().items_center().gap_1().child(dm(Type::Details, c(if f > 0.5 { if tang_ui::skin::on() { t.accent() } else { t.bg() } } else { t.text() }), label))
         };
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
             // 3.7: the pill's ✕ is an icon-only button — it speaks what it removes.
             let ax_rm = self.a11y.mark(format!("ft-remove/{tg}"), tang_core::a11y::Role::Button, format!("Remove the {tg} tag"), tang_core::a11y::flag::CLICKABLE);
-            yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(t.bg()), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
+            yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(if tang_ui::skin::on() { t.accent() } else { t.bg() }), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let u: Vec<String> = x.user_tags.into_iter().filter(|t| *t != tg2).collect(); v.feed_save_tags(i, u, x.rejected_tags, cx); }
                 cx.notify();
             })).relative().children(ax_rm));

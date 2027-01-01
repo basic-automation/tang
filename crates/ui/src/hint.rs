@@ -166,10 +166,11 @@ pub fn hint(t: &Theme, m: &HintMotion, f: &HintFrame) -> AnyElement {
         .h(px(2.0 * r))
         .rounded(px(r))
         .overflow_hidden()
-        .bg(c(t.text()))
-        .text_color(c(t.bg()))
+        .text_color(c(if crate::skin::on() { t.text() } else { t.bg() }))
         .ty(Type::P)
         .opacity(f.opacity);
+    // v2: a drop of glass over the page.
+    cap = if crate::skin::on() { cap.child(crate::skin::level(f.opacity)).child(crate::skin::float(r)) } else { cap.bg(c(t.text())) };
     if f.labels.0 > 0.0 {
         cap = cap.child(label(m.prev_text.clone(), f.labels.0));
     }

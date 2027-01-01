@@ -487,6 +487,12 @@ pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32, wave: O
     let (focus, err) = (focus.clamp(0.0, 1.0), err.clamp(0.0, 1.0));
     let border = mix(mix(crate::c(t.text_dim()), crate::c(t.accent()), focus), crate::c(t.danger()), err);
     let d = div().relative().left(px(dx)).min_h(px(BOXED_H)).px_3().py_2().rounded(px(12.0));
+    // v2: a latex well pressed into what it lies on; only focus and errors draw a line.
+    if crate::skin::on() {
+        let line = focus.max(err);
+        return d.px_4().rounded(px(BOXED_H / 2.0)).child(crate::skin::piece(BOXED_H / 2.0, crate::skin::Kind::Well))
+            .child(div().absolute().left(px(20.0)).right(px(20.0)).bottom(px(6.0)).h(px(2.0)).rounded(px(1.0)).opacity(line).bg(border));
+    }
     // A keystroke waves the box's own fill and border (text_motion::key_wave).
     let d = match wave {
         Some(tw) => d.child(crate::text_motion::key_wave(crate::c(fill), Some((border, 2.0)), 12.0, tw).absolute().inset_0()),

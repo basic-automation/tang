@@ -528,9 +528,9 @@ impl LauncherView {
         }
         let page = tang_ui::enter::wrap(body.child(msg), &look);
         let card = tang_ui::card(t).id("calendars-sheet").absolute().left(px((vw - w) / 2.0)).top(px(72.0)).w(px(w)).max_h(px((vh - 144.0).max(240.0)))
-            .py_4().occlude().overflow_y_scroll().child(page);
+            .occlude().flex().flex_col().child(div().id("calendars-list").flex_1().min_h_0().py_4().overflow_y_scroll().child(page));
         vec![
-            div().id("calendars-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x80))
+            div().id("calendars-scrim").absolute().inset_0().occlude().bg(tang_ui::scrim(t.bg(), 0x80))
                 .children(self.a11y.mark(format!("{}calendars", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.calendars = None; // motion: exits via fx.calendars
