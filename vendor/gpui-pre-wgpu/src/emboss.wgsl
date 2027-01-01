@@ -30,6 +30,11 @@ struct U {
     // It stands on its own (no fusing) with twice the bevel and shadow.
     tall: vec4<f32>,
     tall_r: vec4<f32>,
+    // Reliefs under the sheet (the radar map's terrain): two rects x, y, w, h;
+    // topo_k: left and right clip, then how strongly each shows.
+    topo_a: vec4<f32>,
+    topo_b: vec4<f32>,
+    topo_k: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -46,6 +51,18 @@ fn word_d(p: vec2<f32>) -> f32 {
     let uv = (p - u.word.xy) / u.word.zw;
     if (any(uv < vec2(0.0)) || any(uv > vec2(1.0))) { return 1e9; }
     return textureSampleLevel(wordf, smp, uv, 0.0).r;
+}
+
+@group(0) @binding(7) var topo_ta: texture_2d<f32>;
+@group(0) @binding(8) var topo_tb: texture_2d<f32>;
+// The terrain's slope at p: uphill times steepness (as key_up * steep), 0 off the map.
+fn topo_up(p: vec2<f32>) -> vec2<f32> {
+    if (u.topo_k.z + u.topo_k.w <= 0.0 || p.x < u.topo_k.x || p.x > u.topo_k.y || p.y > u.clip.x) { return vec2(0.0); }
+    let qa = (p - u.topo_a.xy) / u.topo_a.zw;
+    let qb = (p - u.topo_b.xy) / u.topo_b.zw;
+    let ia = select(0.0, u.topo_k.z, all(qa > vec2(0.0)) && all(qa < vec2(1.0)));
+    let ib = select(0.0, u.topo_k.w, all(qb > vec2(0.0)) && all(qb < vec2(1.0)));
+    return textureSampleLevel(topo_ta, smp, qa, 0.0).rg * ia + textureSampleLevel(topo_tb, smp, qb, 0.0).rg * ib;
 }
 
 fn fld_a(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
@@ -519,6 +536,9 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
     // The print rides up the slope with the sheet: read it from further in.
     let shift = key_up(p) * ride(kd, 1.0);
     var col = keys_lit(p, wall_with(p + shift, wall_k(p)), tw, reach);
+    // The map's terrain pushes the sheet up the same way, at each contour.
+    let topo = topo_up(p);
+    if (any(topo != vec2(0.0))) { col = slope_lit(col, topo, tw, reach); }
     if (kd <= 0.0) {
         // The icon sits in the cup and casts a crisp shadow onto its floor,
         // away from the light (icon = key inset by its 10 dp pad).
@@ -670,7 +690,7 @@ fn glass_d(p: vec2<f32>) -> f32 { return min(dock_d(p).x, panel_d(p)); }
     let p = v.pos.xy;
     if (u.tint.a < 0.0) { discard; }   // debug: no light passes
     let g = vec2(height(p + vec2(1.5, 0.0)) - height(p - vec2(1.5, 0.0)),
-                 height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0;
+                 height(p + vec2(0.0, 1.5)) - height(p - vec2(0.0, 1.5))) / 3.0 + topo_up(p) * 2.2 / foot_px(1.0);
     let n = normalize(vec3(-g.x, g.y, 1.0));
     // Glass (dock, palettes, panels) takes the light like glass: a sharp
     // glare on its flat top and a bright line where its rounded edge curves.

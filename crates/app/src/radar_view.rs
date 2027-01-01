@@ -103,6 +103,12 @@ pub(super) struct RadarUi {
     /// Base maps drawn ahead one zoom in and out (and the last few shown), so the
     /// zoom buttons land on a sharp map instead of a stretched one.
     base_near: Vec<(View, u64, Arc<RenderImage>)>,
+    /// The terrain as paper relief, per base map (v2): what the sheet is pushed up by.
+    reliefs: Vec<(View, Arc<Vec<u8>>)>,
+    /// The relief on show, the one it fades from, and since when.
+    relief: Option<(View, Arc<Vec<u8>>)>,
+    relief_was: Option<(View, Arc<Vec<u8>>)>,
+    relief_at: Option<Instant>,
     /// OpenFreeMap roads (shared tile cache); whether the shown base has any.
     streets: Arc<tang_radar::streets::Streets>,
     terrain: Arc<tang_radar::terrain::Terrain>,
@@ -448,6 +454,31 @@ impl LauncherView {
         .detach();
     }
 
+    /// The terrain under the paper: follows the base map on show, one relief fading
+    /// into the next. Sent to the renderer while painting, so it moves with the map.
+    fn radar_relief(&mut self, place: impl Fn(&View) -> Option<(f32, f32, f32, f32)>, window: &mut gpui::Window) -> Option<AnyElement> {
+        const RELIEF_S: f32 = 0.35;
+        if !self.glass_menus() { return None }
+        let want = self.radar.base.as_ref().and_then(|(v, _, _)| self.radar.reliefs.iter().find(|(r, _)| r == v)).cloned();
+        if let Some(w) = want.filter(|w| self.radar.relief.as_ref().is_none_or(|r| !Arc::ptr_eq(&r.1, &w.1))) {
+            self.radar.relief_was = self.radar.relief.replace(w);
+            self.radar.relief_at = Some(Instant::now());
+        }
+        let x = self.radar.relief_at.map_or(1.0, |t| (t.elapsed().as_secs_f32() / RELIEF_S).min(1.0));
+        if x < 1.0 { window.request_animation_frame() } else { self.radar.relief_was = None }
+        let k = x * x * (3.0 - 2.0 * x);
+        let one = |r: &Option<(View, Arc<Vec<u8>>)>, a: f32| r.as_ref().and_then(|(v, d)| place(v).map(|p| (d.clone(), p, a)));
+        let both = [one(&self.radar.relief, k), one(&self.radar.relief_was, 1.0 - k)];
+        Some(canvas(|_, _, _| {}, move |b, _, window, _| {
+            let s = window.scale_factor();
+            let (x0, y0): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
+            let clip = [x0 * s, (x0 + f32::from(b.size.width)) * s];
+            gpui_wgpu::emboss::set_topo(both.clone().map(|r| r.map(|(data, (x, y, w, h), alpha)| gpui_wgpu::emboss::Topo {
+                size: (CW as u32, CH as u32), data, rect: [(x0 + x) * s, (y0 + y) * s, w * s, h * s], alpha,
+            })), clip);
+        }).absolute().inset_0().into_any_element())
+    }
+
     /// Theme changed under the page: repaint the radar in the new colours.
     fn radar_theme_check(&mut self) {
         let key = theme_key(self.themes.active());
@@ -483,22 +514,30 @@ impl LauncherView {
         let st = basemap::Style::themed(ink);
         let (streets, terrain) = (self.radar.streets.clone(), self.radar.terrain.clone());
         let v = target;
+        let paper = self.glass_menus();
         let task = cx.background_executor().spawn(async move {
             let t0 = Instant::now();
             let http = Http::default();
             // Bottom up: hillshade, water, roads, then borders and coasts. Offline,
             // the online layers are simply missing and the rest still draws.
-            let mut c = terrain.render(&http, v.z, v.ox, v.oy, CW, CH, ink, 120).unwrap_or_else(|| vec![0u8; CW * CH * 4]);
+            // v2: the terrain is the paper's own relief instead of a printed shade.
+            let relief = if paper { terrain.relief(&http, v.z, v.ox, v.oy, CW, CH) } else { None };
+            let mut c = (!paper).then(|| terrain.render(&http, v.z, v.ox, v.oy, CW, CH, ink, 120)).flatten().unwrap_or_else(|| vec![0u8; CW * CH * 4]);
             let roads = streets.render(&http, v.z, v.ox, v.oy, CW, CH, &tang_radar::streets::Style { ink, water: Some([water[0], water[1], water[2], 140]) }, &mut c);
             basemap::over(&mut c, &basemap::render(v.z, v.ox, v.oy, CW, CH, &st));
             log::info!("radar: base map z{} in {} ms (roads {roads}{})", v.z, t0.elapsed().as_millis(), if shown { "" } else { ", ahead" });
-            (to_image(c), roads)
+            (to_image(c), roads, relief)
         });
         cx.spawn(async move |this, cx| {
-            let (im, roads) = task.await;
+            let (im, roads, relief) = task.await;
             let _ = this.update(cx, |me, cx| {
                 me.radar.base_busy = false;
                 me.radar.has_streets |= roads;
+                if let Some(r) = relief {
+                    me.radar.reliefs.retain(|(v, _)| *v != target);
+                    me.radar.reliefs.push((target, Arc::new(r)));
+                    if me.radar.reliefs.len() > NEAR_CAP + 1 { me.radar.reliefs.remove(0); }
+                }
                 if let Some(im) = im {
                     me.radar.base_near.push((target, key, im));
                     if me.radar.base_near.len() > NEAR_CAP { me.radar.base_near.remove(0); }
@@ -796,6 +835,7 @@ impl LauncherView {
             let (x, y, w, h) = v.world_rect();
             Some((vw / 2.0 + ((x - cx0) * u) as f32, vh / 2.0 + ((y - cy0) * u) as f32, (w * u) as f32, (h * u) as f32))
         };
+        let relief = self.radar_relief(place_at, window);
         let layer = |im: Arc<RenderImage>, v: &View, a: f32| place_at(v).map(|(x, y, w, h)| {
             div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).child(img(im).size_full()).opacity(a)
         });
@@ -810,6 +850,7 @@ impl LauncherView {
             // v2: the map is printed on the paper sheet itself.
             .when(!self.glass_menus(), |d| d.bg(c(t.bg())))
             .overflow_hidden()
+            .children(relief)
             .children(self.radar.base.as_ref().and_then(|(v, _, im)| layer(im.clone(), v, 1.0)))
             .children(self.radar.cur.as_ref().and_then(|(im, _, v)| layer(im.clone(), v, fade)))
             .children(self.radar_labels(&t, vw, vh, top, bottom))

@@ -146,6 +146,23 @@ pub fn set_shapes(shapes: Vec<Shape>) -> bool {
     true
 }
 
+/// A relief pressed up from under the paper (the radar map's terrain): per texel
+/// two signed bytes, the uphill direction times the steepness.
+#[derive(Clone)]
+pub struct Topo {
+    pub size: (u32, u32),
+    pub data: Arc<Vec<u8>>,
+    /// Where it lies (x, y, w, h, device px) and how strongly it shows, 0..1.
+    pub rect: [f32; 4],
+    pub alpha: f32,
+}
+static TOPO: Mutex<([Option<Topo>; 2], [f32; 2])> = Mutex::new(([None, None], [0.0, 0.0]));
+/// The reliefs under the sheet this frame (two: one fades into the next), shown
+/// between `clip` (left, right, device px). Set while painting; cleared by `clear_topo`.
+pub fn set_topo(t: [Option<Topo>; 2], clip: [f32; 2]) { *TOPO.lock().unwrap() = (t, clip) }
+/// A new frame starts with a flat sheet; whoever shows a relief paints it again.
+pub fn clear_topo() { for t in TOPO.lock().unwrap().0.iter_mut().flatten() { t.alpha = 0.0 } }
+
 /// Home-page pan of the wallpaper (Android's wallpaper x offset, 0..1):
 /// Tang's own copy scrolls like the system wallpaper under it.
 static PAN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000);
@@ -207,6 +224,8 @@ pub(crate) struct Gpu {
     tex: Option<(u64, wgpu::Texture, wgpu::BindGroup)>,
     /// The wordmark's distance field and the generation it holds (0: blank).
     word_tex: Option<(u64, wgpu::Texture)>,
+    /// The reliefs (the address of the data each holds; 0: a flat 1×1).
+    topo_tex: [Option<(usize, wgpu::Texture)>; 2],
     /// Distance fields (fa, fb) at the viewport size, and what they were drawn from.
     field: Option<((u32, u32), wgpu::Texture, wgpu::Texture)>,
     field_key: Vec<f32>,
@@ -239,6 +258,8 @@ impl Gpu {
                 entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(7, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(8, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("emboss"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -349,13 +370,13 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 224, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 272, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 48) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
         });
         Gpu { pipeline, sheet, gloss, lustre, lustre_opaque, fix, opaque: false, layout, uniforms, shapes, sampler, tex: None, float, float_shadow, tall, edge, snap_layout, snap: None,
-            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_layout, field_bg: None, word_tex: None }
+            field: None, field_key: Vec::new(), field_dirty: true, field_pipe, field_layout, field_bg: None, word_tex: None, topo_tex: [None, None] }
     }
 
     /// Upload this frame's state; `true` when there is a sheet to draw.
@@ -396,6 +417,23 @@ impl Gpu {
             self.field_dirty = true;
             rebind = true;
         }
+        let topo = TOPO.lock().unwrap().clone();
+        let mut regroup = rebind;
+        for (slot, t) in self.topo_tex.iter_mut().zip(&topo.0) {
+            let id = t.as_ref().map_or(0, |t| Arc::as_ptr(&t.data) as usize);
+            if slot.as_ref().is_some_and(|s| s.0 == id) { continue }
+            let (tw, th, px) = t.as_ref().map_or((1, 1, &[0u8, 0][..]), |t| (t.size.0, t.size.1, &t.data[..]));
+            let size = wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 };
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("emboss-topo"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rg8Snorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                px, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * tw), rows_per_image: Some(th) }, size);
+            *slot = Some((id, tex));
+            regroup = true;
+        }
         if rebind || self.field_bg.is_none() {
             let wv = self.word_tex.as_ref().unwrap().1.create_view(&Default::default());
             self.field_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -408,7 +446,10 @@ impl Gpu {
                 ],
             }));
         }
-        if rebind || self.tex.as_ref().map(|t| t.0) != Some(*g0) {
+        if regroup || self.tex.as_ref().map(|t| t.0) != Some(*g0) {
+            // The wallpaper itself is uploaded only when it changed.
+            let kept = self.tex.take().filter(|t| t.0 == *g0).map(|t| t.1);
+            let tex = kept.unwrap_or_else(|| {
             let size = wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 };
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("emboss-wall"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -417,6 +458,9 @@ impl Gpu {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 px, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(*h) }, size);
+            tex
+            });
+            let [ta, tb] = [0, 1].map(|i| self.topo_tex[i].as_ref().unwrap().1.create_view(&Default::default()));
             let view = tex.create_view(&Default::default());
             let f = self.field.as_ref().unwrap();
             let (fav, fbv) = (f.1.create_view(&Default::default()), f.2.create_view(&Default::default()));
@@ -431,6 +475,8 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&fav) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&fbv) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&wv) },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&ta) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tb) },
                 ],
             });
             self.tex = Some((*g0, tex, bg));
@@ -464,11 +510,14 @@ impl Gpu {
         // The list on show: the lines its content fades at.
         let mut trr = trr;
         (trr[2], trr[3]) = *EDGE.lock().unwrap();
-        let u: [f32; 56] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let tp = |i: usize| topo.0[i].as_ref().map_or(([0.0f32, 0.0, 1.0, 1.0], 0.0f32), |t| (t.rect, t.alpha));
+        let ((ra, aa), (rb, ab)) = (tp(0), tp(1));
+        let u: [f32; 68] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
-            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3]];
+            l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3],
+            ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         true
     }

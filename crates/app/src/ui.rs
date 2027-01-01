@@ -4179,7 +4179,9 @@ impl LauncherView {
                         // cheap surface card riding page_x, so the incoming page
                         // never pops at the commit point (its rows fill in there).
                         let t = self.themes.active();
-                        grid = grid.child(div().absolute().top_0().bottom_0().left(px(x + 12.0)).w(px(vw - 24.0)).rounded(px(20.0)).bg(ca(t.surface(), 0xe6)));
+                        grid = grid.child(div().absolute().top_0().bottom_0().left(px(x + 12.0)).w(px(vw - 24.0)).rounded(px(20.0))
+                            // v2: a raised sheet of the paper.
+                            .map(|d| if self.glass_menus() { d.child(feed_view::paper_bump(self.paper_cards.clone(), 24.0)) } else { d.bg(ca(t.surface(), 0xe6)) }));
                     }
                 }
             }
@@ -12459,6 +12461,7 @@ impl Render for LauncherView {
                 Some(arcs)
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
+            gpui_wgpu::emboss::clear_topo();
             let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered || rec_over { hg } else { Vec::new() } };
             // The home wordmark's letters: a distance field the paper pass raises like a card.
             // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
