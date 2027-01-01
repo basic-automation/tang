@@ -64,6 +64,10 @@ pub(super) struct Rec {
     pub open: bool,
     /// D7: the last state message, drawn while it fades out.
     state_last: std::cell::RefCell<(String, bool)>,
+    /// What the rows were measured under (a change: measure them again), and the
+    /// scroll offset they were last painted at.
+    rows_sig: Cell<[u32; 4]>,
+    painted_off: Rc<Cell<f32>>,
     /// D8: the last selection, for the action bar's exit.
     select_last: std::cell::RefCell<BTreeSet<String>>,
     /// D11: the last note line, drawn while it closes.
@@ -1210,13 +1214,37 @@ impl LauncherView {
             list
         };
         list = closing(list, None, &self.rec.flip);
+        // Rows at their usual (closed) height are laid out once in a box of it,
+        // and those more than half a screen away are just that box, empty. Not
+        // while rows move, nor for TalkBack or the reveal, which need them all.
+        let closed = rows.iter().map(|(k, _)| self.rec.flip.height(k)).filter(|h| *h > 0.0).fold(f32::MAX, f32::min);
+        let (view, off) = (self.rec.scroll.bounds(), f32::from(self.rec.scroll.offset().y));
+        let sig = [tang_ui::font_scale().to_bits(), f32::from(view.size.width).to_bits(), paper as u32, selecting as u32];
+        let same = self.rec.rows_sig.replace(sig) == sig;
+        let still = same && !moving && !self.a11y.on() && !self.rec.reveal.get().0 && f32::from(view.size.height) > 0.0;
+        let built_at = still.then_some(off);
+        // Where a row is now: where its probe last saw it, moved by the scroll since.
+        let since = off - self.rec.painted_off.get();
+        let far = |b: [f32; 4]| { let (y, vh) = (b[1] - f32::from(view.origin.y) + since, f32::from(view.size.height)); y + b[3] < -0.5 * vh || y > 1.5 * vh };
         for (day, idx) in groups {
             list = list.child(caps(&day, t).when(paper, |d| d.flex_none().mb(px(8.0))));
             for i in idx {
                 let key = rec_key(&self.rec.recs[i].uri);
                 let fx = fxs.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST);
-                let row = self.rec_row_view(t, i, cx);
                 let probe = super::flip_probe((self.rec.flip_rec.clone(), key), fx);
+                let h = self.rec.flip.height(&key);
+                let plain = still && fx.is_rest() && (h - closed).abs() < 0.5 && self.rec.playing.as_deref() != Some(self.rec.recs[i].uri.as_str());
+                if plain && self.rec.flip.last(&key).is_some_and(|b| far(b)) {
+                    // motion: static (an off-screen slot keeper)
+                    list = closing(list.child(div().relative().flex_none().h(px(h)).child(probe)), Some(key), &self.rec.flip);
+                    continue;
+                }
+                let row = self.rec_row_view(t, i, cx);
+                if plain {
+                    let el = div().relative().child(row).child(probe).into_any_element();
+                    list = closing(list.child(super::boxed(el).w_full().h(px(h)).flex_none()), Some(key), &self.rec.flip);
+                    continue;
+                }
                 list = list.child(if fx.is_rest() {
                     div().relative().child(row).child(probe)
                 } else {
@@ -1289,7 +1317,18 @@ impl LauncherView {
             .child(header)
             .children(search.map(|el| if search_lv >= 1.0 { el.into_any_element() } else { div().flex_none().h(px(if paper { 60.0 } else { 56.0 } * search_lv)).overflow_hidden().opacity(search_lv).child(el).into_any_element() }))
             .child(chips)
-            .child(self.rec_edges(list.into_any_element(), bottom))
+            .child(self.rec_edges(super::boxed(list.into_any_element()).flex_1().min_h_0().into_any_element(), bottom))
+            // A fling scrolls without rebuilding: build again before the empty slots show.
+            .child({
+                let (scroll, this, painted) = (self.rec.scroll.clone(), cx.entity().downgrade(), self.rec.painted_off.clone());
+                canvas(|_, _, _| {}, move |_, _, _, app| {
+                    painted.set(scroll.offset().y.into());
+                    if built_at.is_some_and(|o| (f32::from(scroll.offset().y) - o).abs() > 0.2 * f32::from(scroll.bounds().size.height)) {
+                        let this = this.clone();
+                        app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
+                    }
+                }).absolute().size_0()
+            })
             .children(bar)
             .into_any_element()
     }

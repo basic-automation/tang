@@ -130,6 +130,11 @@ impl<K: Hash + Eq + Clone> Flip<K> {
         *self.started.borrow_mut() = false;
     }
 
+    /// Where row `key` was last recorded: [x, y, w, h].
+    pub fn last(&self, key: &K) -> Option<[f32; 4]> {
+        self.rows.borrow().get(key).and_then(|r| r.b)
+    }
+
     /// Last recorded height of `key` (a leaving row's closing slot).
     pub fn height(&self, key: &K) -> f32 {
         self.rows.borrow().get(key).and_then(|r| r.b).map_or(0.0, |b| b[3])

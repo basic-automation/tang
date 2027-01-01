@@ -801,15 +801,24 @@ fn glass_at(p: vec2<f32>, d: f32, n: vec2<f32>, tw: vec2<f32>, sc: f32) -> vec3<
     }
     // The dock's glass (glass_warp / glass_finish), reading the frame copy.
     let w = glass_warp(p, gd, outn, sc);
-    var gc = vec3(snap_at(w.q - w.dsp).r, snap_at(w.q).g, snap_at(w.q + w.dsp).b) * 2.0;
-    // Frost: two rings of taps (12) around the lensed point.
-    for (var k = 0; k < 6; k = k + 1) {
-        let a = f32(k) * 1.0472;
-        let o = vec2(cos(a), sin(a));
-        gc += snap_at(w.q + o * w.fr) * 0.5;
-        gc += snap_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
+    var gc: vec3<f32>;
+    if (gd > -40.0 * sc) {
+        gc = vec3(snap_at(w.q - w.dsp).r, snap_at(w.q).g, snap_at(w.q + w.dsp).b) * 2.0;
+        // Frost: two rings of taps (12) around the lensed point.
+        for (var k = 0; k < 6; k = k + 1) {
+            let a = f32(k) * 1.0472;
+            let o = vec2(cos(a), sin(a));
+            gc += snap_at(w.q + o * w.fr) * 0.5;
+            gc += snap_at(w.q + vec2(o.y, -o.x) * w.fr * 0.5) * 0.5;
+        }
+        gc = glass_finish(gc / 8.0, gd, outn, tw, sc);
+    } else {
+        // Thick glass shows 7 % of what's behind (below): four taps blur that enough.
+        let o = vec2(0.92, 0.38) * w.fr * 0.75;
+        let n = vec2(o.y, -o.x);
+        gc = (snap_at(w.q + o) + snap_at(w.q - o) + snap_at(w.q + n) + snap_at(w.q - n)) * 0.25;
+        gc = mix(gc, u.tint.rgb, max(u.tint.a, 0.0));
     }
-    gc = glass_finish(gc / 8.0, gd, outn, tw, sc);
     // Thick glass: past the dock's depth (a sheet, a menu) the glass clouds
     // toward the paper's colour, so its own text reads over what's behind.
     let deep = smoothstep(8.0 * sc, 40.0 * sc, -gd);
