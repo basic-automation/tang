@@ -2544,10 +2544,11 @@ impl LauncherView {
     }
 
     /// Glass on a glass sheet: kind -1 = a well pressed into it, -2 = a raised glass pill.
-    fn glass_piece<E: gpui::Styled + gpui::ParentElement>(&self, d: E, r: f32, kind: f32) -> E {
+    pub(super) fn glass_piece<E: gpui::Styled + gpui::ParentElement>(&self, d: E, r: f32, kind: f32) -> E {
         let out = self.home_glass.clone();
+        let (dx, dy) = self.glass_lead.get();
         d.rounded(px(r)).relative().child(canvas(|_, _, _| {}, move |b, _, _, _| {
-            out.borrow_mut().push([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), r, kind]);
+            out.borrow_mut().push([f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, b.size.width.into(), b.size.height.into(), r, kind]);
         }).absolute().inset_0())
     }
 

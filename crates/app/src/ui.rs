@@ -1095,6 +1095,8 @@ struct LauncherView {
     drawer_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
     /// Home glass (the Lowdown's chips), collected at paint like the drawer's.
     home_glass: std::rc::Rc<std::cell::RefCell<Vec<[f32; 6]>>>,
+    /// How far ahead of its words moving glass is sent (it shows a frame later).
+    glass_lead: std::cell::Cell<(f32, f32)>,
     /// Paper cards painted this frame (x, y, w, h, radius): raised by the renderer.
     paper_cards: std::rc::Rc<std::cell::RefCell<Vec<emboss_proto::PaperCard>>>,
     /// The app drawer's section bars, raised on its own sheet.
@@ -1449,6 +1451,7 @@ impl LauncherView {
             drawer_pitch: Default::default(),
             drawer_glass: Default::default(),
             home_glass: Default::default(),
+            glass_lead: Default::default(),
             paper_cards: Default::default(),
             drawer_bumps: Default::default(),
             paper_pills: Default::default(),
@@ -1781,6 +1784,8 @@ impl LauncherView {
                 } else if std::mem::take(&mut self.weather_details) {
                 } else if std::mem::take(&mut self.day_sheet) {
                 } else if self.lowdown_menu.take().is_some() {
+                } else if self.radar_sheet_open() {
+                    self.radar_keys_close(cx);
                 } else if self.rec_back() {
                 } else if self.feed_back() {
                 } else if self.folder_rename.is_some() {
@@ -12924,6 +12929,8 @@ impl Render for LauncherView {
             // its last lines, so they fade out while it's open (and back).
             let reading = kind == tang_core::pager::PageKind::Feed && self.feed_reading();
             let dots_a = dots_a * (1.0 - self.tog(248, 0, reading).clamp(0.0, 1.0));
+            // The radar's sources sheet takes the bottom of the page too.
+            let dots_a = if kind == tang_core::pager::PageKind::Radar && self.glass_menus() { dots_a * (1.0 - self.radar_out()) } else { dots_a };
             // The feed page's reader push (fx.feed_screen) and this fade are
             // set after the clock's frame request; without this, Back from
             // the reader froze on the list's first (transparent) frame.
@@ -12944,7 +12951,9 @@ impl Render for LauncherView {
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
                         div().relative().px_3().py_2().rounded(px(16.0))
                             // Paper: the pill is a paper bump (hidden while it fades for a sheet).
-                            .when(self.glass_menus() && dots_a > 0.5, |d| { let out = self.paper_cards.clone(); d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                            // motion: static (a kind of page, not a change) — over the radar's map it is glass, like the page's own panels.
+                            .when(self.glass_menus() && kind == tang_core::pager::PageKind::Radar, |d| d.child(self.radar_glass(16.0, dots_a)))
+                            .when(self.glass_menus() && kind != tang_core::pager::PageKind::Radar && dots_a > 0.5, |d| { let out = self.paper_cards.clone(); d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
                                 out.borrow_mut().push(emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 16.0]));
                             }).absolute().inset_0()) })
                             .when(!self.glass_menus(), |d| d.bg(ca(t.surface(), 0xe6)))

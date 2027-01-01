@@ -28,6 +28,9 @@ const SLOTS_PER_S: f32 = 1.6;
 const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
+/// Side inset, and the height of the controls' glass (v2).
+const SIDE: f32 = 16.0;
+const PANEL_H: f32 = 96.0;
 const ZOOM_MIN: u8 = 2; // the whole world fits the page
 const ZOOM_MAX: u8 = 16; // house level (roads redraw from z14 vectors): radar is upsampled past ≈11, roads and names keep sharpening
 const ZOOM_DEFAULT: u8 = 6;
@@ -107,6 +110,11 @@ pub(super) struct RadarUi {
     /// "Radar sources" sheet: paid keys.
     keys_open: bool,
     keys: Option<[TextFieldState; 6]>,
+    /// The sources sheet's rise (last frame's, this frame's).
+    sheet_a: std::cell::Cell<(f32, f32)>,
+    /// How far the header is off the screen, and the timeline and zoom (same pairs).
+    out_a: std::cell::Cell<(f32, f32)>,
+    idle_a: std::cell::Cell<(f32, f32)>,
     last_msg: std::cell::Cell<Option<(&'static str, &'static str)>>,
 }
 
@@ -243,7 +251,64 @@ impl RadarUi {
 
 impl LauncherView {
     /// A radar key field has the keyboard (the page stays up under the IME).
+    pub(super) fn radar_sheet_open(&self) -> bool { self.radar.hosted && self.radar.keys_open }
+
     pub(super) fn radar_has_focus(&self) -> bool { matches!(self.focused, Some(FocusedField::RadarKey(_))) }
+
+    /// A floating glass panel (v2) under this element. `a` < 1 grows it out of its centre.
+    pub(super) fn radar_glass(&self, r: f32, a: f32) -> AnyElement {
+        let out = self.home_glass.clone();
+        let (dx, dy) = self.glass_lead.get();
+        canvas(|_, _, _| {}, move |b, _, _, _| {
+            let (x, y, w, h): (f32, f32, f32, f32) = (f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, b.size.width.into(), b.size.height.into());
+            let a = a.clamp(0.0, 1.0);
+            let (gw, gh) = (w * a, h * a);
+            // Negative radius: floating glass (the menus').
+            if gw > 4.0 && gh > 4.0 { out.borrow_mut().push([x + (w - gw) / 2.0, y + (h - gh) / 2.0, gw, gh, -r * a, 0.0]) }
+        }).absolute().inset_0().into_any_element()
+    }
+
+    /// The sources sheet's rise, 0..1, without overshoot (it travels the whole screen).
+    /// The renderer shows glass a frame after the words on it, so the words use the
+    /// last frame's rise and the glass is sent where it will be next (`radar_lead`).
+    fn radar_sheet_a(&self) -> f32 { self.radar.sheet_a.get().0 }
+
+    /// How far the page's own panels are off the screen: they clear it before the
+    /// sheet rises, and return after it has sunk.
+    pub(super) fn radar_out(&self) -> f32 { self.radar.out_a.get().0 }
+
+    /// The timeline and zoom are also away while there is no radar to play.
+    fn radar_idle(&self) -> f32 { self.radar.idle_a.get().0 }
+
+    fn radar_sheet_step(&self) {
+        const CLEAR: f32 = 0.35;
+        let ms = |m: u64| if tang_ui::pill::reduce_motion() { 1 } else { m };
+        let a = self.fade(705, 0, self.radar.keys_open, ms(420));
+        let empty = self.fade(706, 0, self.radar.tl.is_none(), ms(260));
+        let out = (a / CLEAR).min(1.0);
+        for (cell, v) in [(&self.radar.sheet_a, ((a - CLEAR) / (1.0 - CLEAR)).max(0.0)), (&self.radar.out_a, out), (&self.radar.idle_a, out.max(empty))] {
+            let was = cell.get().1;
+            cell.set((was, v));
+            if was != v { self.icons_moving.set(true) }
+        }
+    }
+
+    /// Glass built after this sits `dx`, `dy` further for a full run of `of` (by this frame's step of it).
+    fn radar_lead(&self, of: &std::cell::Cell<(f32, f32)>, dx: f32, dy: f32) {
+        let (was, a) = of.get();
+        self.glass_lead.set((dx * (a - was), dy * (a - was)));
+    }
+
+    /// Where the map is free of the header and the controls: (top line, bottom line).
+    fn radar_free(&self, top: f32, bottom: f32, vh: f32) -> (f32, f32) {
+        if self.glass_menus() { (top + 104.0, vh - bottom - PANEL_H - 24.0) } else { (top + 84.0, vh - bottom - 112.0) }
+    }
+
+    /// How far the zoom rail (right, above the controls) reaches, from the page's right and bottom.
+    fn radar_rail(&self, bottom: f32) -> (f32, f32, f32) {
+        // (left edge from the right, bottom edge, top edge): − + and, panned away, "back to my place".
+        (SIDE + 48.0, bottom + PANEL_H + 20.0, bottom + PANEL_H + 20.0 + 96.0 + if self.radar.center.is_some() { 60.0 } else { 0.0 })
+    }
 
     fn radar_page_id(&self) -> String { self.pager_state().1 }
 
@@ -466,7 +531,7 @@ impl LauncherView {
         cx.notify();
     }
 
-    fn radar_keys_close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn radar_keys_close(&mut self, cx: &mut Context<Self>) {
         if matches!(self.focused, Some(FocusedField::RadarKey(_))) { self.blur_field() }
         self.radar.keys_open = false;
         cx.notify();
@@ -497,9 +562,10 @@ impl LauncherView {
         self.radar.playing = !tang_ui::pill::reduce_motion();
     }
 
-    fn radar_keys_sheet(&self, t: &Theme, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let a = self.tog(703, 0, self.radar.keys_open);
+    fn radar_keys_sheet(&self, t: &Theme, top: f32, vh: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = if self.glass_menus() { self.radar_sheet_a() } else { self.tog(703, 0, self.radar.keys_open) };
         if a <= 0.0 || self.radar.keys.is_none() { return None }
+        let glass = self.glass_menus();
         let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
         let health = self.radar.engine.as_ref().map(|e| e.sources().iter().map(|s| s.id()).zip(e.health()).collect::<Vec<_>>()).unwrap_or_default();
         let status = |id: &str, key: &str| -> String {
@@ -529,7 +595,9 @@ impl LauncherView {
             let hint = match k { 0 | 1 => "Paste key", 2 | 3 => "Free plan", _ => "1st" };
             let on = self.focused == Some(FocusedField::RadarKey(k));
             let ax = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 };
-            div().id(("radar-key-box", k as usize)).relative().min_h(px(48.0)).px_3().flex().items_center().rounded(px(12.0)).bg(c(crate::popup::muted(t)))
+            let base = div().id(("radar-key-box", k as usize)).relative().min_h(px(48.0)).px_3().flex().items_center();
+            // v2: a well pressed into the sheet's glass.
+            (if glass { self.glass_piece(base.px_4().rounded(px(24.0)), 24.0, -1.0) } else { base.rounded(px(12.0)).bg(c(crate::popup::muted(t))) })
                 .children(self.a11y.mark(format!("radar-key-{k}"), tang_core::a11y::Role::EditText, name, ax))
                 .child(div().flex_1().child(self.text_field_el(("radar-key", k as usize), FocusedField::RadarKey(k), &style, hint, cx)))
                 .into_any_element()
@@ -547,14 +615,16 @@ impl LauncherView {
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(use_))
         };
         Some(
-            div().id("radar-keys").absolute().inset_0().occlude().opacity(a)
-                .bg(ca(Rgb(0), (crate::popup::SCRIM * 255.0 * a) as u8))
+            div().id("radar-keys").absolute().inset_0().occlude()
+                .when(!glass, |d| d.opacity(a).bg(ca(Rgb(0), (crate::popup::SCRIM * 255.0 * a) as u8)))
                 .on_click(cx.listener(|v, _, _w, cx| v.radar_keys_close(cx)))
                 .children(self.a11y.mark("cover/radar-keys", tang_core::a11y::Role::Pane, "Radar sources", tang_core::a11y::flag::DISMISSABLE))
                 .child(
-                    div().id("radar-keys-card").absolute().top(px(top + 12.0 - 24.0 * (1.0 - a))).left(px(12.0)).right(px(12.0))
+                    div().id("radar-keys-card").absolute().left(px(12.0)).right(px(12.0))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .p_4().rounded(px(20.0)).bg(c(t.surface())).flex().flex_col().gap_3()
+                        // v2: one sheet of glass that slides up from below the screen.
+                        .map(|d| if glass { d.top(px(top + 12.0 + vh * (1.0 - a))).p(px(20.0)).rounded(px(24.0)).child(self.radar_glass(24.0, 1.0)) } else { d.top(px(top + 12.0 - 24.0 * (1.0 - a))).p_4().rounded(px(20.0)).bg(c(t.surface())) })
+                        .flex().flex_col().gap_3()
                         .child(div().flex().items_center().justify_between()
                             .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child("Radar sources"))
                             .child(self.icon_btn("radar-keys-close", "", "Close", Glyph::Close, t.text(), 44.0).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_close(cx)))))
@@ -562,7 +632,11 @@ impl LauncherView {
                         .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("RainViewer's free tier is for personal, educational and small non-commercial use."))
                         .child(field(in0, in2, in4, "Rainbow Weather key", "Forecast to +2 h, worldwide", status("rainbow", &self.state.radar_rainbow_key), used("rainbow")))
                         .child(field(in1, in3, in5, "WeatherAPI.com key", "Forecast to +1 h, US & Europe", status("weatherapi", &self.state.radar_weatherapi_key), used("weatherapi")))
-                        .child(self.btn(tang_ui::button::button("radar-keys-save", "Save"), false).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_save(cx)))),
+                        .child((if glass {
+                            self.glass_piece(div().id("radar-keys-save").relative().h(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center().active(|d| d.opacity(0.7)), 24.0, -2.0)
+                                .children(self.a11y.mark("radar-keys-save", tang_core::a11y::Role::Button, "Save", tang_core::a11y::flag::CLICKABLE))
+                                .child(div().ty(Type::H4).text_color(c(t.text())).child("Save"))
+                        } else { self.btn(tang_ui::button::button("radar-keys-save", "Save"), false) }).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_save(cx)))),
                 )
                 .into_any_element(),
         )
@@ -733,7 +807,8 @@ impl LauncherView {
         let map = div()
             .absolute()
             .inset_0()
-            .bg(c(t.bg()))
+            // v2: the map is printed on the paper sheet itself.
+            .when(!self.glass_menus(), |d| d.bg(c(t.bg())))
             .overflow_hidden()
             .children(self.radar.base.as_ref().and_then(|(v, _, im)| layer(im.clone(), v, 1.0)))
             .children(self.radar.cur.as_ref().and_then(|(im, _, v)| layer(im.clone(), v, fade)))
@@ -743,17 +818,32 @@ impl LauncherView {
                 div().absolute().left(px(x - 7.0)).top(px(y - 7.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.accent())).border_2().border_color(c(t.bg()))
             }))
             .child(self.radar_gestures(top, bottom, vw, vh, cx));
+        self.radar_sheet_step();
+        self.radar_lead(&self.radar.out_a, 0.0, -(top + 120.0));
+        let header = self.radar_header(&t, top, cx);
+        self.radar_lead(&self.radar.idle_a, SIDE + 80.0, 0.0);
+        let rail = self.radar_zoom_rail(&t, bottom, cx);
+        self.radar_lead(&self.radar.idle_a, 0.0, bottom + PANEL_H + 40.0);
+        let controls = self.radar_controls(&t, bottom, cx);
+        self.glass_lead.set((0.0, 0.0));
+        let (hint, message) = (self.radar_hint(&t, bottom, window), self.radar_message(&t));
+        self.radar_lead(&self.radar.sheet_a, 0.0, -vh);
+        let sheet = self.radar_keys_sheet(&t, top, vh, cx);
+        self.glass_lead.set((0.0, 0.0));
         div()
             .id("radar-page")
             .size_full()
             .relative()
             .text_color(c(t.text()))
             .child(map)
-            .child(self.radar_header(&t, top, cx))
-            .child(self.radar_controls(&t, bottom, cx))
-            .children(self.radar_hint(&t, bottom, window))
-            .children(self.radar_message(&t))
-            .children(self.radar_keys_sheet(&t, top, cx))
+            // v2: every panel over the map is glass, drawn here (over the map, under its words).
+            .children(self.float_marker())
+            .child(header)
+            .children(rail)
+            .child(controls)
+            .children(hint)
+            .children(message)
+            .children(sheet)
             .into_any_element()
     }
 
@@ -763,13 +853,18 @@ impl LauncherView {
         let Some((cx0, cy0)) = self.radar_center() else { return vec![] };
         let u = self.radar_unit(vw, vh);
         let zf = self.radar.zf;
-        let (y_min, y_max) = (top + 84.0, vh - bottom - 112.0);
+        let paper = self.glass_menus();
+        let (y_min, y_max) = self.radar_free(top, bottom, vh);
         let mut boxes: Vec<(f32, f32, f32, f32)> = vec![];
         // The "you are here" dot keeps its space.
         if let Some((lat, lon, _)) = &self.radar.place {
             let (wx, wy) = world(*lat, *lon);
             let (x, y) = (vw / 2.0 + ((wx - cx0) * u) as f32, vh / 2.0 + ((wy - cy0) * u) as f32);
             boxes.push((x - 10.0, y - 10.0, x + 10.0, y + 10.0));
+        }
+        if self.glass_menus() {
+            let (l, lo, hi) = self.radar_rail(bottom);
+            boxes.push((vw - l - 4.0, vh - hi - 8.0, vw, vh - lo + 8.0));
         }
         let mut out = vec![];
         for p in basemap::places() {
@@ -787,7 +882,7 @@ impl LauncherView {
             out.push(
                 div().absolute().left(px(x - 2.5)).top(px(y - 8.0)).opacity(a).flex().items_center().gap(px(3.0))
                     .child(div().size(px(5.0)).rounded(px(2.0)).bg(ca(t.text(), 0xaa)))
-                    .child(div().px(px(3.0)).rounded(px(4.0)).bg(ca(t.bg(), 0x99)).ty(Type::Details).text_color(c(t.text())).whitespace_nowrap().child(p.name.clone()))
+                    .child(div().px(px(3.0)).rounded(px(4.0)).bg(ca(t.bg(), if paper { 0x66 } else { 0x99 })).ty(Type::Details).text_color(c(t.text())).whitespace_nowrap().child(p.name.clone()))
                     .into_any_element(),
             );
             if out.len() >= 48 { break }
@@ -799,9 +894,11 @@ impl LauncherView {
     fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
         const EDGE: f32 = 24.0;
         let entity = cx.entity().downgrade();
-        let (y0, y1) = (top + 84.0, vh - bottom - 112.0);
+        let (y0, y1) = self.radar_free(top, bottom, vh);
+        let rail = self.glass_menus().then(|| self.radar_rail(bottom)); // motion: static (a hit area, not an element)
         let on_map = move |p: gpui::Point<gpui::Pixels>| {
             let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+            if rail.is_some_and(|(l, lo, hi)| x > vw - l && y > vh - hi && y < vh - lo) { return false }
             x > EDGE && x < vw - EDGE && y > y0 && y < y1
         };
         canvas(|_, _, _| {}, move |_, _, window, _| {
@@ -953,9 +1050,10 @@ impl LauncherView {
         window.request_animation_frame();
         let a = (e / IN).min((HOLD + IN - e) / IN).clamp(0.0, 1.0);
         Some(
-            div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).px_4().flex().justify_center().opacity(a).child(
+            div().absolute().left_0().right_0().bottom(px(bottom + if self.glass_menus() { PANEL_H + 20.0 } else { 96.0 } - 8.0 * (1.0 - a))).px_4().flex().justify_center().opacity(a).child(
                 // Wraps (centred) instead of running off both edges at large font scales.
-                div().max_w_full().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details).text_center()
+                div().max_w_full().px_4().py_2().rounded(px(18.0))
+                    .map(|d| if self.glass_menus() { d.relative().child(self.radar_glass(18.0, a)).text_color(c(t.text())) } else { d.bg(c(t.text())).text_color(c(t.bg())) }).ty(Type::Details).text_center()
                     .child("Swipe below the controls to swang pages."),
             )
             .into_any_element(),
@@ -973,9 +1071,12 @@ impl LauncherView {
             _ => ("Radar".to_string(), ""),
         };
         let place = self.radar.place.as_ref().map(|p| p.2.clone()).unwrap_or_default();
+        let glass = self.glass_menus();
+        // The sources sheet takes the panels' place: this one leaves over the top.
+        let out = if glass { self.radar_out() } else { 0.0 };
         div()
             .absolute()
-            .top(px(top + 8.0))
+            .top(px(top + 8.0 - (top + 120.0) * out))
             .left(px(16.0))
             .right(px(16.0))
             .flex()
@@ -983,19 +1084,44 @@ impl LauncherView {
             .items_start()
             .child(
                 // Shrinks with the row and ellipsizes the place line (it ran off the edge at 2.0×).
-                div().flex_1().min_w_0().px_3().py_2().rounded(px(12.0)).bg(ca(t.surface(), 0xe6)).flex().flex_col()
-                    .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child(title))
+                div().flex_1().min_w_0().map(|d| if glass { d.relative().px(px(20.0)).py(px(12.0)).rounded(px(24.0)).child(self.radar_glass(24.0, 1.0)) } else { d.px_3().py_2().rounded(px(12.0)).bg(ca(t.surface(), 0xe6)) }).flex().flex_col()
+                    .child(div().map(|d| if glass { d.ty(Type::H2) } else { d.ty(Type::H3).font_weight(gpui::FontWeight::BOLD) }).child(title))
                     .child(div().ty(Type::Details).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text_dim())).child(if sub.is_empty() { place.clone() } else { format!("{sub} · {place}") })),
             )
             .child(
-                div().id("radar-more").size(px(40.0)).rounded(px(20.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().justify_center()
-                    .active(|d| d.bg(c(t.surface())))
+                div().id("radar-more").flex_none()
+                    .map(|d| if glass { d.relative().ml(px(12.0)).size(px(48.0)).rounded(px(24.0)).active(|d| d.opacity(0.7)).child(self.radar_glass(24.0, 1.0)) } else { d.size(px(40.0)).rounded(px(20.0)).bg(ca(t.surface(), 0xe6)).active(|d| d.bg(c(t.surface()))) })
+                    .flex().items_center().justify_center()
                     .children(self.a11y.mark("radar-more", tang_core::a11y::Role::Button, "More options", tang_core::a11y::flag::CLICKABLE))
                     // Drawn dots: the UI font has no "⋮".
                     .child(div().flex().flex_col().gap(px(3.0)).children((0..3).map(|_| div().size(px(4.0)).rounded(px(2.0)).bg(c(t.text())))))
                     .on_click(cx.listener(|v, _, _w, cx| v.radar_keys_open(cx))),
             )
             .into_any_element()
+    }
+
+    /// v2: zoom on its own glass pill at the map's right, and "back to my place"
+    /// growing in above it once the map is panned away.
+    fn radar_zoom_rail(&self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.glass_menus() { return None }
+        let out = self.radar_idle();
+        let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing).clamp(0.0, 1.0);
+        let (_, lo, _) = self.radar_rail(bottom);
+        let fg = t.text();
+        Some(
+            div().absolute().right(px(SIDE - (SIDE + 80.0) * out)).bottom(px(lo)).w(px(48.0)).flex().flex_col().gap(px(12.0))
+                // motion: static (mounted while `away` > 0; its glass and icon grow with it)
+                .children((away > 0.0).then(|| div().id("radar-recenter-key").relative().size(px(48.0)).rounded(px(24.0)).child(self.radar_glass(24.0, away))
+                    .child(div().opacity(away).child(self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 48.0).on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)))))))
+                .child(div().relative().w(px(48.0)).h(px(96.0)).rounded(px(24.0)).flex().flex_col().child(self.radar_glass(24.0, 1.0))
+                    .child(self.icon_btn("radar-zoom-in", "", "Zoom in", Glyph::Plus, fg, 48.0).on_click(cx.listener(|v, _, _w, cx| v.radar_zoom(1, cx))))
+                    .child(div().id("radar-zoom-out").relative().size(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
+                        .children(self.a11y.mark("radar-zoom-out", tang_core::a11y::Role::Button, "Zoom out", tang_core::a11y::flag::CLICKABLE))
+                        // The Plus glyph's own bar.
+                        .child(div().w(px(16.0)).h(px(2.4)).rounded(px(1.2)).bg(c(fg)))
+                        .on_click(cx.listener(|v, _, _w, cx| v.radar_zoom(-1, cx)))))
+                .into_any_element(),
+        )
     }
 
     fn radar_controls(&self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -1030,6 +1156,26 @@ impl LauncherView {
         let scrub = div().flex_1().h(px(40.0)).relative().flex().items_center().gap(px(2.0)).children((0..n).map(seg))
             .child(self.radar_scrub_drag(n, cx))
             .children(self.a11y.mark("radar-scrub", tang_core::a11y::Role::Button, "Timeline", tang_core::a11y::flag::CLICKABLE));
+        // Short credits (every provider asks for one).
+        let credits = self.radar.engine.as_ref().map(|e| {
+            let mut v: Vec<&str> = vec![basemap::ATTRIBUTION];
+            if self.radar.has_streets { v.push("© OpenStreetMap contributors") }
+            v.push("Terrain Tiles");
+            for s in e.attribution().into_iter().map(short_credit) { if !v.contains(&s) { v.push(s) } }
+            v.join(" · ")
+        });
+        if self.glass_menus() {
+            // v2: one glass panel. The timeline is a well pressed into it; the
+            // credits are its small print. It sinks away under the sources sheet.
+            let out = self.radar_idle();
+            return div().absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 8.0 - (bottom + PANEL_H + 40.0) * out)).min_h(px(PANEL_H)).rounded(px(24.0))
+                .child(self.radar_glass(24.0, 1.0))
+                .px(px(8.0)).pt(px(8.0)).pb(px(8.0)).flex().flex_col().gap(px(4.0))
+                .child(div().flex().items_center().gap(px(4.0)).child(play)
+                    .child(self.glass_piece(div().relative().flex_1().min_w_0().h(px(32.0)).mr(px(8.0)).rounded(px(16.0)).px(px(12.0)).flex().items_center(), 16.0, -1.0).child(scrub)))
+                .child(div().relative().px(px(12.0)).ty(Type::Details).text_center().text_color(c(t.text_dim())).line_clamp(2).child(credits.unwrap_or_default()))
+                .into_any_element();
+        }
         // Shown only once the map is panned away; fades (its space is kept).
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
         let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
@@ -1039,14 +1185,7 @@ impl LauncherView {
             .child(div().ty(Type::H3).child("−"))
             .on_click(cx.listener(|v, _, _w, cx| v.radar_zoom(-1, cx)));
         let zoom_in = self.icon_btn("radar-zoom-in", "", "Zoom in", Glyph::Plus, fg, 44.0).on_click(cx.listener(|v, _, _w, cx| v.radar_zoom(1, cx)));
-        // Short credits (every provider asks for one); one line, above the controls.
-        let credits = self.radar.engine.as_ref().map(|e| {
-            let mut v: Vec<&str> = vec![basemap::ATTRIBUTION];
-            if self.radar.has_streets { v.push("© OpenStreetMap contributors") }
-            v.push("Terrain Tiles");
-            for s in e.attribution().into_iter().map(short_credit) { if !v.contains(&s) { v.push(s) } }
-            v.join(" · ")
-        });
+        // One line, above the controls.
         div()
             .absolute()
             .left(px(12.0))
@@ -1076,7 +1215,8 @@ impl LauncherView {
         let (head, body) = self.radar.last_msg.get().filter(|_| a > 0.0)?;
         Some(
             div().absolute().inset_0().flex().items_center().justify_center().px_6().opacity(a).child(
-                div().px_5().py_4().rounded(px(18.0)).bg(ca(t.surface(), 0xf0)).flex().flex_col().gap_1()
+                // Wraps inside the page (it ran off both sides).
+                div().max_w_full().min_w_0().px_5().py_4().map(|d| if self.glass_menus() { d.relative().rounded(px(24.0)).child(self.radar_glass(24.0, a)) } else { d.rounded(px(18.0)).bg(ca(t.surface(), 0xf0)) }).flex().flex_col().gap_1()
                     .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child(head))
                     .child(div().ty(Type::P).text_color(c(t.text_dim())).child(body)),
             )
