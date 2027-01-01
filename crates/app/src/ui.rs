@@ -2625,8 +2625,10 @@ impl LauncherView {
         let key = tkey(id);
         let focused = self.focused == Some(f);
         let foc = self.tog(251, key, focused).clamp(0.0, 1.0);
+        // v2 (recordings): the pill is a latex well pressed into the paper.
+        let paper = matches!(f, FocusedField::RecSearch | FocusedField::RecNote) && self.glass_menus();
         let has = self.tog(252, key, self.field_state(f).is_some_and(|s| !s.text().is_empty())).clamp(0.0, 1.0);
-        let fill = fill.max(foc).clamp(0.0, 1.0);
+        let fill = if paper { 0.0 } else { fill.max(foc).clamp(0.0, 1.0) };
         let accent = c(t.accent());
         let muted = c(popup::muted(t));
         let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
@@ -2679,6 +2681,7 @@ impl LauncherView {
             // No focus halo (user, 2026-12-04): the 2 dp accent border alone marks focus.
             .child(
                 div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0))
+                    .when(paper, |d| d.child(div().absolute().inset(px(-2.0)).child(feed_view::paper_bump(self.paper_cards.clone(), -24.0))))
                     // A keystroke waves this box's fill and border (text_motion::key_wave).
                     .map(|d| match self.key_wave(f) {
                         Some(tw) => d.child(tang_ui::text_motion::key_wave(tang_ui::enter::fade(muted, fill), Some((tang_ui::enter::fade(accent, foc), 2.0)), 24.0, tw).absolute().inset_0()),
@@ -12398,6 +12401,8 @@ impl Render for LauncherView {
                 // opaque cards. Glass menus are drawn by the renderer over the bumps instead.
                 || ((self.home_menu.is_some() || self.lowdown_menu.is_some()) && !self.glass_menus())
                 || self.drawer_open();
+            // The recordings screen over home raises its own paper (and clears home's).
+            let rec_over = self.rec.open && self.glass_menus() && !self.settings_open;
             // An open folder sits on top: home keeps its raised tiles (the ones
             // from just before it opened; a11y then lists the folder's apps).
             let (mut u, mut o) = if covered {
@@ -12449,7 +12454,7 @@ impl Render for LauncherView {
                 Some(arcs)
             })().unwrap_or_default();
             *self.palette_lobes.borrow_mut() = lobes.clone();
-            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered { hg } else { Vec::new() } };
+            let drawer_glass: Vec<[f32; 6]> = { let g = std::mem::take(&mut *self.drawer_glass.borrow_mut()); let hg = std::mem::take(&mut *self.home_glass.borrow_mut()); if self.drawer_open() { g } else if !covered || rec_over { hg } else { Vec::new() } };
             // The home wordmark's letters: a distance field the paper pass raises like a card.
             // Paper cards: the lowdown, plus whatever the showing page painted (feed stories, keys).
             let paper_cards: Vec<emboss_proto::PaperCard> = {
@@ -12466,7 +12471,7 @@ impl Render for LauncherView {
                         v.push(c);
                     }
                 }
-                if covered { v.clear(); }
+                if covered && !rec_over { v.clear(); }
                 let bars = std::mem::take(&mut *self.drawer_bumps.borrow_mut());
                 if self.drawer_open() && !self.settings_open { v.extend(bars); }
                 if let Some(b) = self.lowdown_painted.take().filter(|_| !covered) { v.push(emboss_proto::card([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), 24.0])); }
@@ -12888,12 +12893,14 @@ impl Render for LauncherView {
         if rec_restore {
             self.rec.open = false;
         }
+        // On paper that screen has no backdrop of its own, so home fades out under it.
+        let under_rec = if self.glass_menus() { 1.0 - self.tog(271, 0, self.rec.open).clamp(0.0, 1.0) } else { 1.0 };
         // No backdrop of our own: the window is transparent over the system
         // wallpaper, which follows the bundle in effect once things settle.
         self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
-        let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus() || self.radar_has_focus()) && !self.drawer_open();
+        let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus() || self.radar_has_focus() || self.rec_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
         let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed | tang_core::pager::PageKind::Radar | tang_core::pager::PageKind::Models)).then(|| {
@@ -12930,7 +12937,8 @@ impl Render for LauncherView {
                 .id("special-page")
                 .absolute()
                 .inset_0()
-                .opacity(ja)
+                .opacity(ja * under_rec)
+                .when(under_rec <= 0.0, |d| d.invisible())
                 .child(div().absolute().inset_0().left(px(off + jdx)).right(px(-off - jdx)).child(page))
                 .child(
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
@@ -13013,13 +13021,13 @@ impl Render for LauncherView {
         let chrome_a = self.fx.jump_chrome(self.chrome_alpha(vw));
         // The drop targets take the command bar's place during a drag.
         let bar_a = if self.fx.drop_bar.mounted() { self.fx.drop_bar.look(&self.fx.a, self.fx.ds()).alpha } else { 0.0 };
-        let pill_a = chrome_a * (1.0 - other_field) * (1.0 - bar_a);
+        let pill_a = chrome_a * (1.0 - other_field) * (1.0 - bar_a) * under_rec;
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
         // C23: native widgets follow the grid page (offset, far jump) and home's α.
         if !self.special_page_shown() {
             let off = self.page_offset_px(vw);
-            self.widgets_motion(scale, off + jump_dx, chrome_a * home_look.alpha * jump_a);
+            self.widgets_motion(scale, off + jump_dx, chrome_a * home_look.alpha * jump_a * under_rec);
         }
         // Overlays (motion-entrances step 3): each drawn through its presence,
         // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
@@ -13134,7 +13142,9 @@ impl Render for LauncherView {
                     // C3: a far page jump slides the page in from ±96 dp with α.
                     .left(px(slide + jump_dx))
                     // Under the drawer only the wallpaper shows: home fades as the sheet rises.
-                    .opacity(home_look.alpha * jump_a * (1.0 - self.drawer.pos.clamp(0.0, 1.0)))
+                    .opacity(home_look.alpha * jump_a * under_rec * (1.0 - self.drawer.pos.clamp(0.0, 1.0)))
+                    // Glyphs don't take opacity: not drawn at all once it has faded.
+                    .when(under_rec <= 0.0, |d| d.invisible())
                     .top(px(home_look.dy))
                     .flex_1()
                     .min_h_0()
@@ -13352,7 +13362,7 @@ impl Render for LauncherView {
                         }
                     }))
             ))
-            .when(self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted(), |d| {
+            .when(self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted() && under_rec > 0.0, |d| {
                 // Tang widgets are grid content: they slide with their page like
                 // its icons (no chrome fade, which flashed the wordmark over the
                 // Feed page mid-swipe). C21 gate: they leave and return with home
@@ -13365,7 +13375,7 @@ impl Render for LauncherView {
                     vec![]
                 };
                 w.extend(self.tang_widget_neighbours(vw, cx));
-                let a = home_look.alpha;
+                let a = home_look.alpha * under_rec;
                 if a >= 1.0 && home_look.dy == 0.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top(px(home_look.dy)).left_0().size_full().opacity(a).child(e))) }
             })
             .children(ov_home_menu)

@@ -97,8 +97,9 @@ pub fn rec_row_card(t: &Theme, st: RecRowState) -> Div {
 }
 
 /// The 64 dp head: play button or check box, name + direction + detail,
-/// duration + size right-aligned.
-pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
+/// duration + size right-aligned. `well`: the v2 paper under the play button
+/// (a 40 dp key), drawn by the app; `None` is the flat disc.
+pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData, well: Option<gpui::AnyElement>) -> Div {
     let lead = match st {
         RecRowState::Selecting | RecRowState::Selected => {
             let on = st == RecRowState::Selected;
@@ -119,11 +120,16 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
         }
         _ => {
             let playing = st == RecRowState::Playing;
-            div()
-                .size(px(PLAY))
-                .flex_none()
-                .rounded(px(PLAY / 2.0))
-                .bg(if playing { c(t.accent()) } else { muted(t) })
+            let paper = well.is_some();
+            let size = if paper { 40.0 } else { PLAY };
+            let mut key = div().relative().size(px(size)).flex_none().rounded(px(size / 2.0)).children(well);
+            if playing {
+                let inset = if paper { 4.0 } else { 0.0 };
+                key = key.child(div().absolute().inset(px(inset)).rounded_full().bg(c(t.accent())));
+            } else if !paper {
+                key = key.bg(muted(t));
+            }
+            key
                 .flex()
                 .items_center()
                 .justify_center()

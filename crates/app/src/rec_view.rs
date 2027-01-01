@@ -207,7 +207,34 @@ fn caps(s: &str, t: &Theme) -> gpui::Div {
     div().px(px(24.0)).h(px(24.0)).flex().items_center().ty(Type::Details).text_color(c(t.text_dim())).child(s.to_uppercase())
 }
 
+const SIDE: f32 = 16.0;
+
+/// A paper pill's or key's text button (48 dp), raised out of the sheet.
+fn key_label(t: &Theme, label: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().relative().ty(Type::H4).text_color(c(t.text())).child(label.into())
+}
+
 impl LauncherView {
+    // ---------- v2 paper ----------
+
+    /// The page is on the paper sheet (v2); else the outlined cards.
+    fn rec_paper(&self) -> bool { self.glass_menus() }
+
+    /// Under this element: paper raised (r > 0) or pressed in (r < 0) to its box.
+    fn rec_bump(&self, r: f32) -> gpui::AnyElement { super::feed_view::paper_bump(self.paper_cards.clone(), r).into_any_element() }
+
+    /// A list on the sheet: its content settles into it at the list's edges.
+    /// `bottom`: the inset the list stops above.
+    fn rec_edges(&self, list: AnyElement, bottom: f32) -> AnyElement {
+        if self.rec_paper() { super::feed_view::list_edges(list, bottom) } else { list }
+    }
+
+    /// As the overlay, this screen owns the sheet: drop what home raised under it.
+    fn rec_own_sheet(&self) -> impl IntoElement {
+        let (cards, pills) = (self.paper_cards.clone(), self.paper_pills.clone());
+        canvas(|_, _, _| {}, move |_, _, _, _| { cards.borrow_mut().clear(); pills.borrow_mut().clear(); }).absolute().size_0()
+    }
+
     // ---------- page API (Phase 5 pager) ----------
 
     /// GrapheneOS (cached after the first ask).
@@ -273,7 +300,7 @@ impl LauncherView {
             .id("recordings-page")
             .size_full()
             .relative()
-            .bg(c(t.bg()))
+            .when(!self.rec_paper(), |d| d.bg(c(t.bg())))
             .pt(px(top))
             .flex()
             .flex_col()
@@ -626,6 +653,11 @@ impl LauncherView {
         self.blur_field();
     }
 
+    /// Typing in the hosted page's search or note: the page stays up over the keyboard.
+    pub(super) fn rec_has_focus(&self) -> bool {
+        self.rec.hosted && matches!(self.focused, Some(FocusedField::RecSearch | FocusedField::RecNote))
+    }
+
     pub(super) fn rec_focus_search(&mut self) {
         self.rec_focus(Focus::Search);
     }
@@ -736,7 +768,7 @@ impl LauncherView {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(c(t.bg()))
+            .map(|d| if self.rec_paper() { d.child(self.rec_own_sheet()) } else { d.bg(c(t.bg())) })
             .pt(px(top))
             .flex()
             .flex_col()
@@ -766,6 +798,7 @@ impl LauncherView {
     /// Back chevron, title (H2), dim subline, round ⋮. Hosted as a pager
     /// page, the list has no chevron (nothing to go back to).
     fn rec_header(&self, t: &Theme, title: &str, sub: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let paper = self.rec_paper();
         div()
             .id("rec-header")
             .pt(px(8.0))
@@ -776,16 +809,19 @@ impl LauncherView {
             .flex_none()
                         // A15 (P8 dot + padding GROW): the back chevron pops in / out and the
             // hosted 20 dp padding grows in its place.
-            .pl(px(20.0 * (1.0 - self.tog(190, 0, !(self.rec.hosted && !self.rec.open && self.rec.page == Page::List)).clamp(0.0, 1.0))))
+            .when(paper, |d| d.pt(px(0.0)))
+            .pl(px(if paper { SIDE } else { 20.0 * (1.0 - self.tog(190, 0, !(self.rec.hosted && !self.rec.open && self.rec.page == Page::List)).clamp(0.0, 1.0)) }))
             .children({
                 let b = self.tog(190, 0, !(self.rec.hosted && !self.rec.open && self.rec.page == Page::List));
                 (b > 0.0).then_some(b)
             }.map(|b| {
                 div()
                     .id("rec-back")
+                    .relative()
                     .size(px(48.0 * b.clamp(0.0, 1.0)))
                     .opacity(b.clamp(0.0, 1.0))
-                    .overflow_hidden()
+                    .when(paper, |d| d.mr(px(16.0 * b.clamp(0.0, 1.0))).active(|d| d.opacity(0.7)).when(b >= 0.5, |d| d.child(self.rec_bump(24.0))))
+                    .when(!paper, |d| d.overflow_hidden())
                     .flex_none()
                     .flex()
                     .items_center()
@@ -800,16 +836,19 @@ impl LauncherView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pt(px(6.0))
+                    .pt(px(if paper { 0.0 } else { 6.0 }))
                     .flex()
                     .flex_col()
-                    .child(div().ty(Type::H2).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(self.rolled(191, 0, &title.to_string())))
+                    .child(div().map(|d| if paper { d.ty(if self.rec.page == Page::List && !self.rec.open { Type::H1 } else { Type::H2 }).whitespace_nowrap() } else { d.ty(Type::H2).font_weight(gpui::FontWeight::BOLD) }).text_color(c(t.text())).child(self.rolled(191, 0, &title.to_string())))
                     // D8 (P5): header counts / sub-line roll.
                     .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(self.rolled(192, 0, &sub.to_string()))),
             )
             .child(
                 div()
                     .id("rec-more")
+                    .relative()
+                    .children(self.a11y.mark("rec-more", tang_core::a11y::Role::Button, "More recording options", tang_core::a11y::flag::CLICKABLE))
+                    .when(paper, |d| d.active(|d| d.opacity(0.7)).child(self.rec_bump(24.0)))
                     .size(px(48.0))
                     .flex_none()
                     .flex()
@@ -819,9 +858,7 @@ impl LauncherView {
                         div()
                             .size(px(32.0))
                             .rounded(px(16.0))
-                            .bg(c(t.surface()))
-                            .border(px(1.5))
-                            .border_color(c(t.text()))
+                            .when(!paper, |d| d.bg(c(t.surface())).border(px(1.5)).border_color(c(t.text())))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -849,8 +886,9 @@ impl LauncherView {
                     cx.notify();
                 })),
             )
+            .children(self.float_marker())
             .child(
-                tang_ui::card(t)
+                self.menu_card(t)
                     .absolute()
                     .top(px(top + 56.0))
                     .right(px(16.0))
@@ -881,6 +919,7 @@ impl LauncherView {
         let sel = rc::select(&self.rec.recs, self.rec.filter, self.rec.query.text());
         let groups = rc::group_by_day(&self.rec.recs, &sel, now);
         let selecting = self.rec.select.is_some();
+        let paper = self.rec_paper();
 
         // Review from Storage: bring the first pre-selected row to the top
         // once it has been painted (the row's canvas reports its y).
@@ -908,7 +947,7 @@ impl LauncherView {
         // (`bottom` already includes the IME inset). One step per paint.
         if matches!(self.rec.focus, Focus::Note(_)) {
             if let Some((_, card_bottom)) = self.rec.card.take() {
-                let limit = f32::from(self.rec.scroll.bounds().bottom()) - bottom - 16.0;
+                let limit = f32::from(self.rec.scroll.bounds().bottom()) - if paper { 0.0 } else { bottom } - 16.0;
                 if card_bottom > limit && limit > 0.0 {
                     let mut off = self.rec.scroll.offset();
                     off.y -= px(card_bottom - limit);
@@ -926,9 +965,13 @@ impl LauncherView {
                 .flex()
                 .items_start()
                 .flex_none()
+                .when(paper, |d| d.pt(px(0.0)).pl(px(SIDE)).gap(px(16.0)))
                 .child(
                     div()
                         .id("rec-sel-close")
+                        .relative()
+                        .children(self.a11y.mark("rec-sel-close", tang_core::a11y::Role::Button, "Stop selecting", tang_core::a11y::flag::CLICKABLE))
+                        .when(paper, |d| d.active(|d| d.opacity(0.7)).child(self.rec_bump(24.0)))
                         .size(px(48.0))
                         .flex()
                         .items_center()
@@ -941,10 +984,10 @@ impl LauncherView {
                 )
                 .child(
                     div()
-                        .pt(px(6.0))
+                        .pt(px(if paper { 0.0 } else { 6.0 }))
                         .flex()
                         .flex_col()
-                        .child(div().ty(Type::H2).font_weight(gpui::FontWeight::BOLD).child(format!("{} selected", idx.len())))
+                        .child(div().map(|d| if paper { d.ty(Type::H1) } else { d.ty(Type::H2).font_weight(gpui::FontWeight::BOLD) }).child(format!("{} selected", idx.len())))
                         .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(rc::fmt_size(rc::total_size(&self.rec.recs, &idx)))),
                 )
                 .into_any_element()
@@ -974,7 +1017,7 @@ impl LauncherView {
             };
             self.pill_field("rec-search", "rec-search-done", FocusedField::RecSearch, body, 1.0, !selecting, cx)
                 .mx(px(16.0))
-                .mt(px(8.0))
+                .mt(px(if paper { 12.0 } else { 8.0 }))
                 .ty(Type::P)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     if v.rec.focus != Focus::Search {
@@ -1001,7 +1044,23 @@ impl LauncherView {
                 .collect();
             let k = crate::ui::motion_k(self.anim_scale, tang_ui::pill::reduce_motion());
             let scroll = self.rec.chip_scroll.clone();
-            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps, vec![]))
+            let marks = Filter::ALL.iter().enumerate().map(|(i, f)| self.a11y.mark(format!("rec-chip/{i}"), tang_core::a11y::Role::Button, f.label().to_string(),
+                tang_core::a11y::flag::CLICKABLE | if i == sel { tang_core::a11y::flag::SELECTED } else { 0 })).collect();
+            if paper { tang_ui::chip_row::GLASS_SINK.with(|g| *g.borrow_mut() = Some(self.paper_pills.clone())); }
+            let row = tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, if paper { 6.0 } else { SIDE }, k, taps, marks);
+            if paper {
+                // The Feed's tag row: a well, the current filter a raised pill in it.
+                let out = self.paper_cards.clone();
+                div().px(px(SIDE)).pt(px(16.0)).flex_none().child(
+                    div().relative().h(px(48.0)).rounded(px(24.0)).overflow_hidden().flex().items_center()
+                        .child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                            out.borrow_mut().push(super::emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), -24.0]));
+                        }).absolute().inset_0())
+                        .child(div().absolute().top_0().bottom_0().left(px(6.0)).right(px(6.0)).overflow_hidden().flex().items_center().child(row)),
+                )
+            } else {
+                div().pt(px(16.0)).pb(px(8.0)).flex_none().child(row)
+            }
         };
 
         let mut list = div()
@@ -1013,7 +1072,10 @@ impl LauncherView {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .track_scroll(&self.rec.scroll);
+            .track_scroll(&self.rec.scroll)
+            .when(paper, |d| d.pt(px(12.0)).mb(px(bottom)));
+        // On paper the list stops above the page dots / nav bar, and fades there.
+        let under = if paper { 0.0 } else { bottom };
 
         // Optional review reminder (only while Tang is open).
         let old = rc::review(&self.rec.recs, ReviewSet::Old, now);
@@ -1023,10 +1085,10 @@ impl LauncherView {
                 div()
                     .relative()
                     .mx(px(16.0))
-                    .mb(px(8.0))
-                    .p(px(12.0))
+                    .mb(px(if paper { 16.0 } else { 8.0 }))
+                    .p(px(if paper { 16.0 } else { 12.0 }))
                     .rounded(px(16.0))
-                    .bg(muted(t))
+                    .map(|d| if paper { d.child(self.rec_bump(24.0)) } else { d.bg(muted(t)) })
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -1054,11 +1116,10 @@ impl LauncherView {
                     .max_h(px(160.0 * l.height_k.clamp(0.0, 1.0)))
                     .overflow_hidden()
                     .mx(px(16.0))
-                    .mb(px(8.0))
-                    .p(px(12.0))
+                    .mb(px(if paper { 16.0 } else { 8.0 }))
+                    .p(px(if paper { 16.0 } else { 12.0 }))
                     .rounded(px(16.0))
-                    .border(px(1.2))
-                    .border_color(c(t.text()))
+                    .map(|d| if paper { d.child(self.rec_bump(24.0)) } else { d.border(px(1.2)).border_color(c(t.text())) })
                     .ty(Type::P)
                     .child(n)
                     .child(hit(0.0, 4.0).id("rec-notice").on_click(cx.listener(|v, _, _w, cx| {
@@ -1151,7 +1212,7 @@ impl LauncherView {
         };
         list = closing(list, None, &self.rec.flip);
         for (day, idx) in groups {
-            list = list.child(caps(&day, t));
+            list = list.child(caps(&day, t).when(paper, |d| d.flex_none().mb(px(8.0))));
             for i in idx {
                 let key = rec_key(&self.rec.recs[i].uri);
                 let fx = fxs.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST);
@@ -1169,7 +1230,7 @@ impl LauncherView {
             }
             list = list.child(div().h(px(8.0)).flex_none());
         }
-        list = list.child(div().h(px(if selecting { 96.0 } else { 24.0 } + bottom)).flex_none());
+        list = list.child(div().h(px(if selecting { 96.0 } else { 24.0 } + under)).flex_none());
 
         // D8 (P8 rise + P10): the action bar rises from the bottom and sinks
         // with its last selection; the buttons dim while nothing is selected.
@@ -1190,18 +1251,21 @@ impl LauncherView {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .pt(px(16.0))
-                .pb(px(16.0 + bottom))
-                .px(px(16.0))
-                .bg(c(t.surface()))
-                .border_t(px(1.2))
-                .border_color(c(t.text()))
+                .map(|d| if paper {
+                    // Paper pushed up through the list, like the feed's + (only one thing does at a time).
+                    let [h, s, l] = gpui_wgpu::emboss::TALL_MARK;
+                    d.left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 12.0)).h(px(64.0)).px(px(8.0)).rounded(px(24.0))
+                        .child(self.rec_bump(24.0 + super::emboss_proto::TALL))
+                        .child(div().absolute().inset_0().bg(gpui::Hsla { h: 0.0, s: 0.0, l: 0.5, a: 0.004 }).border_1().border_color(gpui::Hsla { h, s, l, a: 0.004 }))
+                } else {
+                    d.pt(px(16.0)).pb(px(16.0 + bottom)).px(px(16.0)).bg(c(t.surface())).border_t(px(1.2)).border_color(c(t.text()))
+                })
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
                 .occlude()
-                .mb(px(-96.0 * (1.0 - bar_lv)))
+                .mb(px(-(if paper { 96.0 + bottom } else { 96.0 }) * (1.0 - bar_lv)))
                 .opacity(bar_lv)
                 .child(self.icon_btn("rec-share", "", "Share", Glyph::Share, t.text(), 48.0).opacity(dim).on_click(cx.listener(move |_v, _, _w, _cx| {
                     if !share_uris.is_empty() {
@@ -1224,9 +1288,9 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(header)
-            .children(search.map(|el| if search_lv >= 1.0 { el.into_any_element() } else { div().flex_none().h(px(56.0 * search_lv)).overflow_hidden().opacity(search_lv).child(el).into_any_element() }))
+            .children(search.map(|el| if search_lv >= 1.0 { el.into_any_element() } else { div().flex_none().h(px(if paper { 60.0 } else { 56.0 } * search_lv)).overflow_hidden().opacity(search_lv).child(el).into_any_element() }))
             .child(chips)
-            .child(list)
+            .child(self.rec_edges(list.into_any_element(), bottom))
             .children(bar)
             .into_any_element()
     }
@@ -1242,7 +1306,9 @@ impl LauncherView {
             None => RecRowState::Default,
         };
         let head_uri = uri.clone();
-        let head = rec_row_head(t, st, &row_data(r, playing && self.rec.pos.playing))
+        let paper = self.rec_paper();
+        // The play key sits in a round well pressed into the card.
+        let head = rec_row_head(t, st, &row_data(r, playing && self.rec.pos.playing), paper.then(|| self.rec_bump(-20.0)))
             .id(("rec-head", i))
             .on_click(cx.listener(move |v, _, _w, cx| {
                 v.rec_tap(&head_uri, cx);
@@ -1284,7 +1350,11 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
-        let mut card = rec_row_card(t, st).relative().child(head);
+        let mut card = if paper {
+            div().w_full().flex().flex_col().rounded(px(24.0)).relative().child(self.rec_bump(24.0)).child(head)
+        } else {
+            rec_row_card(t, st).relative().child(head)
+        };
         // D9: the now-playing player opens out of its row and folds back (P4
         // slot GROW + α), instead of appearing at once.
         let pl = self.tog(193, rec_key(&r.uri), playing).clamp(0.0, 1.0);
@@ -1312,7 +1382,7 @@ impl LauncherView {
             .absolute()
             .inset_0()
         });
-        div().mx(px(16.0)).mb(px(8.0)).relative().child(card).child(lp).children(reveal).into_any_element()
+        div().mx(px(16.0)).mb(px(if paper { 16.0 } else { 8.0 })).relative().child(card).child(lp).children(reveal).into_any_element()
     }
 
     /// Expanded row: waveform with scrub knob, elapsed / total, action pills.
@@ -1321,6 +1391,7 @@ impl LauncherView {
         let frac = (self.rec.pos.pos_ms as f32 / dur as f32).clamp(0.0, 1.0);
         let bars = rc::resample(self.rec.waves.get(&r.uri).map(Vec::as_slice).unwrap_or(&[]), rc::WAVE_BARS);
         let (accent, rest, knob, shadow) = (c(t.accent()), muted(t), c(t.text()), c(t.accent()));
+        let paper = self.rec_paper();
         let wave_cell = self.rec.wave.clone();
         let wave = canvas(
             |_, _, _| {},
@@ -1344,7 +1415,7 @@ impl LauncherView {
                 // Scrub knob (16 dp, text fill, accent hard shadow 2).
                 let kx = x0 + frac * w;
                 let ky = y0 + h / 2.0;
-                for (dx, col) in [(2.0, shadow), (0.0, knob)] {
+                for (dx, col) in [(2.0, shadow), (0.0, knob)].into_iter().skip(paper as usize) {
                     window.paint_quad(
                         gpui::fill(gpui::Bounds::new(gpui::point(px(kx - 8.0 + dx), px(ky - 8.0 + dx)), gpui::size(px(16.0), px(16.0))), col)
                             .corner_radii(px(8.0)),
@@ -1448,7 +1519,7 @@ impl LauncherView {
         let (uri, mime, name) = (r.uri.clone(), r.mime.clone(), r.display_name.clone());
         let note = r.note.clone();
         let speed_chip = div().id(("rec-act", 0usize)).relative().flex_none().w(px(4.0 * CHAR_W + 16.0)).h(px(32.0)).rounded(px(16.0))
-            .border(px(1.2)).border_color(c(t.text())).bg(c(t.bg())).text_color(c(t.text())).ty(Type::P)
+            .map(|d| if paper { d.child(self.rec_bump(-16.0)) } else { d.border(px(1.2)).border_color(c(t.text())).bg(c(t.bg())) }).text_color(c(t.text())).ty(Type::P)
             .flex().items_center().justify_center().whitespace_nowrap().child(speed.to_string())
             .child(hit(2.0, 8.0).id("rec-speed-hit").on_click(cx.listener(|v, _, _w, cx| {
                 v.rec.speed = rc::next_speed(if v.rec.speed == 0.0 { 1.0 } else { v.rec.speed });
@@ -1502,7 +1573,7 @@ impl LauncherView {
                     .px(px(12.0 * box_lv))
                     .py(px(8.0 * box_lv))
                     .rounded(px(12.0))
-                    .bg(tang_ui::enter::fade(gpui::Rgba::from(ca(t.text(), 0x10)), box_lv))
+                    .when(!paper, |d| d.bg(tang_ui::enter::fade(gpui::Rgba::from(ca(t.text(), 0x10)), box_lv)))
                     .ty(Type::P)
                     .child(match note_field.take() {
                         Some(f) if editing => f,
@@ -1527,17 +1598,19 @@ impl LauncherView {
     fn rec_access_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let all = !self.rec.choose_folder;
         let a = self.rec.access;
+        let paper = self.rec_paper();
+        let bump = |r: f32| self.rec_bump(r);
         let option = |id: &'static str, title: &'static str, desc: &'static str, on: bool, granted: bool| {
             div()
                 .id(id)
                 .mx(px(16.0))
-                .mb(px(12.0))
+                .mb(px(if paper { 16.0 } else { 12.0 }))
                 .p(px(16.0))
                 .rounded(px(16.0))
-                .bg(c(t.surface()))
-                .border(px(if on { 2.0 } else { 1.2 }))
-                .border_color(c(if on { t.accent() } else { t.text() }))
-                .when(on, |d| d.shadow(hard_shadow(t.accent(), 3.0, 3.0)))
+                .map(|d| if paper { d.relative().child(bump(24.0)) } else {
+                    d.bg(c(t.surface())).border(px(if on { 2.0 } else { 1.2 })).border_color(c(if on { t.accent() } else { t.text() }))
+                        .when(on, |d| d.shadow(hard_shadow(t.accent(), 3.0, 3.0)))
+                })
                 .flex()
                 .gap(px(12.0))
                 .child(
@@ -1590,7 +1663,7 @@ impl LauncherView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
+            .child(self.rec_edges(
                 div()
                     .id("rec-access-scroll")
                     .flex_1()
@@ -1607,7 +1680,8 @@ impl LauncherView {
                             .id("rec-access-back")
                             .opacity(b)
                             .size(px(48.0 * b))
-                            .ml(px(4.0))
+                            .relative()
+                            .map(|d| if paper { d.flex_none().ml(px(SIDE)).mt(px(12.0)).mb(px(16.0)).when(b >= 0.5, |d| d.child(bump(24.0))) } else { d.ml(px(4.0)) })
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1618,10 +1692,10 @@ impl LauncherView {
                             }))
                     }))
                     .child(div().h(px(24.0 * (1.0 - self.tog(201, 0, a.any()).clamp(0.0, 1.0)))))
-                    .child(div().px(px(24.0)).ty(Type::H2).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
+                    .child(div().px(px(if paper { SIDE } else { 24.0 })).map(|d| if paper { d.ty(Type::H1) } else { d.ty(Type::H2).font_weight(gpui::FontWeight::BOLD) }).child("Call recordings"))
                     .child(
                         div()
-                            .px(px(24.0))
+                            .px(px(if paper { SIDE } else { 24.0 }))
                             .pt(px(8.0))
                             .pb(px(24.0))
                             .ty(Type::P)
@@ -1684,13 +1758,21 @@ impl LauncherView {
                             .mb(px(24.0))
                             .p(px(16.0))
                             .rounded(px(16.0))
-                            .bg(muted(t))
+                            .map(|d| if paper { d.relative().child(bump(24.0)) } else { d.bg(muted(t)) })
                             .ty(Type::P)
                             .child("Recording laws differ by place. GrapheneOS leaves tellin' the other party to you."),
-                    ),
-            )
+                    ).into_any_element(),
+                0.0,
+            ))
             .child(
-                self.btn(tang_ui::button("rec-cta", cta).label_type(Type::H4), false)
+                (if paper {
+                    div().id("rec-cta").relative().h(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center().active(|d| d.opacity(0.7))
+                        .children(self.a11y.mark("rec-cta", tang_core::a11y::Role::Button, cta, tang_core::a11y::flag::CLICKABLE))
+                        .child(bump(24.0)).child(key_label(t, cta))
+                } else {
+                    self.btn(tang_ui::button("rec-cta", cta).label_type(Type::H4), false)
+                })
+                    .when(paper, |d| d.mt(px(16.0)))
                     .mx(px(16.0))
                     .mb(px(16.0 + bottom))
                     .flex_none()
@@ -1713,9 +1795,10 @@ impl LauncherView {
     fn rec_storage_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let now = now_local();
         let s = rc::storage(&self.rec.recs, now);
+        let paper = self.rec_paper();
         let total = (s.contacts + s.unknown + s.old).max(1) as f32;
         let segs = [("Contacts", s.contacts, c(t.accent())), ("Strangers", s.unknown, c(t.danger())), ("Older than 90 days", s.old, c(t.text_dim()))];
-        let bar = div().mx(px(16.0)).mt(px(24.0)).h(px(24.0)).flex().gap(px(4.0)).children(
+        let bar = div().mx(px(16.0)).mt(px(24.0)).h(px(24.0)).flex().gap(px(4.0)).flex_none().when(paper, |d| d.relative().rounded(px(12.0)).p(px(6.0)).child(self.rec_bump(-12.0))).children(
             segs.iter().filter(|x| x.1 > 0).map(|&(_, v, col)| div().flex_grow(v as f32 / total).flex_basis(px(0.0)).min_w(px(8.0)).h_full().rounded(px(6.0)).bg(col)),
         );
         let legend = div().px(px(24.0)).pt(px(12.0)).flex().flex_col().gap(px(8.0)).children(segs.iter().map(|&(n, v, col)| {
@@ -1731,6 +1814,7 @@ impl LauncherView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .when(paper, |d| d.mb(px(bottom)))
             .flex()
             .flex_col()
             .child(bar)
@@ -1743,13 +1827,11 @@ impl LauncherView {
             body = body.child(
                 div()
                     .mx(px(16.0))
-                    .mt(px(12.0))
+                    .mt(px(if paper { 16.0 } else { 12.0 }))
                     .min_h(px(72.0))
                     .px(px(16.0))
                     .rounded(px(16.0))
-                    .bg(c(t.surface()))
-                    .border(px(1.2))
-                    .border_color(c(t.text()))
+                    .map(|d| if paper { d.relative().child(self.rec_bump(24.0)) } else { d.bg(c(t.surface())).border(px(1.2)).border_color(c(t.text())) })
                     .flex()
                     .items_center()
                     .gap(px(12.0))
@@ -1772,7 +1854,7 @@ impl LauncherView {
                             .h(px(32.0))
                             .w(px(80.0 * b))
                             .rounded(px(16.0))
-                            .bg(muted(t))
+                            .map(|d| if paper { d.when(b >= 0.5, |d| d.child(self.rec_bump(-16.0))) } else { d.bg(muted(t)) })
                             .ty(Type::P)
                             .flex()
                             .items_center()
@@ -1820,8 +1902,7 @@ impl LauncherView {
                     .mt(px(24.0))
                     .h(px(48.0))
                     .rounded(px(16.0))
-                    .border(px(1.2))
-                    .border_color(c(t.text()))
+                    .map(|d| if paper { d.relative().active(|d| d.opacity(0.7)).child(self.rec_bump(24.0)) } else { d.border(px(1.2)).border_color(c(t.text())) })
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1833,14 +1914,14 @@ impl LauncherView {
                     })),
             );
         }
-        body = body.child(div().h(px(24.0 + bottom)).flex_none());
+        body = body.child(div().h(px(24.0 + if paper { 0.0 } else { bottom })).flex_none());
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(self.rec_header(t, "Storage & cleanup", format!("{} in {}", rc::fmt_size(s.total), rc::count_label(s.count)), cx))
-            .child(body)
+            .child(self.rec_edges(body.into_any_element(), bottom))
             .into_any_element()
     }
 }
