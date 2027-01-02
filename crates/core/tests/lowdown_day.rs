@@ -484,7 +484,7 @@ fn golden_all_day_and_event_2x1() {
 }
 
 // ---------------------------------------------------------------------------
-// 14. Between candidate: gap ≥ 45 min between future events
+// 14. Between candidate: free now, for 45 min or more
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -501,6 +501,25 @@ fn between_shows_gap_for_future_events() {
         "expected NextUp: {:?}",
         c
     );
+}
+
+#[test]
+fn free_till_only_when_free_now() {
+    let free = |h, m, day: Vec<Event>| {
+        let mut f = base(h, m);
+        f.day = day;
+        rank_checked(&f, &Signals::default()).into_iter().find(|c| c.kind == CandidateKind::Between).map(|c| c.headline)
+    };
+    let day = || vec![ev("Planning", 10, 0, 120), ev("Budget", 11, 30, 90), ev("Dentist", 15, 0, 60), ev("Gym", 18, 0, 60)];
+    assert_eq!(free(10, 20, day()), None, "in a meeting, with a gap later");
+    assert_eq!(free(9, 30, day()), None, "the next one is too close");
+    assert_eq!(free(8, 0, day()).as_deref(), Some("Free till 10:00 AM — catch that hang"), "till the next one, not past it");
+    assert_eq!(free(13, 0, day()).as_deref(), Some("Free till 3:00 PM — catch that hang"), "the moment the last one ends");
+    // Tomorrow's first event is not what today is free till.
+    let mut next_day = ev("Breakfast", 8, 0, 30);
+    next_day.start.secs += 86_400;
+    next_day.end = next_day.end.map(|e| Instant { secs: e.secs + 86_400 });
+    assert_eq!(free(20, 0, vec![next_day.clone(), next_day]), None);
 }
 
 // ---------------------------------------------------------------------------

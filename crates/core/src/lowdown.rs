@@ -758,39 +758,31 @@ pub fn rank(f: &Facts, s: &Signals) -> Vec<Candidate> {
         }
     }
 
-    // --- Between candidate: gap ≥ 45 min ---
-    // Only consider events whose end is not yet passed (still ongoing or future).
-    let timed: Vec<&Event> = f
+    // --- Between candidate: free right now, for 45 min or more ---
+    // What's left of today (an event with no end counts as half an hour).
+    let today = f.now.secs.div_euclid(86_400);
+    let mut left: Vec<&Event> = f
         .day_events()
         .iter()
         .filter(|e| {
             !e.self_status.is_rejected()
                 && !e.all_day
-                && e.end
-                    .map(|end| f.now.minutes_until(end) >= 0)
-                    .unwrap_or(false)
+                && e.start.secs.div_euclid(86_400) <= today
+                && e.end.map_or(e.start.secs + 1800, |x| x.secs) > f.now.secs
         })
         .collect();
-    if timed.len() >= 2 {
-        for i in 0..timed.len() - 1 {
-            let gap = timed[i]
-                .end
-                .unwrap_or(timed[i].start)
-                .minutes_until(timed[i + 1].start);
-            if gap >= 45 {
-                let ft = feat(CandidateKind::Between, 1.0, moment_factor, 1.0, None);
-        let score = ft.score();
-                out.push(Candidate {
-                    kind: CandidateKind::Between,
-                    score,
-                    feat: ft,
-                    headline: format!("Free till {} — catch that hang", hhmm(timed[i + 1].start)),
-                    line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", timed[i + 1].title, timed[i + 1].range()) },
-                    tap: if s.between_pick { Tap::Reads(0) } else { Tap::Calendar },
-                });
-                break;
-            }
-        }
+    left.sort_by_key(|e| e.start.secs);
+    // The soonest first: if it has started, now is not free.
+    if let Some(next) = left.first().filter(|e| left.len() >= 2 && f.now.minutes_until(e.start) >= 45) {
+        let ft = feat(CandidateKind::Between, 1.0, moment_factor, 1.0, None);
+        out.push(Candidate {
+            kind: CandidateKind::Between,
+            score: ft.score(),
+            feat: ft,
+            headline: format!("Free till {} — catch that hang", hhmm(next.start)),
+            line2: if s.between_pick { "A read for the gap".to_owned() } else { format!("{} at {}", next.title, next.range()) },
+            tap: if s.between_pick { Tap::Reads(0) } else { Tap::Calendar },
+        });
     }
 
     // --- Related reads: the soonest event in the next 4 h with reads (smart picks) ---
