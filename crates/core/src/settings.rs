@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::{search, App, Hit, SearchConfig, Source, Usage};
+use crate::{App, Hit, SearchConfig, Source, Usage};
 
 const CATALOG: &str = include_str!("../data/settings_catalog.toml");
 
@@ -67,12 +67,13 @@ struct CatalogFile {
 pub struct Catalog {
     pub entries: Vec<SettingEntry>,
     index: Vec<App>,
+    prepared: crate::search::Index,
 }
 
 impl Catalog {
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let entries = toml::from_str::<CatalogFile>(text)?.setting;
-        let index = entries
+        let index: Vec<App> = entries
             .iter()
             .map(|e| {
                 let mut a = App::new(format!("setting/{}", e.id).as_str(), e.title.clone());
@@ -84,7 +85,10 @@ impl Catalog {
                 a
             })
             .collect();
-        Ok(Self { entries, index })
+        // Every entry is visible and no keyword generic, whatever the config (see `search`).
+        let cfg = SearchConfig { generic_fraction: 1.0, hidden: vec![], ..SearchConfig::default() };
+        let prepared = crate::search::Index::new(&index, &cfg);
+        Ok(Self { entries, index, prepared })
     }
 
     pub fn get(&self, id: &str) -> Option<&SettingEntry> {
@@ -134,7 +138,7 @@ impl Catalog {
         // Respect the user's Tag weight / min_chars; defaults only when unset.
         c.weights.entry(Source::Tag).or_insert_with(|| Source::Tag.default_weight());
         c.min_chars.entry(Source::Tag).or_insert_with(|| Source::Tag.default_min_chars());
-        let mut out: Vec<SettingHit> = search(&self.index, query, &Usage::default(), 0, &c)
+        let mut out: Vec<SettingHit> = crate::search::search_in(&self.prepared, &self.index, query, &Usage::default(), 0, &c)
             .into_iter()
             .map(|h| SettingHit { index: h.index, score: h.score * cfg.settings_weight, indices: h.indices })
             .collect();
@@ -204,7 +208,12 @@ pub fn search_all(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &Sear
 
 /// [`search_all`] plus the profile actions `facts` allows.
 pub fn search_all_with(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig, facts: crate::ProfileFacts) -> Vec<AnyHit> {
-    let mut out: Vec<AnyHit> = search(apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
+    search_all_in(&crate::search::Index::new(apps, cfg), apps, query, usage, now, cfg, facts)
+}
+
+/// [`search_all_with`] over a prepared index of the same `apps` and `cfg`.
+pub fn search_all_in(index: &crate::search::Index, apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig, facts: crate::ProfileFacts) -> Vec<AnyHit> {
+    let mut out: Vec<AnyHit> = crate::search::search_in(index, apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
     let cat = catalog();
     let mut settings = cat.search(query, cfg);
     // A setting titled like a matching app (the "Settings" home page vs the

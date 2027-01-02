@@ -444,6 +444,7 @@ impl LauncherView {
                     Ok(recs) => {
                         v.rec.error = None;
                         v.rec.recs = recs;
+                        v.rec_found = None;
                         v.rec.loaded = true;
                         if rc::prune_notes(&mut v.state.rec_notes, &v.rec.recs) {
                             v.save_state(cx);
@@ -647,6 +648,7 @@ impl LauncherView {
                     let note = self.state.rec_notes.get(&name).cloned();
                     if let Some(r) = self.rec.recs.iter_mut().find(|r| r.display_name == name) {
                         r.note = note;
+                        self.rec_found = None;
                     }
                     self.save_state(cx);
                 }
@@ -731,7 +733,11 @@ impl LauncherView {
                 )
         };
         if self.rec.access.any() {
-            for i in rc::search_hits(&self.rec.recs, &q, SEARCH_HITS) {
+            // (Every recording's text, once per query rather than every frame.)
+            if self.rec_found.as_ref().is_none_or(|(k, _)| *k != q) {
+                self.rec_found = Some((q.clone(), rc::search_hits(&self.rec.recs, &q, SEARCH_HITS)));
+            }
+            for i in self.rec_found.as_ref().map(|f| f.1.clone()).unwrap_or_default() {
                 let r = &self.rec.recs[i];
                 let uri = r.uri.clone();
                 out.push(

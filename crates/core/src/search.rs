@@ -63,11 +63,9 @@ fn word_starts(chars: &[char]) -> Vec<bool> {
 
 /// Match `q` against `text` as a sequence of chunks, each a prefix of a word,
 /// words in order ("gfi" → "Google Fi", "cal" → "Calendar", "vs" → "Visual
-/// Studio"). `orig` gives word boundaries (case), `text` the comparable chars
-/// (lowercased or T9 digits, same length). Returns (indices, chunks, first word).
-fn chunk_match(orig: &[char], text: &[char], q: &[char]) -> Option<(Vec<u32>, usize, usize)> {
-    let starts = word_starts(orig);
-    let word_idx: Vec<usize> = (0..text.len()).filter(|&i| starts[i]).collect();
+/// Studio"). `word_idx`: where the words start; `text`: the comparable chars
+/// (lowercased or T9 digits). Returns (indices, chunks, first word).
+fn chunk_match(word_idx: &[usize], text: &[char], q: &[char]) -> Option<(Vec<u32>, usize, usize)> {
     fn go(text: &[char], words: &[usize], q: &[char], qi: usize, wi: usize, out: &mut Vec<u32>, chunks: &mut usize) -> bool {
         if qi == q.len() {
             return true;
@@ -99,7 +97,7 @@ fn chunk_match(orig: &[char], text: &[char], q: &[char]) -> Option<(Vec<u32>, us
     }
     let mut out = Vec::new();
     let mut chunks = 0;
-    go(text, &word_idx, &q, 0, 0, &mut out, &mut chunks).then(|| {
+    go(text, word_idx, &q, 0, 0, &mut out, &mut chunks).then(|| {
         let first = word_idx.iter().position(|&s| s as u32 == out[0]).unwrap_or(0);
         (out, chunks, first)
     })
@@ -111,23 +109,105 @@ pub fn fold(c: char) -> char {
     nucleo_matcher::chars::normalize(nucleo_matcher::chars::to_lower_case(c))
 }
 
-/// Keyword match without allocating: every query word must prefix some word
-/// of `text` (any order). Returns `Some(whole)`, where `whole` means a single
-/// query word equals a whole keyword word.
-fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) -> Option<bool> {
-    let words = || text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
-    let prefix = |w: &str, qw: &[char]| {
-        let mut it = w.chars().map(m);
-        qw.iter().all(|&c| it.next() == Some(c)).then(|| it.next().is_none())
-    };
+/// What [`search_in`] needs of one app, worked out once.
+struct Entry {
+    visible: bool,
+    /// The label, folded ([`fold`]), 1:1 with its chars.
+    text: Vec<char>,
+    /// The label is plain ASCII.
+    ascii: bool,
+    starts: Vec<bool>,
+    /// Indices of the word starts.
+    words: Vec<usize>,
+    /// Order among equal scores.
+    lower: String,
+    /// (index into [`Index::terms`], source), in the app's order.
+    keywords: Vec<(u32, Source)>,
+}
+
+/// A keyword text, shared by every app that has it.
+struct Term {
+    /// Its words, folded.
+    words: Vec<Vec<char>>,
+    /// More than `generic_fraction` of the visible apps have it.
+    generic: bool,
+}
+
+/// An app list prepared for [`search_in`]: labels and keywords folded and split
+/// into words, each distinct keyword once. Build it again when the apps or the
+/// config change.
+#[derive(Default)]
+pub struct Index {
+    entries: Vec<Entry>,
+    terms: Vec<Term>,
+}
+
+impl Index {
+    pub fn new(apps: &[App], cfg: &SearchConfig) -> Self {
+        let mut ids: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let mut terms: Vec<Term> = Vec::new();
+        let mut df: Vec<(usize, usize)> = Vec::new(); // (apps having it, last one counted + 1)
+        let mut n_visible = 0usize;
+        let entries: Vec<Entry> = apps
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let visible = !cfg.is_hidden(&a.id) && !a.locked_away();
+                n_visible += visible as usize;
+                let orig: Vec<char> = a.label.chars().collect();
+                let starts = word_starts(&orig);
+                let keywords = a
+                    .keywords
+                    .iter()
+                    .map(|k| {
+                        let t = *ids.entry(k.text.as_str()).or_insert_with(|| {
+                            let words = k.text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.chars().map(fold).collect()).collect();
+                            terms.push(Term { words, generic: false });
+                            df.push((0, 0));
+                            terms.len() as u32 - 1
+                        });
+                        let d = &mut df[t as usize];
+                        if visible && d.1 != i + 1 {
+                            *d = (d.0 + 1, i + 1);
+                        }
+                        (t, k.source)
+                    })
+                    .collect();
+                Entry {
+                    visible,
+                    text: orig.iter().map(|&c| fold(c)).collect(),
+                    words: (0..orig.len()).filter(|&i| starts[i]).collect(),
+                    starts,
+                    ascii: a.label.is_ascii(),
+                    lower: a.label.to_lowercase(),
+                    keywords,
+                }
+            })
+            .collect();
+        // Document frequency of each keyword text: terms most apps share
+        // ("text", "image") don't discriminate and would flood short queries.
+        if n_visible >= GENERIC_MIN_APPS && cfg.generic_fraction < 1.0 {
+            let limit = (cfg.generic_fraction * n_visible as f64).max(1.0);
+            for (t, d) in terms.iter_mut().zip(&df) {
+                t.generic = d.0 as f64 > limit;
+            }
+        }
+        Self { entries, terms }
+    }
+}
+
+/// How a term meets the query words: every query word must prefix some word of
+/// it (any order). `Some(true)`: a single query word equals a whole one.
+fn term_match(t: &Term, qwords: &[Vec<char>], t9: bool) -> Option<bool> {
+    let same = |c: char, q: char| if t9 { t9_digit(c) == q } else { c == q };
     let mut whole = false;
     for qw in qwords {
         let mut found = false;
-        for w in words() {
-            if let Some(exact) = prefix(w, qw) {
+        for w in &t.words {
+            if w.len() >= qw.len() && w.iter().zip(qw).all(|(&c, &q)| same(c, q)) {
                 found = true;
-                whole |= exact;
-                if exact {
+                if w.len() == qw.len() {
+                    whole = true;
                     break;
                 }
             }
@@ -137,6 +217,12 @@ fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) ->
         }
     }
     Some(whole && qwords.len() == 1)
+}
+
+/// Are all of `q`'s chars in `text`, in order? No fuzzy match without it.
+fn subsequence(text: &[char], q: &[char]) -> bool {
+    let mut it = text.iter();
+    q.iter().all(|c| it.any(|t| t == c))
 }
 
 /// Rank `apps` for `query`.
@@ -157,49 +243,52 @@ fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) ->
 ///   digits; the same rules apply (no fuzzy fallback), so highlight indices line
 ///   up 1:1.
 pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
+    search_in(&Index::new(apps, cfg), apps, query, usage, now, cfg)
+}
+
+/// [`search`] over a prepared [`Index`] of the same `apps` and `cfg`.
+pub fn search_in(index: &Index, apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
+    thread_local! {
+        // (Its scratch memory is ~100 KB: kept between keystrokes.)
+        static MATCHER: std::cell::RefCell<Matcher> = std::cell::RefCell::new(Matcher::new(MatcherConfig::DEFAULT));
+    }
+    debug_assert_eq!(index.entries.len(), apps.len());
     let query = query.trim();
     let t9 = cfg.t9 && is_t9_query(query);
-    let visible: Vec<(usize, &App)> = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id) && !a.locked_away()).collect();
-    // Document frequency of each keyword text: terms most apps share
-    // ("text", "image") don't discriminate and would flood short queries.
-    let generic_limit = (visible.len() >= GENERIC_MIN_APPS && cfg.generic_fraction < 1.0)
-        .then(|| (cfg.generic_fraction * visible.len() as f64).max(1.0));
-    let mut df: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    if generic_limit.is_some() {
-        for (_, a) in &visible {
-            let mut seen: Vec<&str> = Vec::new();
-            for k in &a.keywords {
-                if !seen.contains(&k.text.as_str()) {
-                    seen.push(&k.text);
-                    *df.entry(&k.text).or_default() += 1;
-                }
-            }
-        }
-    }
-    let is_generic = |text: &str| generic_limit.is_some_and(|lim| df.get(text).copied().unwrap_or(0) as f64 > lim);
-    let visible = visible.into_iter();
+    let visible = index.entries.iter().zip(apps).enumerate().filter(|(_, (e, _))| e.visible);
     let mut hits: Vec<Hit> = if query.is_empty() {
-        visible.map(|(index, a)| Hit { index, score: usage.score(&a.id, now), indices: vec![], reason: None }).collect()
+        visible.map(|(index, (_, a))| Hit { index, score: usage.score(&a.id, now), indices: vec![], reason: None }).collect()
     } else {
-        let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-        let pattern = Pattern::new(query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
         let m = |c: char| if t9 { t9_digit(fold(c)) } else { fold(c) };
         let qchars: Vec<char> = query.chars().map(m).collect();
         let qwords: Vec<Vec<char>> = query.split_whitespace().map(|w| w.chars().map(m).collect()).collect();
         let qlen = qchars.iter().filter(|c| !c.is_whitespace()).count();
+        let fuzzy = (!t9 && qlen >= 3).then(|| Pattern::new(query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy));
+        // (A backslash can escape a space in a pattern: its words aren't ours then.
+        // And the matcher folds a few accented letters, like İ, further than `fold`.)
+        let prefilter = query.is_ascii() && !query.contains('\\');
         let mut buf = Vec::new();
+        let mut digits: Vec<char> = Vec::new();
+        let terms: Vec<Option<bool>> = if qlen >= MIN_KEYWORD_QUERY { index.terms.iter().map(|t| term_match(t, &qwords, t9)).collect() } else { vec![] };
+        // Each source's weight and minimum query length, looked up once.
+        let mut sources: Vec<(Source, f64, usize)> = Vec::new();
         visible
-            .filter_map(|(index, a)| {
-                let orig: Vec<char> = a.label.chars().collect();
-                let text: Vec<char> = orig.iter().map(|&c| m(c)).collect();
+            .filter_map(|(index_, (e, a))| {
+                let text: &[char] = if t9 {
+                    digits.clear();
+                    digits.extend(e.text.iter().map(|&c| t9_digit(c)));
+                    &digits
+                } else {
+                    &e.text
+                };
                 let label_score = |chunks: usize, first: usize| LABEL_BASE + 16.0 * qlen as f64 - 12.0 * (chunks as f64 - 1.0) - 6.0 * first as f64;
                 let mut label_hit: Option<(f64, Vec<u32>)> =
-                    chunk_match(&orig, &text, &qchars).map(|(idx, chunks, first)| (label_score(chunks, first), idx));
+                    chunk_match(&e.words, text, &qchars).map(|(idx, chunks, first)| (label_score(chunks, first), idx));
                 if label_hit.is_none() && qwords.len() > 1 {
                     // Words out of order: each query word must match on its own.
                     let mut all = Vec::new();
                     let (mut chunks, mut first) = (0, usize::MAX);
-                    let ok = qwords.iter().all(|w| match chunk_match(&orig, &text, w) {
+                    let ok = qwords.iter().all(|w| match chunk_match(&e.words, text, w) {
                         Some((idx, c, f)) => {
                             all.extend(idx);
                             chunks += c;
@@ -212,35 +301,41 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
                         label_hit = Some((label_score(chunks, first) - 8.0, dedup(all)));
                     }
                 }
-                if label_hit.is_none() && !t9 && qlen >= 3 {
+                if let Some(pattern) = fuzzy.as_ref().filter(|_| label_hit.is_none() && (!prefilter || !e.ascii || qwords.iter().all(|w| subsequence(text, w)))) {
                     let mut idx = Vec::new();
-                    label_hit = pattern.indices(Utf32Str::new(&a.label, &mut buf), &mut matcher, &mut idx).and_then(|_| {
+                    label_hit = MATCHER.with(|m| pattern.indices(Utf32Str::new(&a.label, &mut buf), &mut m.borrow_mut(), &mut idx)).and_then(|_| {
                         let idx = dedup(idx);
                         let (f, l) = (*idx.first()? as usize, *idx.last()? as usize);
                         let gaps = idx.windows(2).filter(|w| w[1] != w[0] + 1).count();
-                        let starts = word_starts(&orig);
-                        (starts.get(f) == Some(&true) && l - f < qlen + 1 && gaps <= 1)
+                        (e.starts.get(f) == Some(&true) && l - f < qlen + 1 && gaps <= 1)
                             .then(|| (LABEL_BASE * 0.5 + 8.0 * qlen as f64, idx))
                     });
                 }
 
                 // Keywords: word-prefix only, best weighted match.
                 let mut best_kw: Option<(f64, &Keyword)> = None;
-                if qlen >= MIN_KEYWORD_QUERY {
-                    for k in &a.keywords {
-                        let mut w = cfg.weight(k.source);
-                        if w == 0.0 || qlen < cfg.min_chars(k.source) {
+                if !terms.is_empty() {
+                    for (&(t, source), k) in e.keywords.iter().zip(&a.keywords) {
+                        let Some(whole) = terms[t as usize] else { continue };
+                        let (mut w, min) = match sources.iter().find(|s| s.0 == source) {
+                            Some(s) => (s.1, s.2),
+                            None => {
+                                let s = (source, cfg.weight(source), cfg.min_chars(source));
+                                sources.push(s);
+                                (s.1, s.2)
+                            }
+                        };
+                        if w == 0.0 || qlen < min {
                             continue;
                         }
-                        let Some(whole) = keyword_match(&k.text, &qwords, &m) else { continue };
-                        if k.source != Source::Alias && k.source != Source::Tag && is_generic(&k.text) {
+                        if source != Source::Alias && source != Source::Tag && index.terms[t as usize].generic {
                             // Shared by most apps: only a fully typed word counts, at half weight.
                             if !whole {
                                 continue;
                             }
                             w *= 0.5;
                         }
-                        let s = if whole && k.source == Source::Alias {
+                        let s = if whole && source == Source::Alias {
                             // An alias naming exactly this query overrides labels.
                             LABEL_BASE + 16.0 * qlen as f64 + 20.0
                         } else {
@@ -253,6 +348,10 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
                     }
                 }
 
+                if label_hit.is_none() && best_kw.is_none() {
+                    return None;
+                }
+                let index = index_;
                 let usage_boost = USAGE_WEIGHT * (1.0 + usage.score(&a.id, now)).ln();
                 match (label_hit, best_kw) {
                     (Some((l, idx)), Some((k, _))) if l >= k => Some(Hit { index, score: l + usage_boost, indices: idx, reason: None }),
@@ -263,11 +362,7 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
             })
             .collect()
     };
-    hits.sort_by(|x, y| {
-        y.score
-            .total_cmp(&x.score)
-            .then_with(|| apps[x.index].label.to_lowercase().cmp(&apps[y.index].label.to_lowercase()))
-    });
+    hits.sort_by(|x, y| y.score.total_cmp(&x.score).then_with(|| index.entries[x.index].lower.cmp(&index.entries[y.index].lower)));
     hits
 }
 
@@ -614,5 +709,266 @@ mod tests {
         let a = device_fixture();
         assert_eq!(q(&a, "milk out")[0], "Out of Milk");
         assert_eq!(q(&a, "camera open")[0], "Open Camera");
+    }
+}
+
+/// The search as it was before [`Index`] (2027-01-01), to compare against.
+#[cfg(test)]
+mod reference {
+    use super::{dedup, fold, is_t9_query, t9_digit, word_starts, Hit, GENERIC_MIN_APPS, LABEL_BASE, MIN_KEYWORD_QUERY, USAGE_WEIGHT};
+    use crate::{App, Keyword, SearchConfig, Source, Usage};
+    use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
+    use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
+
+    /// Match `q` against `text` as a sequence of chunks, each a prefix of a word,
+    /// words in order ("gfi" → "Google Fi", "cal" → "Calendar", "vs" → "Visual
+    /// Studio"). `orig` gives word boundaries (case), `text` the comparable chars
+    /// (lowercased or T9 digits, same length). Returns (indices, chunks, first word).
+    fn chunk_match(orig: &[char], text: &[char], q: &[char]) -> Option<(Vec<u32>, usize, usize)> {
+        let starts = word_starts(orig);
+        let word_idx: Vec<usize> = (0..text.len()).filter(|&i| starts[i]).collect();
+        fn go(text: &[char], words: &[usize], q: &[char], qi: usize, wi: usize, out: &mut Vec<u32>, chunks: &mut usize) -> bool {
+            if qi == q.len() {
+                return true;
+            }
+            for w in wi..words.len() {
+                let s = words[w];
+                // Longest run first: contiguous matches beat acronyms.
+                let mut k = 0;
+                while qi + k < q.len() && s + k < text.len() && text[s + k] == q[qi + k] && text[s + k].is_alphanumeric() {
+                    k += 1;
+                }
+                while k > 0 {
+                    let len = out.len();
+                    out.extend((s..s + k).map(|i| i as u32));
+                    *chunks += 1;
+                    if go(text, words, q, qi + k, w + 1, out, chunks) {
+                        return true;
+                    }
+                    *chunks -= 1;
+                    out.truncate(len);
+                    k -= 1;
+                }
+            }
+            false
+        }
+        let q: Vec<char> = q.iter().copied().filter(|c| !c.is_whitespace()).collect();
+        if q.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut chunks = 0;
+        go(text, &word_idx, &q, 0, 0, &mut out, &mut chunks).then(|| {
+            let first = word_idx.iter().position(|&s| s as u32 == out[0]).unwrap_or(0);
+            (out, chunks, first)
+        })
+    }
+
+    /// Keyword match without allocating: every query word must prefix some word
+    /// of `text` (any order). Returns `Some(whole)`, where `whole` means a single
+    /// query word equals a whole keyword word.
+    fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) -> Option<bool> {
+        let words = || text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+        let prefix = |w: &str, qw: &[char]| {
+            let mut it = w.chars().map(m);
+            qw.iter().all(|&c| it.next() == Some(c)).then(|| it.next().is_none())
+        };
+        let mut whole = false;
+        for qw in qwords {
+            let mut found = false;
+            for w in words() {
+                if let Some(exact) = prefix(w, qw) {
+                    found = true;
+                    whole |= exact;
+                    if exact {
+                        break;
+                    }
+                }
+            }
+            if !found {
+                return None;
+            }
+        }
+        Some(whole && qwords.len() == 1)
+    }
+
+    pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
+        let query = query.trim();
+        let t9 = cfg.t9 && is_t9_query(query);
+        let visible: Vec<(usize, &App)> = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id) && !a.locked_away()).collect();
+        // Document frequency of each keyword text: terms most apps share
+        // ("text", "image") don't discriminate and would flood short queries.
+        let generic_limit = (visible.len() >= GENERIC_MIN_APPS && cfg.generic_fraction < 1.0)
+            .then(|| (cfg.generic_fraction * visible.len() as f64).max(1.0));
+        let mut df: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        if generic_limit.is_some() {
+            for (_, a) in &visible {
+                let mut seen: Vec<&str> = Vec::new();
+                for k in &a.keywords {
+                    if !seen.contains(&k.text.as_str()) {
+                        seen.push(&k.text);
+                        *df.entry(&k.text).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let is_generic = |text: &str| generic_limit.is_some_and(|lim| df.get(text).copied().unwrap_or(0) as f64 > lim);
+        let visible = visible.into_iter();
+        let mut hits: Vec<Hit> = if query.is_empty() {
+            visible.map(|(index, a)| Hit { index, score: usage.score(&a.id, now), indices: vec![], reason: None }).collect()
+        } else {
+            let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
+            let pattern = Pattern::new(query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
+            let m = |c: char| if t9 { t9_digit(fold(c)) } else { fold(c) };
+            let qchars: Vec<char> = query.chars().map(m).collect();
+            let qwords: Vec<Vec<char>> = query.split_whitespace().map(|w| w.chars().map(m).collect()).collect();
+            let qlen = qchars.iter().filter(|c| !c.is_whitespace()).count();
+            let mut buf = Vec::new();
+            visible
+                .filter_map(|(index, a)| {
+                    let orig: Vec<char> = a.label.chars().collect();
+                    let text: Vec<char> = orig.iter().map(|&c| m(c)).collect();
+                    let label_score = |chunks: usize, first: usize| LABEL_BASE + 16.0 * qlen as f64 - 12.0 * (chunks as f64 - 1.0) - 6.0 * first as f64;
+                    let mut label_hit: Option<(f64, Vec<u32>)> =
+                        chunk_match(&orig, &text, &qchars).map(|(idx, chunks, first)| (label_score(chunks, first), idx));
+                    if label_hit.is_none() && qwords.len() > 1 {
+                        // Words out of order: each query word must match on its own.
+                        let mut all = Vec::new();
+                        let (mut chunks, mut first) = (0, usize::MAX);
+                        let ok = qwords.iter().all(|w| match chunk_match(&orig, &text, w) {
+                            Some((idx, c, f)) => {
+                                all.extend(idx);
+                                chunks += c;
+                                first = first.min(f);
+                                true
+                            }
+                            None => false,
+                        });
+                        if ok {
+                            label_hit = Some((label_score(chunks, first) - 8.0, dedup(all)));
+                        }
+                    }
+                    if label_hit.is_none() && !t9 && qlen >= 3 {
+                        let mut idx = Vec::new();
+                        label_hit = pattern.indices(Utf32Str::new(&a.label, &mut buf), &mut matcher, &mut idx).and_then(|_| {
+                            let idx = dedup(idx);
+                            let (f, l) = (*idx.first()? as usize, *idx.last()? as usize);
+                            let gaps = idx.windows(2).filter(|w| w[1] != w[0] + 1).count();
+                            let starts = word_starts(&orig);
+                            (starts.get(f) == Some(&true) && l - f < qlen + 1 && gaps <= 1)
+                                .then(|| (LABEL_BASE * 0.5 + 8.0 * qlen as f64, idx))
+                        });
+                    }
+
+                    // Keywords: word-prefix only, best weighted match.
+                    let mut best_kw: Option<(f64, &Keyword)> = None;
+                    if qlen >= MIN_KEYWORD_QUERY {
+                        for k in &a.keywords {
+                            let mut w = cfg.weight(k.source);
+                            if w == 0.0 || qlen < cfg.min_chars(k.source) {
+                                continue;
+                            }
+                            let Some(whole) = keyword_match(&k.text, &qwords, &m) else { continue };
+                            if k.source != Source::Alias && k.source != Source::Tag && is_generic(&k.text) {
+                                // Shared by most apps: only a fully typed word counts, at half weight.
+                                if !whole {
+                                    continue;
+                                }
+                                w *= 0.5;
+                            }
+                            let s = if whole && k.source == Source::Alias {
+                                // An alias naming exactly this query overrides labels.
+                                LABEL_BASE + 16.0 * qlen as f64 + 20.0
+                            } else {
+                                // Whole-word hits score a little higher than partial ones.
+                                w * (16.0 * qlen as f64 + if whole { 40.0 } else { 20.0 })
+                            };
+                            if best_kw.is_none_or(|(b, _)| s > b) {
+                                best_kw = Some((s, k));
+                            }
+                        }
+                    }
+
+                    let usage_boost = USAGE_WEIGHT * (1.0 + usage.score(&a.id, now)).ln();
+                    match (label_hit, best_kw) {
+                        (Some((l, idx)), Some((k, _))) if l >= k => Some(Hit { index, score: l + usage_boost, indices: idx, reason: None }),
+                        (Some((l, idx)), None) => Some(Hit { index, score: l + usage_boost, indices: idx, reason: None }),
+                        (_, Some((k, kw))) => Some(Hit { index, score: k + usage_boost, indices: vec![], reason: Some(kw.clone()) }),
+                        (None, None) => None,
+                    }
+                })
+                .collect()
+        };
+        hits.sort_by(|x, y| {
+            y.score
+                .total_cmp(&x.score)
+                .then_with(|| apps[x.index].label.to_lowercase().cmp(&apps[y.index].label.to_lowercase()))
+        });
+        hits
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    /// A made-up phone: labels and keywords of the shapes Tang really sees.
+    fn phone(n: usize) -> Vec<App> {
+        let words = ["Google", "Signal", "Photo", "Organic", "Maps", "Calendar", "Vanadium", "YouTube", "Été", "Café", "İstanbul", "Łódź", "F-Droid", "Visual", "Studio", "mail", "iNaturalist", "2FA", "Notes", "Camera", "Auditor", "PDF", "Viewer", "Messages", "Clock", "Wallet", "Zulip"];
+        let kws = ["browser", "text", "image", "video", "open document", "new tab", "compose", "camera", "microphone", "maps", "navigation", "play services", "org", "android", "fdroid", "scan qr code", "calendrier", "work"];
+        let src = [Source::Package, Source::MimeType, Source::Role, Source::Shortcut, Source::Alias, Source::Tag, Source::Permission, Source::Description, Source::Category];
+        let mut r = 7usize;
+        let mut next = |m: usize| { r = r.wrapping_mul(1103515245).wrapping_add(12345) % 2147483648; (r >> 8) % m };
+        (0..n)
+            .map(|i| {
+                let label = (0..1 + next(3)).map(|_| words[next(words.len())]).collect::<Vec<_>>().join(if next(6) == 0 { "" } else { " " });
+                let mut a = App::new(format!("org.x{i}.app/Main").as_str(), label);
+                a.add(Source::MimeType, ["text"]);
+                for _ in 0..next(24) {
+                    a.add(src[next(src.len())], [kws[next(kws.len())]]);
+                }
+                a.private = next(20) == 0;
+                a.paused = next(3) == 0;
+                a
+            })
+            .collect()
+    }
+
+    const QUERIES: [&str; 43] = ["", " ", "s", "si", "sig", "sgnl", "signal", "signla", "go ma", "maps google", "gm", "cal", "calnder", "ete", "É", "cafe", "istanbul", "lodz", "stnbul", "text", "tex", "te", "browser", "brow", "new", "tab new", "qr", "scan code", "7", "74", "744", "62", "2", "22", "f-", "fd", "f droid", "vs", "vsl stdio", "work", "camera", "ca me", "a\\ b"];
+
+    #[test]
+    fn index_ranks_exactly_as_before() {
+        for n in [0, 5, 9, 60, 250] {
+            let apps = phone(n);
+            let mut usage = Usage::default();
+            for a in apps.iter().step_by(7) { usage.record(&a.id, 1000) }
+            let mut b = SearchConfig::default();
+            b.hidden = apps.iter().step_by(11).map(|a| a.id.0.clone()).collect();
+            b.t9 = false;
+            b.weights.insert(Source::Package, 0.0);
+            b.min_chars.insert(Source::Role, 4);
+            b.generic_fraction = 1.0;
+            for cfg in [SearchConfig::default(), b] {
+                let ix = Index::new(&apps, &cfg);
+                for q in QUERIES {
+                    assert_eq!(search_in(&ix, &apps, q, &usage, 5000, &cfg), reference::search(&apps, q, &usage, 5000, &cfg), "{n} apps, {q:?}");
+                }
+            }
+        }
+    }
+
+    /// `cargo test -p tang-core --release bench_index -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_index() {
+        let (apps, cfg, usage) = (phone(250), SearchConfig::default(), Usage::default());
+        let t = std::time::Instant::now();
+        let ix = Index::new(&apps, &cfg);
+        println!("index {:?}", t.elapsed());
+        for q in ["s", "sig", "signal", "744", "camera", "xyzzy"] {
+            let time = |f: &dyn Fn()| { let t = std::time::Instant::now(); for _ in 0..200 { f() } t.elapsed().as_secs_f64() * 5000.0 };
+            let (old, new) = (time(&|| drop(std::hint::black_box(reference::search(&apps, q, &usage, 0, &cfg)))), time(&|| drop(std::hint::black_box(search_in(&ix, &apps, q, &usage, 0, &cfg)))));
+            println!("{q:8} before {old:7.1} us  now {new:7.1} us");
+        }
     }
 }

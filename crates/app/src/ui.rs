@@ -1162,6 +1162,10 @@ struct LauncherView {
     tilt_drawn_at: Option<Instant>,
     drawer_was_open: bool,
     icons_moving: std::cell::Cell<bool>,
+    /// Search results kept between frames (see `hits`).
+    find: FindMemo,
+    /// Recordings found for the main search's text.
+    rec_found: Option<(String, Vec<usize>)>,
     /// Home as last drawn, kept while only the drawer moves over it.
     home_kept: HomeKept,
     /// Icon buttons pressed recently (`id:key` → press time): the sine-wave
@@ -1519,6 +1523,8 @@ impl LauncherView {
             drawer_was_open: false,
             icons_moving: std::cell::Cell::new(false),
             home_kept: Default::default(),
+            find: Default::default(),
+            rec_found: None,
             icon_btn_pressed: Default::default(),
             menu: None,
             last_icon_query: None,
@@ -2111,6 +2117,7 @@ impl LauncherView {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
+                self.find_changed();
                 tang_core::clock::set_24h(self.config.clock_24h);
                 // Search may have gone inert: close the keyboard, drop focus.
                 if !self.pill_state().accepts_input() {
@@ -2272,6 +2279,7 @@ impl LauncherView {
             let _ = this.update(cx, |v, cx| {
                 v.listing = false;
                 v.profile_facts = facts;
+                v.find_changed();
                 match apps {
                     Ok(apps) => {
                         v.list_error = false;
@@ -2339,6 +2347,9 @@ impl LauncherView {
             }
         }
         self.apps = apps;
+        self.find_changed();
+        // Ready before the first key.
+        let _ = self.find.index.set(tang_core::search::Index::new(&self.apps, &self.config.search));
         if self.layout.home.add_new_apps && self.layout.seeded && !before.is_empty() {
             // Pixel's "Add app icons to Home screen": newly installed apps get a
             // home cell. A burst (profile unlocked, storage mounted) is not an install.
@@ -3964,6 +3975,7 @@ impl LauncherView {
                 let width: f32 = w.viewport_size().width.into();
                 if actions::start_shortcut(&r, &sc2.id, [0, top, (width * scale) as i32, top + (60.0 * scale) as i32]) {
                     v.state.usage.record(&sc2.app, now());
+                    v.find.hits.borrow_mut().clear();
                     v.save_state(cx);
                 }
                 cx.notify();
@@ -9230,19 +9242,13 @@ impl LauncherView {
                         DrawerTab::Private => !a.private,
                     })
         };
-        // Everything the result depends on: query, T9, and per app its id,
-        // label and whether it is hidden (which folds in tab and profile).
+        // Everything the result depends on: query, T9, tab, and the apps and
+        // settings (`find_changed`).
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             self.search.text().hash(&mut h);
-            cfg.t9.hash(&mut h);
-            self.apps.len().hash(&mut h);
-            for a in &self.apps {
-                a.id.0.hash(&mut h);
-                a.label.hash(&mut h);
-                hide(a).hash(&mut h);
-            }
+            (cfg.t9, self.find.rev, tabs, tab as usize).hash(&mut h);
             h.finish()
         };
         if let Some((k, v)) = self.drawer_entries_memo.borrow().as_ref() {
@@ -10394,9 +10400,37 @@ impl LauncherView {
         if self.search.text().trim().is_empty() {
             return vec![];
         }
-        let mut h = search_all_with(&self.apps, self.search.text(), &self.state.usage, now(), &self.config.search, self.profile_facts);
-        h.truncate(self.config.search.max_results);
+        let q = self.search.text();
+        let fresh = || {
+            let index = self.find.index.get_or_init(|| tang_core::search::Index::new(&self.apps, &self.config.search));
+            let mut h = tang_core::settings::search_all_in(index, &self.apps, q, &self.state.usage, now(), &self.config.search, self.profile_facts);
+            h.truncate(self.config.search.max_results);
+            h
+        };
+        // Once per text, not per frame. (Usage fades with time: good for a minute.)
+        let minute = now() / 60;
+        let mut kept = self.find.hits.borrow_mut();
+        kept.retain(|k| k.0 == minute);
+        if let Some(k) = kept.iter().find(|k| k.1 == q) {
+            // Test builds: search anyway and compare.
+            static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *CHECK.get_or_init(|| cfg!(not(target_os = "android")) && std::env::var_os("TANG_KEEP_CHECK").is_some()) {
+                let mut now_h = search_all_with(&self.apps, q, &self.state.usage, now(), &self.config.search, self.profile_facts);
+                now_h.truncate(self.config.search.max_results);
+                let ids = |h: &[AnyHit]| h.iter().map(|h| self.hit_key(h)).collect::<Vec<_>>();
+                if ids(&now_h) == ids(&k.2) { log::info!("find-check: same ({})", k.2.len()) } else { log::error!("find-check: STALE results for {q:?}") }
+            }
+            return k.2.clone();
+        }
+        let h = fresh();
+        if kept.len() >= 4 { kept.remove(0); }
+        kept.push((minute, q.to_string(), h.clone()));
         h
+    }
+
+    /// The apps, their usage, the profiles or the search settings changed.
+    fn find_changed(&mut self) {
+        self.find = FindMemo { rev: self.find.rev.wrapping_add(1), ..Default::default() };
     }
 
     /// Search pill state (spec 3.7 D). Loading/Error only matter while there
@@ -10672,6 +10706,7 @@ impl LauncherView {
                 self.soak_note("folder-launch", |s, d| s.folder_used(d, &f), cx);
             }
             self.state.usage.record(id, now());
+            self.find.hits.borrow_mut().clear();
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
             // Welcome back: pose the rows now, hidden under the app.
@@ -11116,6 +11151,7 @@ impl LauncherView {
                     for app in self.apps.iter_mut().filter(|a| a.private) {
                         app.paused = lock;
                     }
+                    self.find_changed();
                     self.apps_dirty = true;
                 }
                 self.search.set_text("");
@@ -11556,6 +11592,7 @@ impl LauncherView {
                                 let bounds = [0, top, (width * scale) as i32, top + (row_h() * scale) as i32];
                                 if actions::start_shortcut(&r, sid, bounds) {
                                     v.state.usage.record(&id, now());
+                                    v.find.hits.borrow_mut().clear();
                                     v.save_state(cx);
                                     v.search.set_text("");
                                     v.menu = None;
@@ -12384,6 +12421,16 @@ impl LauncherView {
     }
 }
 
+/// See `LauncherView::hits`. Cleared by `find_changed`.
+#[derive(Default)]
+struct FindMemo {
+    rev: u64,
+    /// The apps prepared for searching.
+    index: std::cell::OnceCell<tang_core::search::Index>,
+    /// (minute, text, results) of the last few searches.
+    hits: std::cell::RefCell<Vec<(u64, String, Vec<AnyHit>)>>,
+}
+
 type HomeArgs = (f32, f32, (f32, f32));
 
 /// See `LauncherView::home_layer`.
@@ -12828,6 +12875,9 @@ impl Render for LauncherView {
             self.light_bars = Some(light);
             tang_android_bridge::theme::set_light_bars(light);
         }
+        // The settings catalog is parsed on first use: not on the first key.
+        static CATALOG: std::sync::Once = std::sync::Once::new();
+        CATALOG.call_once(|| cx.background_executor().spawn(async { settings_catalog(); }).detach());
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
         if top == 0.0 && bottom == 0.0 {
@@ -12980,7 +13030,8 @@ impl Render for LauncherView {
                     AnyHit::Action(h) => self.action_row(h, row_w, ends, window, cx).into_any_element(),
                 };
                 // Pop-in rise + re-rank slide; rows clip to the card.
-                div().flex_none().relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(el).children(a11y).into_any_element()
+                // Its height is known, so the list measures one box per row.
+                div().flex_none().w_full().h(px(row_h())).relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(boxed(el).size_full()).children(a11y).into_any_element()
             })
             .collect();
         if self.icons_moving.get() {

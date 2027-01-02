@@ -72,6 +72,11 @@ gesture() {
       adb shell "input swipe $cx $((h - 4)) $cx $((h * 45 / 100)) 160; log -t tangprof swipe-up"
       sleep 2.0
       swipehome_latency ;;
+    find)
+      # Command bar on home: tap it, keyboard up, type (results per key).
+      adb shell input tap $((w * 3 / 10)) $((h * ${PILL_Y:-947} / 1000)); sleep 1.2
+      for c in t a n g; do adb shell input text "$c"; sleep 0.25; done; sleep 0.6
+      back 0.4; back 0.4; back ;;
     search)
       adb shell input swipe "$cx" $((h * 85 / 100)) "$cx" $((h * 30 / 100)) 200; sleep 0.9
       # The filter isn't focused on open (2026-12-04): tap it, keyboard up.

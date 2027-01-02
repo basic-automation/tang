@@ -11,6 +11,7 @@ const CONTACT_HITS: usize = 4;
 pub(crate) struct ContactsState {
     pub list: Vec<bc::Contact>,
     pub idx: Vec<LApp>,
+    pub prepared: tang_core::search::Index,
     pub loaded: bool,
     pub loading: bool,
 }
@@ -26,6 +27,7 @@ impl LauncherView {
             let list = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.contacts.idx = tang_core::contacts::index(&list);
+                v.contacts.prepared = tang_core::contacts::prepare(&v.contacts.idx);
                 log::info!("contacts: {} for search", list.len());
                 v.contacts.list = list;
                 v.contacts.loaded = true;
@@ -39,6 +41,7 @@ impl LauncherView {
     /// Settings toggle: on asks for READ_CONTACTS (the user's tap is the ask).
     pub(super) fn set_contacts_search(&mut self, on: bool) {
         self.config.search.contacts = on;
+        self.find_changed();
         if on && !bc::granted() {
             bc::request();
         }
@@ -59,7 +62,7 @@ impl LauncherView {
         }
         self.contacts_load(cx);
         let t = self.themes.active().clone();
-        let found = tang_core::contacts::search(&self.contacts.idx, &q, &self.config.search, CONTACT_HITS);
+        let found = tang_core::contacts::search_prepared(&self.contacts.prepared, &self.contacts.idx, &q, &self.config.search, CONTACT_HITS);
         let best = found.first().map_or(0.0, |h| h.1);
         // Drawn top to bottom; the best ends up nearest the pill.
         let rows = found

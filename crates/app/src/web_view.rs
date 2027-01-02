@@ -30,6 +30,7 @@ impl LauncherView {
     pub(super) fn set_web_suggestions(&mut self, on: bool) {
         self.web = WebState::default();
         self.config.search.web_suggestions = on;
+        self.find_changed();
         if let Err(e) = self.config.save(&self.paths.config) {
             log::error!("config.toml: {e}");
         }
