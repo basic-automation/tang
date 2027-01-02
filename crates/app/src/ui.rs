@@ -833,6 +833,10 @@ struct LauncherView {
     lowdown_widths: std::cell::RefCell<(u32, HashMap<String, f32>)>,
     /// Long-press menu on the lowdown, anchored at this point.
     lowdown_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Set: `lowdown_menu` shows this busy time's preview card, not the menu.
+    busy_peek: Option<tang_core::lowdown::Busy>,
+    /// The day bar's groove on screen.
+    day_bar_at: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Cached forecast from the weather job's file (only when weather is on).
     forecast: Option<tang_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
@@ -1338,6 +1342,8 @@ impl LauncherView {
             lowdown: None,
             lowdown_widths: Default::default(),
             lowdown_menu: None,
+            busy_peek: None,
+            day_bar_at: Default::default(),
             forecast: None,
             weather_sheet: None,
             weather_details: false,
@@ -4725,6 +4731,7 @@ impl LauncherView {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
+                        v.busy_peek = None;
                         v.lowdown_menu = Some(gpui::point(px(24.0), bounds.bottom()));
                         cx.notify();
                         true
@@ -4871,7 +4878,7 @@ impl LauncherView {
             line2 = line2.child(item);
         }
         // C22: the selection ring fades with the lowdown menu's presence.
-        let ring = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
+        let ring = if self.busy_peek.is_none() && self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
         let on = ring > 0.0;
         let lv_l2 = self.tog(83, 0, !g.details.is_empty()).clamp(0.0, 1.0);
         // 4×2 and up: a strip of today's timed events (07:00–22:00) in theme roles, a tick at now.
@@ -4984,34 +4991,9 @@ impl LauncherView {
                 }
                 chips = chips.child(r);
             }
-            // 4×2: the day bar (07:00–22:00) fills what's left, hour labels under it.
-            let bar = tall.then(|| facts.map(|f| {
-                let (t0, t1) = (7 * 60, 22 * 60);
-                let day0 = f.now.secs.div_euclid(86_400) * 86_400;
-                let x = |secs: i64| (((secs - day0) / 60).clamp(t0, t1) - t0) as f32 / (t1 - t0) as f32 * avail;
-                let xm = |min: i64| (min - t0) as f32 / (t1 - t0) as f32 * avail;
-                let evs: Vec<_> = day_sheet_rows(f).into_iter().filter(|e| !e.all_day).collect();
-                let mut track = div().id("lowdown-strip").relative().flex_1().min_h(px(16.0)).w(px(avail)).rounded(px(8.0)).bg(ca(t.text(), 0x14)).overflow_hidden()
-                    .children(self.a11y.mark("lowdown/strip", tang_core::a11y::Role::View, format!("Today's timeline, {} events", evs.len()), 0));
-                for (i, e) in evs.iter().enumerate() {
-                    let (a, b) = (x(e.start.secs), x(e.end.map_or(e.start.secs + 1800, |v| v.secs)));
-                    if b - a < 1.0 { continue }
-                    track = track.child(div().id(("lowdown-strip-b", i)).absolute().top_0().bottom_0().left(px(a)).w(px((b - a).max(4.0))).rounded(px(6.0)).bg(c(t.accent())));
-                }
-                if evs.is_empty() {
-                    for hh in [9i64, 12, 15, 18, 21] {
-                        track = track.child(div().absolute().top_0().bottom_0().left(px(xm(hh * 60))).flex().items_center().child(div().w(px(1.0)).h(px(4.0)).bg(ca(t.text(), 0x40))));
-                    }
-                }
-                track = track.child(div().absolute().top_0().bottom_0().w(px(2.0)).left(px(x(f.now.secs) - 1.0)).bg(ink));
-                let mut labels = div().relative().flex_none().w(px(avail)).h(px(16.0));
-                for (hh, s) in [(9i64, "9 AM"), (12, "12 PM"), (15, "3 PM"), (18, "6 PM"), (21, "9 PM")] {
-                    labels = labels.child(div().absolute().top_0().left(px(xm(hh * 60) - 16.0)).w(px(32.0)).flex().justify_center().ty(Type::Label).text_color(ca(t.text(), 0x99)).child(s));
-                }
-                div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track).when(roomy, |d| d.child(labels))
-                    .when(roomy && evs.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
-            })).flatten();
-            let cup = div().size_full().px(px(16.0)).pt(px(if tall { 16.0 } else { 12.0 })).pb(px(if tall { 24.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
+            // 4×2: the day bar: a groove pressed into the card, busy times raised in it.
+            let bar = tall.then(|| facts.map(|f| self.day_bar(t, f, avail, roomy, ink.into(), cx))).flatten();
+            let cup = div().size_full().px(px(16.0)).pt(px(if tall { 16.0 } else { 12.0 })).pb(px(if roomy { 24.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
                 .child(l1)
                 .when(max_rows > 0 && !g.details.is_empty(), |d| d.child(chips))
                 .children(bar);
@@ -5084,6 +5066,171 @@ impl LauncherView {
     }
 
     /// Lowdown taps: platform targets, or the weather sheets (9).
+    /// The Lowdown's day bar, `w` wide: a groove pressed into the card, busy times raised
+    /// in it in their calendar's colour, a line at now. Tapping a busy time previews it;
+    /// anywhere else opens the rest of the day.
+    fn day_bar(&self, t: &tang_theme::Theme, f: &tang_core::lowdown::Facts, w: f32, roomy: bool, ink: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
+        use tang_core::a11y::{flag as axf, Role as AxRole};
+        let day = tang_core::lowdown::DayBar::of(f);
+        let paper = emboss_proto::on();
+        // Ends of the scale sit inside the groove's round ends.
+        const END: f32 = 6.0;
+        const GAP: f32 = 3.0;
+        let span = (w - END * 2.0).max(1.0);
+        let x = |min: i64| END + day.at(min) * span;
+        let now = (f.now.secs - f.now.secs.div_euclid(86_400) * 86_400) / 60;
+        let peek = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
+        let (out, seen) = (self.paper_cards.clone(), self.day_bar_at.clone());
+        let mut track = div().id("lowdown-strip").relative().flex_1().min_h(px(20.0)).max_h(px(40.0)).w(px(w)).rounded(px(10.0))
+            .when(!paper, |d| d.bg(ca(t.text(), 0x14)))
+            .children(self.a11y.mark("lowdown/strip", AxRole::Button, format!("Today, {} busy times", day.busy.len()), axf::CLICKABLE))
+            .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                seen.set(Some(b));
+                let m = b.intersect(&window.content_mask().bounds);
+                let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+                if paper && w > 1.0 && h > 1.0 { out.borrow_mut().push(emboss_proto::card([m.origin.x.into(), m.origin.y.into(), w, h, -10.0])) }
+            }).absolute().inset_0())
+            .on_click(cx.listener(|v, e: &gpui::ClickEvent, _w, cx| v.day_bar_tap(e.position().x.into(), cx)));
+        // What's gone of the day.
+        if now > day.from {
+            track = track.child(div().absolute().top_0().bottom_0().left_0().w(px(if now >= day.to { w } else { x(now) })).rounded(px(10.0)).bg(ca(t.text(), 0x12)));
+        }
+        let hours = [(9i64, "9", "9 AM"), (12, "noon", "12 PM"), (15, "3", "3 PM"), (18, "6", "6 PM"), (21, "9", "9 PM")];
+        let free = |m: i64| !day.busy.iter().any(|b| x(b.from) - 12.0 < x(m) && x(b.to) + 12.0 > x(m));
+        for (h, short, _) in hours.iter().filter(|h| !roomy && free(h.0 * 60) && (x(h.0 * 60) - x(now)).abs() > 10.0) {
+            track = track.child(div().absolute().top_0().bottom_0().left(px(x(h * 60) - 16.0)).w(px(32.0)).flex().items_center().justify_center().ty(Type::Label).text_color(ca(t.text(), 0x99)).child(*short));
+        }
+        for (i, b) in day.busy.iter().enumerate() {
+            let (a, z) = (x(b.from), x(b.to));
+            let (a, bw) = if z - a < 10.0 { (((a + z) / 2.0 - 5.0).clamp(END, END + span - 10.0), 10.0) } else { (a, z - a) };
+            let on = self.busy_peek.as_ref().is_some_and(|p| p.from == b.from && p.to == b.to);
+            let out = self.paper_cards.clone();
+            let titles = b.events.iter().map(|e| e.title.as_str()).collect::<Vec<_>>().join(", ");
+            let mut pill = div().id(("lowdown-strip-b", i)).absolute().top(px(GAP)).bottom(px(GAP)).left(px(a)).w(px(bw))
+                .children(self.a11y.mark(format!("lowdown/busy/{i}"), AxRole::Button, format!("{titles}, {}", tang_core::clock::range(b.events[0].start.secs, b.events[0].start.secs + (b.to - b.from) * 60)), axf::CLICKABLE))
+                .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                    let m = b.intersect(&window.content_mask().bounds);
+                    let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
+                    if !paper || w <= 1.0 || h <= 1.0 { return }
+                    let mut c = emboss_proto::card([m.origin.x.into(), m.origin.y.into(), w, h, emboss_proto::BEAD + 7.0]);
+                    // Its slope lands on the groove's floor.
+                    c[7] = 10.0 / GAP;
+                    out.borrow_mut().push(c);
+                }).absolute().inset_0());
+            let past = b.to <= now;
+            for e in &b.events {
+                let day0 = f.now.secs.div_euclid(86_400) * 86_400;
+                let m = |secs: i64| (secs - day0).div_euclid(60);
+                let (ea, ez) = (x(m(e.start.secs)), x(m(e.end.map_or(e.start.secs + 1800, |v| v.secs))));
+                let (l, ew) = if b.events.len() == 1 { (0.0, bw) } else { let l = (ea - a).clamp(0.0, (bw - 6.0).max(0.0)); (l, (ez - ea).clamp(6.0, bw - l)) };
+                let col: gpui::Hsla = e.colour.map_or(c(t.accent()), |v| gpui::rgb(v)).into();
+                pill = pill.child(div().absolute().top_0().bottom_0().left(px(l)).w(px(ew)).rounded(px(7.0)).bg(col.opacity(if past { 0.4 } else { 0.88 }))
+                    // Two that overlap stay two.
+                    .when(b.events.len() > 1, |d| d.border_1().border_color(c(t.surface()))));
+            }
+            if on && peek > 0.0 {
+                pill = pill.child(div().absolute().top(px(-2.0)).bottom(px(-2.0)).left(px(-2.0)).right(px(-2.0)).rounded(px(9.0)).border_2().border_color(ink.opacity(peek)));
+            }
+            track = track.child(pill);
+        }
+        if now >= day.from && now <= day.to {
+            track = track.child(div().absolute().top(px(-3.0)).bottom(px(-3.0)).w(px(2.0)).rounded(px(1.0)).left(px(x(now) - 1.0)).bg(ink));
+        }
+        div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(track)
+            .when(roomy, |d| {
+                let mut labels = div().relative().flex_none().w(px(w)).h(px(16.0));
+                for (h, _, s) in hours {
+                    labels = labels.child(div().absolute().top_0().left(px(x(h * 60) - 16.0)).w(px(32.0)).flex().justify_center().ty(Type::Label).text_color(ca(t.text(), 0x99)).child(s));
+                }
+                d.child(labels).when(day.busy.is_empty(), |d| d.child(div().ty(Type::P).text_color(ca(t.text(), 0xb3)).child("Wide open — no timed thangs")))
+            })
+    }
+
+    /// A tap at screen `x` on the day bar.
+    fn day_bar_tap(&mut self, x: f32, cx: &mut Context<Self>) {
+        let (Some(at), Some(f)) = (self.day_bar_at.get(), self.lowdown_facts.as_ref()) else { return };
+        let day = tang_core::lowdown::DayBar::of(f);
+        let w: f32 = at.size.width.into();
+        match day.hit(x - f32::from(at.origin.x) - 6.0, w - 12.0, 14.0) {
+            Some(i) => {
+                let b = &day.busy[i];
+                let mid = f32::from(at.origin.x) + 6.0 + (day.at(b.from) + day.at(b.to)) / 2.0 * (w - 12.0);
+                self.busy_peek = Some(b.clone());
+                self.lowdown_menu = Some(gpui::point(px(mid), at.origin.y));
+            }
+            None => self.day_sheet = true,
+        }
+        cx.notify();
+    }
+
+    /// The preview card for a busy time on the day bar, under it (or over it, low on the
+    /// screen). `at`: the busy time's middle, the bar's top.
+    fn busy_peek_view(&self, at: gpui::Point<gpui::Pixels>, b: &tang_core::lowdown::Busy, vw: f32, vh: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use tang_core::a11y::{flag as axf, Role as AxRole};
+        let t = self.themes.active();
+        let now = self.lowdown_facts.as_ref().map(|f| f.now).unwrap_or(b.events[0].start);
+        let w = 288.0_f32.min(vw - 32.0);
+        let bar_h = self.day_bar_at.get().map_or(20.0, |r| f32::from(r.size.height));
+        let x = (f32::from(at.x) - w / 2.0).clamp(16.0, (vw - w - 16.0).max(16.0));
+        // Roughly how tall it is, to keep it on the screen.
+        let guess = 72.0 + b.events.len() as f32 * 104.0;
+        let (top, bottom) = (f32::from(at.y), f32::from(at.y) + bar_h);
+        let under = bottom + 12.0 + guess < vh - 48.0;
+        let mut card = self.menu_card(t).id("busy-peek").absolute().left(px(x)).w(px(w)).py_2().occlude().flex().flex_col()
+            .map(|d| if under { d.top(px(bottom + 12.0)) } else { d.bottom(px(vh - top + 12.0)) });
+        if b.events.len() > 1 {
+            card = card.child(div().px_4().pt_1().ty(Type::Label).text_color(c(t.text_dim())).child(format!("{} events overlap", b.events.len())));
+        }
+        for (i, e) in b.events.iter().enumerate() {
+            let id = e.id;
+            let (range, when) = (e.range(), tang_core::lowdown::event_when(e, now));
+            let place = e.location.clone().filter(|l| !l.trim().is_empty());
+            let line = |s: String| div().ty(Type::Details).text_color(c(t.text())).min_w_0().child(s);
+            card = card.child(
+                div().id(("busy-ev", i)).px_4().py_2().min_h(px(56.0)).flex().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                    .children(self.a11y.mark(format!("busy/ev/{i}"), AxRole::Button, format!("{}, {range}, {when}{}", e.title, place.as_ref().map(|p| format!(", {p}")).unwrap_or_default()), axf::CLICKABLE))
+                    .child(div().mt(px(6.0)).size(px(10.0)).flex_none().rounded(px(5.0)).bg(e.colour.map_or(c(t.accent()), gpui::rgb)))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.0))
+                        .child(div().ty(Type::H4).text_color(c(t.text())).line_clamp(2).child(e.title.clone()))
+                        .child(line(range))
+                        .child(line(when))
+                        // motion: static (the card's content is fixed while it is open; the card animates as a whole)
+                        .children(place.map(|p| div().flex().items_center().gap(px(4.0)).min_w_0()
+                            .child(div().size(px(14.0)).flex_none().child(glyph_px(14.0, popup::Glyph::Pin, c(t.text()))))
+                            .child(line(p).line_clamp(2)))))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.lowdown_menu = None;
+                        v.lowdown_tap((1, id), cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let row = |id: &'static str, g: popup::Glyph, label: &'static str| popup::row(t, id, popup::Row::new(g, label)).relative().children(self.a11y.mark(id, AxRole::Button, label, axf::CLICKABLE));
+        let first = b.events[0].id;
+        card = card
+            // motion: static (as above)
+            .when(b.events.len() == 1, |d| d.child(row("busy-open", popup::Glyph::Open, "Open in calendar").on_click(cx.listener(move |v, _, _w, cx| {
+                v.lowdown_menu = None;
+                v.lowdown_tap((1, first), cx);
+                cx.notify();
+            }))))
+            .child(row("busy-day", popup::Glyph::Calendar, "Rest of today").on_click(cx.listener(|v, _, _w, cx| {
+                v.lowdown_menu = None;
+                v.day_sheet = true;
+                cx.notify();
+            })));
+        vec![
+            div().id("busy-scrim").absolute().inset_0().occlude()
+                .children(self.a11y.mark(format!("{}busy-peek", crate::a11y::COVER), AxRole::Button, tang_core::a11y::CLOSE_MENU, axf::DISMISSABLE))
+                .when(!self.glass_menus(), |d| d.bg(tang_ui::scrim(t.bg(), 0x8c)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.lowdown_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ].into_iter().chain(self.float_marker()).chain([card.into_any_element()]).collect()
+    }
+
     fn lowdown_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
         if let Some((kind, _)) = &self.lowdown_logged { tang_android_bridge::lowdown::log_rank(kind.name(), 0.0, 1, 0, "tapped") }
         if k.0 == 10 {
@@ -5667,8 +5814,9 @@ impl LauncherView {
         ]
     }
 
-    fn lowdown_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn lowdown_menu_view(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(at) = self.lowdown_menu else { return vec![] };
+        if let Some(b) = &self.busy_peek { return self.busy_peek_view(at, b, vw, vh, cx) }
         let t = self.themes.active();
         let w = 230.0_f32.min(vw - 48.0);
         let (x, y) = (f32::from(at.x), f32::from(at.y) + 18.0);
@@ -13437,7 +13585,7 @@ impl Render for LauncherView {
         use fx_view::{drawn, drawn_flag, Layers};
         let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, vh, bottom, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
         let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
-        let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
+        let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, f32::from(window.viewport_size().height), cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
         let ov_day_sheet = { let e = drawn_flag!(self, day_sheet, day_sheet, self.day_sheet_view(vw, cx)); self.fx.layer(&self.fx.day_sheet, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };

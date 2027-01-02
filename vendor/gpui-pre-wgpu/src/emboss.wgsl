@@ -544,6 +544,14 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
         col = mix(col, col * 0.8, bi * h);
         col = mix(col, vec3(1.0), h * bl * clamp(0.35 + 0.3 * reach, 0.35, 0.8));
     }
+    // Small pieces raised out of a card (the Lowdown's busy times): the same slope,
+    // on their own field, as the card's top would swallow them.
+    let pc = fb_.w;
+    if (pc < foot_px(1.0)) {
+        let e = 1.5;
+        let g = vec2(fld_b(p + vec2(e, 0.0)).w - fld_b(p - vec2(e, 0.0)).w, fld_b(p + vec2(0.0, e)).w - fld_b(p - vec2(0.0, e)).w) / (2.0 * e);
+        col = slope_lit(col, uphill(g) * steep(pc, 1.0) * stands(p), tw, reach);
+    }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.
         let f = film(p + shift, tooth_lift(p));

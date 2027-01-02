@@ -1381,9 +1381,95 @@ impl Event {
     }
 }
 
+/// The Lowdown's day bar: today from `from` to `to` (minutes after midnight) and its
+/// busy times in order, events that overlap sharing one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DayBar {
+    pub from: i64,
+    pub to: i64,
+    pub busy: Vec<Busy>,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Busy {
+    pub from: i64,
+    pub to: i64,
+    pub events: Vec<Event>,
+}
+
+impl DayBar {
+    /// 7 AM to 10 PM, stretched to whole hours around anything earlier or later.
+    /// All-day and declined events are left out; an event with no end counts as half an hour.
+    pub fn of(f: &Facts) -> DayBar {
+        let day0 = f.now.secs.div_euclid(86_400) * 86_400;
+        let min = |secs: i64| (secs - day0).div_euclid(60).clamp(0, 24 * 60);
+        let mut evs: Vec<(i64, i64, &Event)> = f.day_events().iter()
+            .filter(|e| !e.all_day && !e.self_status.is_rejected())
+            .map(|e| (min(e.start.secs), min(e.end.map_or(e.start.secs + 1800, |x| x.secs)), e))
+            .filter(|(a, b, _)| b > a)
+            .collect();
+        evs.sort_by_key(|&(a, b, _)| (a, b));
+        let from = evs.iter().map(|e| e.0 / 60 * 60).min().unwrap_or(7 * 60).min(7 * 60);
+        let to = evs.iter().map(|e| (e.1 + 59) / 60 * 60).max().unwrap_or(22 * 60).max(22 * 60);
+        let mut busy: Vec<Busy> = Vec::new();
+        for (a, b, e) in evs {
+            match busy.last_mut() {
+                Some(l) if a < l.to => { l.to = l.to.max(b); l.events.push(e.clone()) }
+                _ => busy.push(Busy { from: a, to: b, events: vec![e.clone()] }),
+            }
+        }
+        DayBar { from, to, busy }
+    }
+
+    /// Where a minute falls along the bar, 0..1.
+    pub fn at(&self, min: i64) -> f32 { (min.clamp(self.from, self.to) - self.from) as f32 / (self.to - self.from) as f32 }
+
+    /// The busy time at `x` along a bar `w` wide, or the nearest one within `slop`.
+    pub fn hit(&self, x: f32, w: f32, slop: f32) -> Option<usize> {
+        self.busy.iter().enumerate()
+            .map(|(i, b)| (i, (self.at(b.from) * w - x).max(x - self.at(b.to) * w).max(0.0)))
+            .filter(|&(_, d)| d <= slop)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+}
+
+/// How an event sits against now: "Now · 12 min left", "In 1 h 5 min", "Ended".
+pub fn event_when(e: &Event, now: Instant) -> String {
+    let span = |m: i64| match (m / 60, m % 60) { (0, m) => format!("{m} min"), (h, 0) => format!("{h} h"), (h, m) => format!("{h} h {m} min") };
+    let up = |secs: i64| (secs + 59).div_euclid(60);
+    let end = e.end.map_or(e.start.secs + 1800, |x| x.secs);
+    if now.secs < e.start.secs { format!("In {}", span(up(e.start.secs - now.secs))) }
+    else if now.secs < end { format!("Now · {} left", span(up(end - now.secs))) }
+    else { "Ended".into() }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn day_bar_groups_stretches_and_hits() {
+        let d = 20_000 * 86_400;
+        let on = |id, a: i64, b: Option<i64>| Event { id, title: format!("E{id}"), start: Instant { secs: d + a * 60 }, end: b.map(|b| Instant { secs: d + b * 60 }), ..ev(0, 0) };
+        let mut all = on(9, 0, None);
+        all.all_day = true;
+        let now = Instant { secs: d + 9 * 3600 };
+        let f = Facts { now, day: vec![all.clone()], ..base() };
+        assert_eq!(DayBar::of(&f), DayBar { from: 420, to: 1320, busy: vec![] });
+        // 9–10 and 9:30–11 overlap; 11–11:30 only touches; 22:30 to past midnight stretches the bar.
+        let f = Facts { now, day: vec![all, on(3, 660, None), on(1, 540, Some(600)), on(2, 570, Some(660)), on(4, 1350, Some(1500))], ..base() };
+        let b = DayBar::of(&f);
+        assert_eq!((b.from, b.to), (420, 1440));
+        assert_eq!(b.busy.iter().map(|x| (x.from, x.to, x.events.iter().map(|e| e.id).collect::<Vec<_>>())).collect::<Vec<_>>(),
+            vec![(540, 660, vec![1, 2]), (660, 690, vec![3]), (1350, 1440, vec![4])]);
+        // 1020 wide: a pixel a minute.
+        assert_eq!(b.hit(150.0, 1020.0, 12.0), Some(0));
+        assert_eq!(b.hit(275.0, 1020.0, 12.0), Some(1), "just past it");
+        assert_eq!(b.hit(600.0, 1020.0, 12.0), None);
+        assert_eq!(event_when(&on(1, 605, Some(620)), now), "In 1 h 5 min");
+        assert_eq!(event_when(&on(1, 530, Some(552)), now), "Now · 12 min left");
+        assert_eq!(event_when(&on(1, 500, Some(540)), now), "Ended");
+    }
 
     #[test]
     fn chips_fit_whole_or_drop() {

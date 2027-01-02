@@ -271,6 +271,8 @@ fn light_up() -> [f32; 3] {
 
 /// Added to a paper card's radius: that card stands twice as high (see `update`).
 pub const TALL: f32 = 1.0e4;
+/// Added to a radius instead: a small piece raised out of a card's top.
+pub const BEAD: f32 = 2.0e4;
 /// Something raised out of (or pressed into) the paper, in dp: x, y, w, h, radius
 /// (see `update`), then the top and bottom lines it slides under (a scrolling
 /// list's edges: the sheet settles flat just before them) and how much
@@ -410,6 +412,11 @@ pub fn update(under: &[Node], over: &[Node], glass: &[[f32; 6]], dock: Option<[f
     for &[x, y, w, h, r, top, bottom, squeeze] in cards {
         // r < 0: a well pressed into the paper (the command bar's latex).
         // r ≥ TALL: a card raised twice as high (the feed's + button), radius r − TALL.
+        // r ≥ BEAD: a piece raised out of a card.
+        if r >= BEAD {
+            shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f((r - BEAD).min(h * 0.5).min(w * 0.5)), height: 0.0, finish: Finish::Lit, corners: [1.0; 4], clip: Shape::OPEN, squeeze });
+            continue;
+        }
         let (r, tall) = if r >= TALL { (r - TALL, 2.0) } else { (r, 0.0) };
         let (fin, r) = if r < 0.0 { (Finish::Glass, -r) } else { (Finish::Card, r) };
         shapes.push(Shape { rect: [f(x), f(y), f(x + w), f(y + h)], radius: f(r.min(h * 0.5).min(w * 0.5)), height: tall, finish: fin, corners: [1.0; 4], clip: [if top > -1e6 { f(top) } else { -1e9 }, if bottom < 1e6 { f(bottom) } else { 1e9 }], squeeze });

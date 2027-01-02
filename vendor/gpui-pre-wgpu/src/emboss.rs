@@ -45,7 +45,7 @@ pub enum Finish {
     Panel,
     /// A raised paper card (the lowdown): raised like a key, flat on top (no cup).
     Card,
-    /// A region whose UI (text) takes the room's light (the wordmark).
+    /// A small piece raised out of a raised card (the Lowdown's busy times).
     Lit,
     /// Floating glass drawn over the UI (the open folder's name pill).
     Float,
