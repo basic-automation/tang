@@ -1785,6 +1785,19 @@ impl LauncherView {
                 self.folder_confirm_remove = None;
                 self.widget_picker = None;
                 self.icon_picker = None;
+                // Everything Back closes one at a time, HOME closes at once.
+                self.lowdown_menu = None;
+                self.day_sheet = false;
+                self.weather_details = false;
+                self.config_import = None;
+                self.web.consent = false;
+                // motion: static (both exit via fx)
+                if self.weather_sheet.take().is_some() | self.calendars.take().is_some() {
+                    self.blur_field();
+                }
+                if self.radar_sheet_open() {
+                    self.radar_keys_close(cx);
+                }
                 self.shape_picker = false;
                 self.editing_wordmark = false;
                 self.settings_open = false;
@@ -4967,7 +4980,7 @@ impl LauncherView {
                         Tap::Event(id) => {
                             let e = ev_of(id);
                             let own = e.and_then(|e| e.colour).or(self.lowdown_colour).map_or(c(t.accent()), |v| gpui::rgb(v));
-                            let other = e.and_then(|e| {
+                            let other = e.filter(|e| !e.all_day).and_then(|e| {
                                 let end = e.end.map_or(e.start.secs + 1800, |x| x.secs);
                                 facts?.day_events().iter().find(|o| o.id != e.id && !o.all_day && o.start.secs < end && o.end.map_or(o.start.secs + 1800, |x| x.secs) > e.start.secs).and_then(|o| o.colour)
                             });
@@ -4993,7 +5006,11 @@ impl LauncherView {
             }
             // 4×2: the day bar: a groove pressed into the card, busy times raised in it.
             let bar = tall.then(|| facts.map(|f| self.day_bar(t, f, avail, roomy, ink.into(), cx))).flatten();
-            let cup = div().size_full().px(px(16.0)).pt(px(if tall { 16.0 } else { 12.0 })).pb(px(if roomy { 24.0 } else { 12.0 })).flex().flex_col().justify_center().gap(px(8.0)).overflow_hidden()
+            // A 2-row card on a phone is ~130 dp: headline, chips and bar only just fit, so its
+            // spacing tightens rather than letting the card's edge cut the bar off.
+            let snug = tall && slot_h < 152.0;
+            let (top, foot, gap) = if snug { (8.0, 8.0, 4.0) } else { (if tall { 16.0 } else { 12.0 }, if roomy { 24.0 } else { 12.0 }, 8.0) };
+            let cup = div().size_full().px(px(16.0)).pt(px(top)).pb(px(foot)).flex().flex_col().justify_center().gap(px(gap)).overflow_hidden()
                 .child(l1)
                 .when(max_rows > 0 && !g.details.is_empty(), |d| d.child(chips))
                 .children(bar);
