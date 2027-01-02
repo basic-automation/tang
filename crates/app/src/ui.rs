@@ -12473,6 +12473,8 @@ impl LauncherView {
                     (self.widget_rects.iter().find(|(id, _)| is_word(*id)).map(|(_, r)| *r), off)
                 }
             };
+            let vs = window.viewport_size();
+            gpui_wgpu::emboss::set_swell(self.page_swell(f32::from(vs.width), window.scale_factor()));
             wordmark_field::shift(word_dx, window.scale_factor());
             wordmark_field::update((!covered && emboss_proto::on()).then_some(word_r).flatten(), window.scale_factor());
             // Over the drawer and an open folder a frame costs too much to draw one just for the light.

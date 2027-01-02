@@ -223,6 +223,11 @@ static SHEET_PEEK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 pub fn set_sheet_peek(y: Option<f32>) { SHEET_PEEK.store(y.unwrap_or(f32::MAX).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 /// Top edge (device px) of the paper sheet drawn at SHEET_MARK; shapes vanish below it.
 pub fn set_sheet_top(y: Option<f32>) { SHEET.store(y.unwrap_or(f32::MAX).to_bits(), std::sync::atomic::Ordering::Relaxed); }
+/// Pages swiping past each other: the seam between them (px), how high the raised
+/// items left and right of it still stand (0 .. 1), and the y below which wells
+/// (the command bar) belong to no page.
+pub fn set_swell(v: [f32; 4]) { *SWELL.lock().unwrap() = v }
+static SWELL: Mutex<[f32; 4]> = Mutex::new([0.0, 1.0, 1.0, 0.0]);
 pub fn set_pan(x: f32) { PAN.store(x.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
 pub fn set_look(look: Look) {
@@ -484,7 +489,7 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 336, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-u"), size: 352, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shapes = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-s"), size: (MAX_SHAPES * 48) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bins = device.create_buffer(&wgpu::BufferDescriptor { label: Some("emboss-bins"), size: (MAX_BINS * 4) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -690,13 +695,14 @@ impl Gpu {
         let ((ra, aa), (rb, ab)) = (tp(0), tp(1));
         let (tw, reach, strip_a, strip_l) = light(l.up);
         let rb_ = runs.map(f32::from_bits);
-        let u: [f32; 84] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
+        let sw = *SWELL.lock().unwrap();
+        let u: [f32; 88] = [viewport.0 as f32, viewport.1 as f32, *w as f32, *h as f32, f32::from_bits(n as u32), l.band, l.refract, l.shade,
             l.shadow, l.alphas[0], l.alphas[1], if st.wall.is_some() { 1.0 } else { 0.0 },
             pc[0], pc[1], pc[2], if l.grain_over { 2.0 } else if l.paper.is_some() { 1.0 } else { 0.0 },
             l.dark[0], l.dark[1], l.dark[2], l.dark[3], l.light[0], l.light[1], l.light[2], l.light[3],
             l.fine, l.coarse, f32::from_bits(PAN.load(std::sync::atomic::Ordering::Relaxed)), if float_ok() { 1.0 } else { 0.0 }, l.up[0], l.up[1], l.sheen, l.up[2], l.tint[0], l.tint[1], l.tint[2], l.tint[3], l.wash[0], l.wash[1], l.wash[2], l.wash[3], f32::from_bits(SHEET.load(std::sync::atomic::Ordering::Relaxed)), f32::from_bits(SHEET_PEEK.load(std::sync::atomic::Ordering::Relaxed)), fy0, fy1, wr[0], wr[1], wr[2], wr[3], tr[0], tr[1], tr[2], tr[3], trr[0], trr[1], trr[2], trr[3],
             ra[0], ra[1], ra[2], ra[3], rb[0], rb[1], rb[2], rb[3], topo.1[0], topo.1[1], aa, ab,
-            tw[0], tw[1], reach, TILE as f32, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3]];
+            tw[0], tw[1], reach, TILE as f32, strip_a[0], strip_a[1], strip_a[2], 0.0, strip_l[0], strip_l[1], strip_l[2], 0.0, rb_[0], rb_[1], rb_[2], rb_[3], sw[0], sw[1], sw[2], sw[3]];
         queue.write_buffer(&self.uniforms, 0, bytemuck_f32(&u));
         // Left out: the floating glass's own numbers (shape counts, its rows) and the light.
         self.base_key.clear();

@@ -44,6 +44,9 @@ struct U {
     // The shapes come sorted by kind; where each run ends: keys and cards, all that
     // the fields hold, wells, raised pills (the floating glass runs to `count`).
     runs: vec4<u32>,
+    // Pages swiping past: how high each side's items still stand (0 .. 1): x: the seam
+    // between the pages (px), y: left of it, z: right of it, w: no page's wells below this y.
+    swell: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> shapes: array<vec4<f32>>;
@@ -71,11 +74,13 @@ fn topo_up(p: vec2<f32>) -> vec2<f32> {
     let qb = (p - u.topo_b.xy) / u.topo_b.zw;
     let ia = select(0.0, u.topo_k.z, all(qa > vec2(0.0)) && all(qa < vec2(1.0)));
     let ib = select(0.0, u.topo_k.w, all(qb > vec2(0.0)) && all(qb < vec2(1.0)));
-    return textureSampleLevel(topo_ta, smp, qa, 0.0).rg * ia + textureSampleLevel(topo_tb, smp, qb, 0.0).rg * ib;
+    return (textureSampleLevel(topo_ta, smp, qa, 0.0).rg * ia + textureSampleLevel(topo_tb, smp, qb, 0.0).rg * ib) * stands(p);
 }
 
 fn fld_a(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fa, smp, p / u.viewport, 0.0); }
 fn fld_b(p: vec2<f32>) -> vec4<f32> { if (p.y > u.clip.x) { return vec4(6.0e4); } return textureSampleLevel(fb, smp, p / u.viewport, 0.0); }
+// How much of its height the sheet has at p: 1 at rest, 0 on a page sliding past.
+fn stands(p: vec2<f32>) -> f32 { return select(u.swell.z, u.swell.y, p.x < u.swell.x); }
 fn key_d(p: vec2<f32>) -> f32 { return fld_a(p).x; }
 fn tall_d(p: vec2<f32>) -> f32 {
     if (u.tall_r.y < 0.5 || p.y > u.clip.x) { return 1e9; }
@@ -237,14 +242,15 @@ fn cup_lit(col: vec3<f32>, d: f32, toward: f32, away: f32) -> vec3<f32> {
 // Cards and keys: their slopes and cups.
 fn keys_lit(p: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> { return keys_lit_at(p, key_d(p), key_up(p), col, tw, reach); }
 fn keys_lit_at(p: vec2<f32>, kd: f32, up: vec2<f32>, col: vec3<f32>, tw: vec2<f32>, reach: f32) -> vec3<f32> {
-    let c = slope_lit(col, up * steep(kd, 1.0), tw, reach);
+    let h = stands(p);
+    let c = slope_lit(col, up * steep(kd, 1.0) * h, tw, reach);
     // (The cup's shading is all in its first ~2 dp-steps: none deeper in.)
     if (kd > 0.0 || -kd - u.shadow * 0.375 > u.shadow * 0.9) { return c; }
     let io = tw * u.shadow * 0.2 * reach;
-    return cup_lit(c, kd, key_d(p + io), key_d(p - io));
+    return mix(c, cup_lit(c, kd, key_d(p + io), key_d(p - io)), h);
 }
 // Height of the whole sheet, for the lustre: the hill takes over from the cards.
-fn height(p: vec2<f32>) -> f32 { return mix(prof(key_d(p)), 2.0, lift(tall_d(p), 2.0)); }
+fn height(p: vec2<f32>) -> f32 { return stands(p) * mix(prof(key_d(p)), 2.0, lift(tall_d(p), 2.0)); }
 fn prof(d: f32) -> f32 {
     if (d > 0.0) { return lift(d, 1.0); }
     let s = u.shadow;
@@ -403,9 +409,9 @@ fn on_map(p: vec2<f32>) -> f32 {
 }
 // The paper's light at p (tooth lift, how much wallpaper peeks through):
 // smooth across a few px, so the glass computes it once for all its taps.
-fn wall_k(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, rate(key_d(p), 1.0)); }
+fn wall_k(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, rate(key_d(p), 1.0) * stands(p)); }
 // The same for glass, which isn't part of the raised sheet: no slope, only a cup's edge.
-fn wall_k_glass(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, select(0.0, 1.0, key_d(p) < 0.0)); }
+fn wall_k_glass(p: vec2<f32>) -> vec2<f32> { return wall_k_raised(p, select(0.0, stands(p), key_d(p) < 0.0)); }
 fn wall_k_raised(p: vec2<f32>, raised: f32) -> vec2<f32> {
     if (!(u.paper.a > 0.5 && u.paper.a < 1.5)) { return vec2(1.0, 0.0); }
     let b = spec_base(p, vec3(0.0, 0.0, 1.0));
@@ -451,16 +457,17 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     // content bends (ride's curve) it fades into the sheet, and so do the cards'
     // edges and tone.
     let free = rate(td, 2.0);
+    let h = stands(p);
     let rise = 2.0 - prof(key_d(p));
-    let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5;
+    let slope = up * steep(td, 2.0) * mix(rise, 1.5, free) / 1.5 * h;
     let tw = u.lit.xy;   // toward the light
     let reach = u.lit.z;
     // The print and the content ride up with the sheet.
-    let q = p + up * ride(td, 2.0) * mix(rise, 1.5, free) / 1.5;
+    let q = p + up * ride(td, 2.0) * mix(rise, 1.5, free) / 1.5 * h;
     // Raised paper (a card's top, the hill's) shows a quarter of the wallpaper: as
     // the sheet lifts, all of it takes that tone, so no card outline is left.
     let kq = wall_k(q);
-    let kt = vec2(kq.x, kq.y * 0.25 / mix(1.0, 0.25, rate(key_d(q), 1.0)));
+    let kt = vec2(kq.x, kq.y * mix(1.0, 0.25, h) / mix(1.0, 0.25, rate(key_d(q), 1.0) * h));
     let flat_paper = wall_with(q, kq);
     let top_paper = wall_with(q, kt);
     // Take the cards' own shading back out of the copy as the sheet lifts.
@@ -471,7 +478,7 @@ fn hill_col(p: vec2<f32>) -> vec4<f32> {
     col = slope_lit(col, slope, tw, reach);
     if (td < 0.0) {
         let io = tw * u.shadow * 0.2 * reach;
-        col = cup_lit(col, td, tall_d(p + io), tall_d(p - io));
+        col = mix(col, cup_lit(col, td, tall_d(p + io), tall_d(p - io)), h);
     }
     return vec4(col, 1.0);
 }
@@ -507,8 +514,9 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
         var up = vec2(0.0);
         if (kd > -1.1 * foot_px(1.0)) { up = key_up(p); }
         // The print rides up the slope with the sheet: read it from further in.
-        shift = up * ride(kd, 1.0);
-        col = keys_lit_at(p, kd, up, wall_with(p + shift, wall_k_raised(p, rate(kd, 1.0))), tw, reach);
+        let h = stands(p);
+        shift = up * ride(kd, 1.0) * h;
+        col = keys_lit_at(p, kd, up, wall_with(p + shift, wall_k_raised(p, rate(kd, 1.0) * h)), tw, reach);
     }
     // The map's terrain pushes the sheet up the same way, at each contour.
     let topo = topo_up(p);
@@ -520,7 +528,7 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
         let idist = key_hard(p + tw * 3.0 * sc * reach) + 10.0 * sc;
         let ish = 1.0 / (1.0 + exp(idist * 1.7 / (2.0 * sc)));
         // (A card has no icon in it: no icon shadow.)
-        col = mix(col, col * 0.8, ish);
+        col = mix(col, col * 0.8, ish * stands(p));
     }
     // The command bar is pressed into the paper (the design): shadow inside
     // its lit (top) wall, a highlight along the far (bottom) one.
@@ -532,8 +540,9 @@ fn body_at(p: vec2<f32>) -> vec4<f32> {
         // far wall catches a highlight, brighter in the glare.
         let bi = 1.0 / (1.0 + exp(-finish_d(p + tw * 3.0 * sc * reach, 1.5, 2.5) * 1.7 / (3.0 * sc * mix(1.0, reach, 0.5))));
         let bl = 1.0 / (1.0 + exp(-finish_d(p - tw * 2.0 * sc * reach, 1.5, 2.5) * 1.7 / (2.0 * sc)));
-        col = mix(col, col * 0.8, bi);
-        col = mix(col, vec3(1.0), bl * clamp(0.35 + 0.3 * reach, 0.35, 0.8));
+        let h = select(stands(p), 1.0, p.y > u.swell.w);
+        col = mix(col, col * 0.8, bi * h);
+        col = mix(col, vec3(1.0), h * bl * clamp(0.35 + 0.3 * reach, 0.35, 0.8));
     }
     if (u.paper.a > 1.5) {
         // Grain film over the photo: the paper's own material, under the UI.

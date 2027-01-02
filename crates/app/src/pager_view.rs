@@ -217,6 +217,23 @@ impl LauncherView {
         }
     }
 
+    /// How high each page's raised paper stands during a swipe (`emboss::set_swell`):
+    /// a page sinks flat by the time it is halfway out, and one coming in rises
+    /// over its second half. The same before and after the swipe commits.
+    pub(super) fn page_swell(&self, vw: f32, scale: f32) -> [f32; 4] {
+        let bar = self.cmd_rect.get().map_or(0.0, |r| r[1] - 8.0) * scale;
+        let ease = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+        if self.drawer_open() || self.page_over() { return [0.0, 1.0, 1.0, bar] }
+        let (jump, _) = self.fx.jump_look();
+        if jump < 1.0 { return [0.0, ease(jump), ease(jump), bar] }
+        let off = self.page_offset_px(vw);
+        let side = if off * self.page_dir() < 0.0 { Swipe::Left } else { Swipe::Right };
+        if off == 0.0 || vw <= 0.0 || self.page_neighbour(side).is_none() { return [0.0, 1.0, 1.0, bar] }
+        let f = (off.abs() / vw).min(1.0);
+        let (here, next) = (ease(1.0 - 2.0 * f), ease(2.0 * f - 1.0));
+        if off > 0.0 { [off * scale, next, here, bar] } else { [(vw + off) * scale, here, next, bar] }
+    }
+
     /// A second finger landed (radar map pinch): the page swipe the first finger
     /// may have started is cancelled, the page springs back, and the rest of that
     /// touch is swallowed (as after a released swipe) so it can't restart one.
