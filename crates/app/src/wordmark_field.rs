@@ -39,7 +39,11 @@ pub fn shift(dx: f32, s: f32) { gpui_wgpu::emboss::set_word_dx(dx * s) }
 /// Show the field for widget rect `r` (dp) at scale `s` (made when it changed), or hide it.
 pub fn update(r: Option<[f32; 4]>, s: f32) {
     let spec = SPEC.lock().unwrap().clone();
-    let (Some(sp), Some(r)) = (spec, r) else { return gpui_wgpu::emboss::place_word(None) };
+    let (Some(mut sp), Some(r)) = (spec, r) else { return gpui_wgpu::emboss::place_word(None) };
+    // A widget easing to its size moves these by hundredths of a pixel a frame: the
+    // letters land on whole pixels anyway, and one word never wraps.
+    sp.line_top = (sp.line_top * s * 4.0).round() / (s * 4.0);
+    if sp.text.split_whitespace().nth(1).is_none() { sp.wrap_w = 0.0 }
     let pad = (PAD * s).ceil();
     let (x0, y0) = ((r[0] * s - pad).floor(), (r[1] * s - pad).floor());
     let (w, h) = ((r[2] * s + 2.0 * pad).ceil() as usize, (r[3] * s + 2.0 * pad).ceil() as usize);
