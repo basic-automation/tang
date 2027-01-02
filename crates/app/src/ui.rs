@@ -4892,7 +4892,7 @@ impl LauncherView {
         if tang_ui::PAPER_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
             // v2 design (Figma "Lowdown card"): a raised ridge filling the widget's
             // grid cells, the content in a cup inset inside it. Line 1: headline
-            // (one line at 4×1, up to two at 4×2) + weather. Line 2: glass chips that
+            // (one line at 4×1, up to two at 4×2) + weather. Line 2: pressed-in chips that
             // wrap (one row at 4×1, two at 4×2): the first chip ends in … when too
             // long, any other fits whole or drops. 4×2: the day bar fills the rest.
             let _ = (&line1, &line2, lv_l2);
@@ -4940,7 +4940,7 @@ impl LauncherView {
                 let mut r = div().flex().items_center().gap(px(8.0)).min_w_0();
                 for &i in row {
                     let sp = &g.details[i];
-                    let out = self.home_glass.clone();
+                    let out = self.paper_cards.clone();
                     let mut chip = div().id(("lowdown-d", i)).relative().flex().items_center().gap(px(8.0)).h(px(32.0)).px(px(12.0)).rounded(px(16.0)).min_w_0()
                         .when(i == row[0], |d| d.flex_shrink(1.0)).when(i != row[0], |d| d.flex_none())
                         .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
@@ -4948,7 +4948,9 @@ impl LauncherView {
                             if !real_glass { return }
                             let m = b.intersect(&window.content_mask().bounds);
                             let (w, h): (f32, f32) = (m.size.width.into(), m.size.height.into());
-                            if w > 1.0 && h > 1.0 { out.borrow_mut().push([m.origin.x.into(), m.origin.y.into(), w, h, 16.0, 0.0]) }
+                            // On a raised card a chip is pressed in (r < 0), like the buttons on
+                            // every other card; it flattens with its page.
+                            if w > 1.0 && h > 1.0 { out.borrow_mut().push(emboss_proto::card([m.origin.x.into(), m.origin.y.into(), w, h, -16.0])) }
                         }).absolute().inset_0());
                     if !real_glass {
                         chip = chip.bg(tint).border(px(1.5)).border_color(rim);
@@ -12441,7 +12443,7 @@ impl LauncherView {
                 let mut v = std::mem::take(&mut *self.paper_cards.borrow_mut());
                 // Pills: trimmed to the well they ride in (r < 0), inset 6 dp.
                 for p in std::mem::take(&mut *self.paper_pills.borrow_mut()) {
-                    let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
+                    let Some(wl) = v.iter().find(|c| c[4] < 0.0 && p[0] < c[0] + c[2] && p[0] + p[2] > c[0] && p[1] + p[3] * 0.5 > c[1] && p[1] + p[3] * 0.5 < c[1] + c[3]).copied() else { continue };
                     let (x0, x1) = (p[0].max(wl[0] + 6.0), (p[0] + p[2]).min(wl[0] + wl[2] - 6.0));
                     if x1 - x0 > 1.0 {
                         let mut c = emboss_proto::card([x0, p[1], x1 - x0, p[3], p[3] * 0.5]);
