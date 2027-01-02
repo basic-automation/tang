@@ -98,6 +98,19 @@ struct GammaParams {
 #[repr(C)]
 struct PathSprite {
     bounds: Bounds<ScaledPixels>,
+    /// Tang patch: where in the path texture it was drawn, less where it goes.
+    offset: [f32; 2],
+    pad: [f32; 2],
+}
+
+/// Tang patch: where each path batch of a frame sits in the path texture.
+/// `packed`: all of them side by side, drawn in one small pass before the
+/// main one. Otherwise (they don't fit one screen) each batch takes the whole
+/// texture in turn, in screen positions, between two halves of the main pass.
+#[derive(Default)]
+struct PathPlan {
+    packed: bool,
+    batches: Vec<Vec<PathSprite>>,
 }
 
 #[derive(Clone, Debug)]
@@ -1225,14 +1238,14 @@ impl WgpuRenderer {
         }
     }
 
-    fn ensure_intermediate_textures(&mut self) {
-        if self.resources().path_intermediate_texture.is_some() {
+    fn ensure_intermediate_textures(&mut self, height: u32) {
+        if self.resources().path_intermediate_texture.as_ref().is_some_and(|t| t.height() >= height) {
             return;
         }
 
         let format = self.surface_config.format;
         let width = self.surface_config.width;
-        let height = self.surface_config.height;
+        let height = height.next_multiple_of(256).min(self.surface_config.height);
         let path_sample_count = self.rendering_params.path_sample_count;
         let resources = self.resources_mut();
 
@@ -1398,20 +1411,21 @@ impl WgpuRenderer {
             }
         };
 
-        // Now that we know the surface is healthy, ensure intermediate textures exist.
-        // Tang patch: only for frames that draw paths. The intermediate plus
-        // the 4x MSAA texture are ~50 MB at phone resolution; a UI that never
-        // draws a path never pays for them.
+        // Tang patch: the path textures (a colour one plus a 4x MSAA one) are only as
+        // tall as the frame's paths need (`plan_paths`), and made only for frames
+        // that draw some. Small ones are kept: a keystroke's ripple comes and
+        // goes, and remaking them cost 3-16 ms each time on the 10a.
+        let path_plan = self.plan_paths(scene);
         if !scene.paths.is_empty() {
             self.frames_without_paths = 0;
-            self.ensure_intermediate_textures();
         } else {
-            // ...and hands them back on the second frame without any: an
+            // Tall ones go back on the second frame without paths: an
             // idle UI draws no more frames, so a longer countdown would never
-            // finish. Recreating them for the next animation is cheap.
+            // finish.
             const FREE_PATH_TEXTURES_AFTER: u32 = 2;
+            const KEEP_BELOW: u32 = 512;
             self.frames_without_paths = self.frames_without_paths.saturating_add(1);
-            if self.frames_without_paths == FREE_PATH_TEXTURES_AFTER && self.resources().path_intermediate_texture.is_some() {
+            if self.frames_without_paths == FREE_PATH_TEXTURES_AFTER && self.resources().path_intermediate_texture.as_ref().is_some_and(|t| t.height() > KEEP_BELOW) {
                 log::info!("path textures: released after {FREE_PATH_TEXTURES_AFTER} frames without paths");
                 self.resources_mut().invalidate_intermediate_textures();
             }
@@ -1451,6 +1465,10 @@ impl WgpuRenderer {
         };
 
         let path_globals = GlobalParams {
+            viewport_size: [
+                self.surface_config.width as f32,
+                self.resources().path_intermediate_texture.as_ref().map_or(self.surface_config.height, |t| t.height()) as f32,
+            ],
             premultiplied_alpha: 0,
             ..globals
         };
@@ -1474,7 +1492,7 @@ impl WgpuRenderer {
             );
         }
 
-        if let Err(error) = self.record_frame(scene, &frame_view, &frame.texture) {
+        if let Err(error) = self.record_frame(scene, &path_plan, &frame_view, &frame.texture) {
             log::error!("{error:#}");
             if let Some(e) = self.emboss.as_mut() { e.back_lost() }
             self.resources().queue.submit(std::iter::empty());
@@ -1531,7 +1549,7 @@ impl WgpuRenderer {
         sink(w, h, out);
     }
 
-    fn record_frame(&mut self, scene: &Scene, frame_view: &wgpu::TextureView, frame_tex: &wgpu::Texture) -> Result<()> {
+    fn record_frame(&mut self, scene: &Scene, path_plan: &PathPlan, frame_view: &wgpu::TextureView, frame_tex: &wgpu::Texture) -> Result<()> {
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -1634,6 +1652,12 @@ impl WgpuRenderer {
                     label: Some("main_encoder"),
                 });
         if sheet { if let Some(e) = self.emboss.as_mut() { e.draw_field(&mut encoder, self.prof.as_ref()) } }
+        let mut path_batch = 0;
+        if path_plan.packed {
+            let all = scene.batches().filter_map(|b| match b { PrimitiveBatch::Paths(r) => Some(r), _ => None }).collect::<Vec<_>>();
+            let parts: Vec<_> = all.into_iter().zip(&path_plan.batches).map(|(r, s)| (&scene.paths[r], &s[..])).collect();
+            self.draw_paths_to_intermediate(&mut encoder, &parts, &mut instance_offset)?;
+        }
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1656,6 +1680,8 @@ impl WgpuRenderer {
             // Everything up to the glass's marker is in the kept copy.
             let mut skip = kept;
             for batch in scene.batches() {
+                let this_paths = path_batch;
+                if matches!(batch, PrimitiveBatch::Paths(_)) { path_batch += 1 }
                 if skip {
                     match &batch { PrimitiveBatch::Quads(r) if mark.is_some_and(|m| r.contains(&m)) => skip = false, _ => continue }
                 }
@@ -1726,11 +1752,16 @@ impl WgpuRenderer {
                         if paths.is_empty() {
                             continue;
                         }
+                        let sprites = &path_plan.batches[this_paths][..];
+                        if path_plan.packed {
+                            self.draw_paths_from_intermediate(sprites, &mut instance_offset, &mut pass)?;
+                            continue;
+                        }
 
                         drop(pass);
                         let rasterized = self.draw_paths_to_intermediate(
                             &mut encoder,
-                            paths,
+                            &[(paths, sprites)],
                             &mut instance_offset,
                         )?;
 
@@ -1752,7 +1783,7 @@ impl WgpuRenderer {
 
                         if rasterized {
                             self.draw_paths_from_intermediate(
-                                paths,
+                                sprites,
                                 &mut instance_offset,
                                 &mut pass,
                             )?;
@@ -1974,34 +2005,57 @@ impl WgpuRenderer {
         }
     }
 
+    /// Tang patch: give every path batch its place in the path texture, and make
+    /// that texture tall enough.
+    fn plan_paths(&mut self, scene: &Scene) -> PathPlan {
+        if scene.paths.is_empty() {
+            return PathPlan::default();
+        }
+        let (w, h) = (self.surface_config.width as f32, self.surface_config.height as f32);
+        let (mut x, mut y, mut row) = (0.0f32, 0.0f32, 0.0f32);
+        let mut batches = Vec::new();
+        for batch in scene.batches() {
+            let PrimitiveBatch::Paths(range) = batch else { continue };
+            let paths = &scene.paths[range];
+            // Paths of one order don't overlap: each its own sprite. Others are
+            // blended together in the texture and go over as one.
+            let bounds: Vec<Bounds<ScaledPixels>> = if paths.first().map(|p| p.order) == paths.last().map(|p| p.order) {
+                paths.iter().map(|p| p.clipped_bounds()).collect()
+            } else {
+                paths.iter().map(|p| p.clipped_bounds()).reduce(|a, b| a.union(&b)).into_iter().collect()
+            };
+            batches.push(bounds.into_iter().map(|bounds| {
+                // Whole pixels, so the shapes land on the same samples as on screen.
+                let (x0, y0) = (bounds.origin.x.0.floor().clamp(0.0, w), bounds.origin.y.0.floor().clamp(0.0, h));
+                let (x1, y1) = ((bounds.origin.x.0 + bounds.size.width.0).ceil().clamp(x0, w), (bounds.origin.y.0 + bounds.size.height.0).ceil().clamp(y0, h));
+                let (bw, bh) = (x1 - x0, y1 - y0);
+                if x + bw > w { (x, y, row) = (0.0, y + row + 1.0, 0.0) }
+                let offset = [x - x0, y - y0];
+                x += bw + 1.0;
+                row = row.max(bh);
+                PathSprite { bounds, offset, pad: [0.0; 2] }
+            }).collect::<Vec<_>>());
+        }
+        let need = y + row;
+        let packed = need <= h;
+        if !packed {
+            for s in batches.iter_mut().flatten() { s.offset = [0.0; 2] }
+        }
+        self.ensure_intermediate_textures(if packed { need as u32 } else { self.surface_config.height });
+        PathPlan { packed, batches }
+    }
+
     fn draw_paths_from_intermediate(
         &mut self,
-        paths: &[Path<ScaledPixels>],
+        sprites: &[PathSprite],
         instance_offset: &mut u64,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> Result<()> {
-        let first_path = &paths[0];
-        let sprites: Vec<PathSprite> = if paths.last().map(|p| &p.order) == Some(&first_path.order)
-        {
-            paths
-                .iter()
-                .map(|p| PathSprite {
-                    bounds: p.clipped_bounds(),
-                })
-                .collect()
-        } else {
-            let mut bounds = first_path.clipped_bounds();
-            for path in paths.iter().skip(1) {
-                bounds = bounds.union(&path.clipped_bounds());
-            }
-            vec![PathSprite { bounds }]
-        };
-
         let Some(path_intermediate_view) = self.resources().path_intermediate_view.clone() else {
             return Ok(());
         };
         let instances =
-            self.write_instance_binding("path_sprites_bind_group", instance_offset, &sprites)?;
+            self.write_instance_binding("path_sprites_bind_group", instance_offset, sprites)?;
         let texture = self.create_texture_bind_group(
             "path_intermediate_texture_bind_group",
             &path_intermediate_view,
@@ -2021,15 +2075,17 @@ impl WgpuRenderer {
     fn draw_paths_to_intermediate(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        paths: &[Path<ScaledPixels>],
+        batches: &[(&[Path<ScaledPixels>], &[PathSprite])],
         instance_offset: &mut u64,
     ) -> Result<bool> {
         let mut vertices = Vec::new();
-        for path in paths {
+        for (path, [dx, dy]) in batches.iter().flat_map(|(paths, sprites)| paths.iter().enumerate().map(|(i, p)| (p, sprites[i.min(sprites.len() - 1)].offset))) {
+            let moved = |p: Point<ScaledPixels>| Point { x: ScaledPixels(p.x.0 + dx), y: ScaledPixels(p.y.0 + dy) };
             let bounds = path.clipped_bounds();
+            let bounds = Bounds { origin: moved(bounds.origin), size: bounds.size };
             let color = match self.fade { Some((a, b, k)) if path.order > a && path.order < b => path.color.opacity(k), _ => path.color };
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
-                xy_position: v.xy_position,
+                xy_position: moved(v.xy_position),
                 st_position: v.st_position,
                 color,
                 bounds,
@@ -2065,7 +2121,8 @@ impl WgpuRenderer {
                     resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
+                        // The samples themselves aren't read again.
+                        store: if resolve_target.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                     },
                     depth_slice: None,
                 })],

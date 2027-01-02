@@ -217,8 +217,10 @@ fn load_path_vertex(vertex_id: u32) -> PathRasterizationVertex {
 }
 
 fn load_path_sprite(instance_id: u32) -> PathSprite {
-    var cursor = instance_cursor(instance_id * 4u);
-    return PathSprite(read_bounds(&cursor));
+    var cursor = instance_cursor(instance_id * 8u);
+    let bounds = read_bounds(&cursor);
+    let offset = vec2<f32>(bitcast<f32>(read_word(&cursor)), bitcast<f32>(read_word(&cursor)));
+    return PathSprite(bounds, offset, vec2<f32>(0.0));
 }
 
 fn load_underline(instance_id: u32) -> Underline {

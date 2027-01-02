@@ -12559,7 +12559,7 @@ impl Render for LauncherView {
         }
         tang_android_bridge::theme::set_article_awake(feed_view::ARTICLE_SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed));
         let _render_t = tang_feed::flog::render_begin();
-        let kt_on = tang_android_bridge::keytrace::ON && self.drawer.pos > 0.0;
+        let kt_on = tang_android_bridge::keytrace::ON;
         if kt_on { tang_android_bridge::keytrace::mark("render", format_args!("q={:?} drawer={:.2}", self.search.text(), self.drawer.pos)); }
         // Icon motion: drawer icons pop in when it opens; keep frames coming while
         // any icon is mid-moment (set by the previous frame's tiles).
