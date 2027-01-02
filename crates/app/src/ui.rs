@@ -353,6 +353,9 @@ fn dock_row_height(dock_icon: f32) -> f32 {
 }
 /// Room above the dock (between the home grid and the top dock row).
 const DOCK_PAD_TOP: f32 = 16.0;
+/// The page dots' pill, and the room home gives it beyond the swipe hint's.
+const DOTS_H: f32 = 24.0;
+const DOTS_ROOM: f32 = 12.0;
 /// Room under the dock; with SEARCH_MT (8, the pill body's top margin) this
 /// leaves 16 dp between the dock icons and the pill body.
 const DOCK_PAD_BOTTOM_BASE: f32 = 8.0;
@@ -3998,6 +4001,15 @@ impl LauncherView {
         let dock_icon = lay::dock_icon(slot_w);
         let chevron_h = if self.layout.home.swipe_drawer { 12.0 } else { 0.0 };
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + dock_pad_bottom() + chevron_h;
+        let bare_dock_h = dock_h;
+        // The page dots' pill is taller than the swipe hint: the rows give it some
+        // of their slack, but never a whole row.
+        let dots = self.dots_count() > 1;
+        let dots_room = if dots && {
+            let rows = |d: f32| lay::home_rows(0.0, avail - d, cell_h);
+            rows(dock_h + DOTS_ROOM) == rows(dock_h)
+        } { DOTS_ROOM } else { 0.0 };
+        let dock_h = dock_h + dots_room;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
         // The lowdown and wordmark are Tang widgets now (tang_widgets.rs).
@@ -4095,7 +4107,7 @@ impl LauncherView {
         // frames (insets settled) and take rows from them, not from this
         // frame (whose top region may hold transient rows); each runs at
         // most once, never per frame.
-        let pg = lay::PortraitGrid { width: vw, height: avail - dock_h - lowdown_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
+        let pg = lay::PortraitGrid { width: vw, height: avail - bare_dock_h - lowdown_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
         let settled = !landscape && rows > 0 && self.portrait == Some(pg);
         if !landscape && rows > 0 {
             self.portrait = Some(pg);
@@ -4359,9 +4371,9 @@ impl LauncherView {
             .child(grid)
             .map(|d| {
                 // Page dots replace the swipe-up hint once there are several
-                // pages (shown while dragging too, so an edge flip is visible).
-                if self.pager_state().0.iter().filter(|(_, k)| self.availability().shows(k)).count() > 1 {
-                    d.child(self.page_dots(&t, cx))
+                // pages. They float over every page (`dots_pill`): only their room is here.
+                if dots {
+                    d.child(div().flex_none().h(px(12.0 + dots_room)))
                 } else if self.layout.home.swipe_drawer && self.drag.is_none() {
                     // Swipe-up hint just above the top dock row.
                     d.child(div().h(px(12.0)).flex().justify_center().child(chevron(ca(t.text(), 0x8c), true)))
@@ -6855,17 +6867,64 @@ impl LauncherView {
         true
     }
 
-    /// Page dots 20 dp above the dock: a dot per grid page (the home page
-    /// ringed), a bar for Feed, a ring for Recordings; the shown page is
-    /// accent and larger. Tapping a grid page's dot shows it.
+    /// How many pages the dots show.
+    fn dots_count(&self) -> usize {
+        let av = self.availability();
+        self.pager_state().0.iter().filter(|(_, k)| av.shows(k)).count()
+    }
+
+    /// The page dots' glass pill, one for every page: above the dock on a grid
+    /// page, at the bottom of a page without one, and in between on the way
+    /// (`grid`: 1 on a grid page, 0 on a special one). `a`: how much of it shows.
+    fn dots_pill(&self, t: &tang_theme::Theme, grid: f32, a: f32, dy: f32, home_bottom: f32, low: f32, moving: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let special = self.special_page_shown();
+        if a <= 0.0 || (!special && self.dots_count() < 2) { return None }
+        let dock = self.layout.ws_dock(self.current_ws());
+        let vw = self.geo.slot_w * dock.icons_per_row as f32;
+        let icon = lay::dock_icon(vw / dock.icons_per_row.max(1) as f32);
+        let rows = dock.rows as f32;
+        let dock_el = rows * dock_row_height(icon) + (rows - 1.0).max(0.0) * DOCK_GAP + DOCK_PAD_TOP + dock_pad_bottom();
+        // Until home has been laid out once there is no dock to stand on.
+        let high = if self.geo.slot_w > 0.0 { home_bottom - dock_el - 4.0 - DOTS_H } else { low };
+        let y = low + (high - low) * grid.clamp(0.0, 1.0) + dy;
+        let glass = self.glass_menus();
+        let radar = special && self.page_kind() == tang_core::pager::PageKind::Radar;
+        // At rest only the paper lies under it. Over the map, and while pages pass
+        // beneath, it is the menus' floating glass, which bends those too.
+        let float = radar || moving;
+        let out = self.home_glass.clone();
+        Some(div().absolute().inset_0()
+            // (The radar page has its own marker.)
+            .when(glass && moving && !radar && self.folder_motion.is_none(), |d| d.children(self.float_marker()))
+            .child(div().absolute().left_0().right_0().top(px(y)).flex().justify_center().opacity(a).child(
+                div().relative().h(px(DOTS_H)).px(px(8.0)).rounded(px(DOTS_H / 2.0))
+                    .when(glass, |d| d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                        let (x, y, w, h): (f32, f32, f32, f32) = (b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into());
+                        let (gw, gh) = (w * a, h * a);
+                        if gh > 4.0 { out.borrow_mut().push([x + (w - gw) / 2.0, y + (h - gh) / 2.0, gw, gh, if float { -gh / 2.0 } else { gh / 2.0 }, 0.0]) }
+                    }).absolute().inset_0()))
+                    .when(!glass, |d| d.bg(ca(t.surface(), 0xe6)))
+                    .child(self.page_dots(t, cx)),
+            ))
+            .into_any_element())
+    }
+
+    /// A dot per page, all alike; the shown page's is a longer accent bar.
+    /// During a swipe it passes on to the next page with the finger. Tapping a dot
+    /// shows its page.
     fn page_dots(&self, t: &tang_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
         // The page on screen (special pages included), by index.
         let (_, shown) = self.pager_state();
         let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
-        let home = w.home_page as usize;
         let av = self.availability();
+        // The page coming in, and how much of it shows.
+        let vw = self.geo.slot_w * self.layout.ws_dock(ws).icons_per_row as f32 + 24.0;
+        let off = self.page_offset_px(vw);
+        let next = if off == 0.0 { None } else {
+            self.page_neighbour(if off * self.page_dir() < 0.0 { tang_core::pager::Swipe::Left } else { tang_core::pager::Swipe::Right }).map(|(id, _)| (id, (off.abs() / vw).clamp(0.0, 1.0)))
+        };
         // No node when the page on screen is not among the dots (hidden kind):
         // a guessed "Page 1 of N" would be wrong. The 12 dp row reaches 48 dp.
         // motion: static invisible a11y node, nothing drawn
@@ -6894,30 +6953,32 @@ impl LauncherView {
                 let on = Some(i) == cur;
                 // C11 (P10): colour and size tween between dots; A8: a new page's dot pops in (P8).
                 let lv = self.tog(90, tkey(&p.id), on).clamp(0.0, 1.0);
+                let lv = match &next {
+                    Some((_, f)) if on => 1.0 - f,
+                    Some((id, f)) if *id == p.id => *f,
+                    Some(_) => 0.0,
+                    None => lv,
+                };
                 let (born, _) = self.toggles.appear(&(91, tkey(&p.id)), Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
                 if born < 1.0 {
                     self.icons_moving.set(true);
                 }
                 let (a, b) = (gpui::Rgba::from(ca(t.text(), 0x99)), gpui::Rgba::from(c(t.accent())));
                 let col = gpui::Rgba { r: a.r + (b.r - a.r) * lv, g: a.g + (b.g - a.g) * lv, b: a.b + (b.b - a.b) * lv, a: a.a + (b.a - a.a) * lv };
-                let sz = |off: f32, on_: f32| (off + (on_ - off) * lv) * born.max(0.0);
-                let mark = match p.kind.as_str() {
-                    lay::PAGE_FEED => div().w(px(10.0 * born.max(0.0))).h(px(4.0)).rounded(px(2.0)).bg(col),
-                    lay::PAGE_RECORDINGS => div().size(px(8.0 * born.max(0.0))).rounded(px(4.0)).border_2().border_color(col),
-                    _ if i == home => div().size(px(sz(8.0, 10.0))).rounded(px(5.0)).bg(col).border_2().border_color(ca(t.text(), 0xcc)),
-                    _ => div().size(px(sz(6.0, 8.0))).rounded(px(4.0)).bg(col),
-                };
+                let born = born.max(0.0);
+                let w = (8.0 + 16.0 * lv) * born;
                 let pid = p.id.clone();
                 let wob = if on { wobble } else { 0.0 };
                 div()
                     .id(("page-dot", i))
                     .relative()
                     .left(px(wob))
-                    .size(px(20.0))
+                    .w(px(w + 12.0 * born))
+                    .h_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(mark)
+                    .child(div().w(px(w)).h(px(8.0 * born)).rounded(px(4.0)).bg(col))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.go_page_animated(&pid);
                         cx.notify();
@@ -6925,7 +6986,7 @@ impl LauncherView {
                     .into_any_element()
             })
             .collect();
-        div().relative().h(px(12.0)).flex().justify_center().items_center().gap_1().children(dots).children(ax).into_any_element()
+        div().relative().h_full().flex().justify_center().items_center().children(dots).children(ax).into_any_element()
     }
 
     /// First manifest category keyword of an app (for folder names).
@@ -13243,6 +13304,7 @@ impl Render for LauncherView {
         let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus() || self.radar_has_focus() || self.rec_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
+        let mut special_dots_a = 1.0;
         let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed | tang_core::pager::PageKind::Radar | tang_core::pager::PageKind::Models)).then(|| {
             let dots_h = 40.0;
             let page = if kind == tang_core::pager::PageKind::Feed {
@@ -13254,7 +13316,6 @@ impl Render for LauncherView {
             } else {
                 self.recordings_page(top, bottom + dots_h, window, cx)
             };
-            let dots = self.page_dots(&t, cx);
             // Feed bottom sheets draw inside `page`; the dots pill sits above it in
             // z, so fade it out with the sheet (and back in as it leaves) instead of
             // floating over sheet and scrim.
@@ -13272,6 +13333,7 @@ impl Render for LauncherView {
             if self.fx.needs_frame() || self.icons_moving.get() {
                 window.request_animation_frame();
             }
+            special_dots_a = dots_a;
             let off = self.page_offset_px(vw);
             // C3: a far jump onto a special page slides it in from ±96 dp with α too.
             let (ja, jdx) = self.fx.jump_look();
@@ -13282,19 +13344,6 @@ impl Render for LauncherView {
                 .opacity(ja * under_rec)
                 .when(under_rec <= 0.0, |d| d.invisible())
                 .child(div().absolute().inset_0().left(px(off + jdx)).right(px(-off - jdx)).child(page))
-                .child(
-                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
-                        div().relative().px_3().py_2().rounded(px(16.0))
-                            // Paper: the pill is a paper bump (hidden while it fades for a sheet).
-                            // motion: static (a kind of page, not a change) — over the radar's map it is glass, like the page's own panels.
-                            .when(self.glass_menus() && kind == tang_core::pager::PageKind::Radar, |d| d.child(self.radar_glass(16.0, dots_a)))
-                            .when(self.glass_menus() && kind != tang_core::pager::PageKind::Radar && dots_a > 0.5, |d| { let out = self.paper_cards.clone(); d.child(canvas(|_, _, _| {}, move |b, _, _, _| {
-                                out.borrow_mut().push(emboss_proto::card([b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), 16.0]));
-                            }).absolute().inset_0()) })
-                            .when(!self.glass_menus(), |d| d.bg(ca(t.surface(), 0xe6)))
-                            .child(dots),
-                    ),
-                )
                 .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                     let vw: f32 = w.viewport_size().width.into();
                     // Widget edit owns every drag: no page swipes under it.
@@ -13366,6 +13415,12 @@ impl Render for LauncherView {
         // The drop targets take the command bar's place during a drag.
         let bar_a = if self.fx.drop_bar.mounted() { self.fx.drop_bar.look(&self.fx.a, self.fx.ds()).alpha } else { 0.0 };
         let pill_a = chrome_a * (1.0 - other_field) * (1.0 - bar_a) * under_rec;
+        let dots_el = {
+            let under = if special.is_some() { special_dots_a } else if self.fx.home.mounted() { home_look.alpha * (1.0 - self.drawer.pos.clamp(0.0, 1.0)) } else { 0.0 };
+            let moving = self.page_offset_px(vw) != 0.0 || self.fx.jump_look() != (1.0, 0.0);
+            let dy = if special.is_some() { 0.0 } else { home_look.dy };
+            self.dots_pill(&t, chrome_a, under * under_rec, dy, top + home_avail, vh - bottom - 8.0 - DOTS_H, moving, cx)
+        };
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
         // C23: native widgets follow the grid page (offset, far jump) and home's α.
@@ -13734,6 +13789,8 @@ impl Render for LauncherView {
                 let a = home_look.alpha * under_rec;
                 if a >= 1.0 && home_look.dy == 0.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top(px(home_look.dy)).left_0().size_full().opacity(a).child(e))) }
             })
+            // motion: static (glides with page_x; its alpha is the page's own fades)
+            .children(dots_el)
             .children(ov_home_menu)
             .children(ov_widget_menu)
             .children(ov_lowdown_menu)
