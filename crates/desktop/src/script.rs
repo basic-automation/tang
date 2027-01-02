@@ -20,6 +20,7 @@
 //! [[step]]
 //! wait = 800                 # ms to settle before the shot (default 400)
 //! shot = "search"            # → <shots>/NN-search.png
+//! notify = "0\tapp.grapheneos.camera\t3\tTitle\tText"  # Android reports these notifications
 //! expect_log = "launch app.vanadium.browser"  # fails the run when missing
 //! ```
 
@@ -51,6 +52,8 @@ pub struct Step {
     #[serde(rename = "type")]
     pub text: Option<String>,
     pub key: Option<String>,
+    /// Android reports these active notifications (`events::parse_notifs` format).
+    pub notify: Option<String>,
     pub wait: Option<u64>,
     pub shot: Option<String>,
     pub expect_log: Option<String>,
@@ -367,6 +370,10 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                     other => log::error!("step {i}: unknown key {other}"),
                 }
                 let _ = with_window(cx, h, |_, w, _| w.refresh());
+            }
+            if let Some(n) = &s.notify {
+                *events::NOTIFICATIONS.lock().unwrap() = events::parse_notifs(n);
+                events::send(BridgeEvent::NotificationsChanged);
             }
             sleep(cx, s.wait.unwrap_or(400)).await;
             if let Some(name) = &s.shot {

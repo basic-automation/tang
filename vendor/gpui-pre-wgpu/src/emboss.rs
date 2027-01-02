@@ -112,6 +112,20 @@ pub fn set_wallpaper(img: Option<(u32, u32, Vec<u8>)>) {
     st.wall = img.map(|(w, h, px)| (w, h, Arc::new(px), GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
 }
 
+/// Marker quads (border colour) painted over the whole window right before and right
+/// after content that fades as one: what lies between them is drawn at `set_fade`'s
+/// alpha. So a drawing that is kept (not painted again) can still fade.
+pub const FADE_FROM: [f32; 3] = [0.577350, 0.618034, 0.301030];
+pub const FADE_TO: [f32; 3] = [0.618034, 0.577350, 0.301030];
+static FADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Test builds (TANG_KEEP_CHECK): this frame's content between the markers was drawn
+/// anew and must equal the last frame's, or a kept drawing would have been out of date.
+pub static SAME_AS_LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fade(a: f32) { FADE.store(a.to_bits(), std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn fade() -> f32 { f32::from_bits(FADE.load(std::sync::atomic::Ordering::Relaxed)).clamp(0.0, 1.0) }
+
 /// The wordmark's letters, raised like a card: a `w`×`h` signed distance field
 /// (device px, negative inside) placed at (`x`, `y`). `None` removes them.
 /// Call only when it changes: each call re-uploads.

@@ -1162,6 +1162,8 @@ struct LauncherView {
     tilt_drawn_at: Option<Instant>,
     drawer_was_open: bool,
     icons_moving: std::cell::Cell<bool>,
+    /// Home as last drawn, kept while only the drawer moves over it.
+    home_kept: HomeKept,
     /// Icon buttons pressed recently (`id:key` → press time): the sine-wave
     /// ripple plays on their disc for `tang_ui::menu::RIPPLE`.
     icon_btn_pressed: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Instant>>>,
@@ -1516,6 +1518,7 @@ impl LauncherView {
             tilt_drawn_at: None,
             drawer_was_open: false,
             icons_moving: std::cell::Cell::new(false),
+            home_kept: Default::default(),
             icon_btn_pressed: Default::default(),
             menu: None,
             last_icon_query: None,
@@ -1644,6 +1647,7 @@ impl LauncherView {
                                         v.icon_arrived.insert(id.clone(), Instant::now());
                                     }
                                     v.icons.insert(id, (stamp, img));
+                                    v.home_kept.stale = true;
                                 }
                             }
                         }
@@ -1711,6 +1715,8 @@ impl LauncherView {
     }
 
     fn on_event(&mut self, e: BridgeEvent, cx: &mut Context<Self>) {
+        // Whatever Android just said may show on home (a badge, the lowdown, an app, the theme).
+        if !matches!(e, BridgeEvent::Tilt) { self.home_kept.stale = true; }
         match e {
             BridgeEvent::AppsChanged => {
                 self.apps_dirty = true;
@@ -12378,6 +12384,105 @@ impl LauncherView {
     }
 }
 
+type HomeArgs = (f32, f32, (f32, f32));
+
+/// See `LauncherView::home_layer`.
+#[derive(Default)]
+struct HomeKept {
+    layer: Option<gpui::Entity<HomeLayer>>,
+    /// Something home shows may have changed since it was drawn.
+    stale: bool,
+    /// An icon on home was mid-moment when it was last built.
+    moving: bool,
+    /// What the kept drawing was made from and when; None: nothing kept.
+    made: Option<(u64, Instant)>,
+}
+
+/// Home in a view of its own, so that gpui can draw it again without building it.
+struct HomeLayer {
+    of: gpui::WeakEntity<LauncherView>,
+    args: HomeArgs,
+    /// Built by the launcher's render; empty when the last drawing is to be reused.
+    slot: Option<AnyElement>,
+}
+
+impl Render for HomeLayer {
+    fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let args = self.args;
+        // (Empty although gpui can't reuse it: the window resized, or something
+        // on home asked for a frame.)
+        let el = self.slot.take().or_else(|| self.of.update(cx, |v, cx| v.home_build(args, cx)).ok()).unwrap_or_else(|| div().into_any_element());
+        // The same box whether gpui lays this out in home's flow or (kept) by itself.
+        div().size_full().flex().flex_col().child(el)
+    }
+}
+
+/// A full-window marker for the renderer's fade (`emboss::FADE_FROM`).
+fn fade_mark([h, s, l]: [f32; 3]) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |_, _, window, _| {
+        let all = gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), window.viewport_size());
+        // (A clear background would have gpui paint the edges only.)
+        window.paint_quad(gpui::quad(all, px(0.0), gpui::hsla(0.0, 0.0, 0.0, 0.004), px(1.0), gpui::Hsla { h, s, l, a: 0.0 }, gpui::BorderStyle::default()));
+    }).absolute().size_0()
+}
+
+impl LauncherView {
+    fn home_build(&mut self, (vw, avail, at): HomeArgs, cx: &mut Context<Self>) -> AnyElement {
+        let before = self.icons_moving.replace(false);
+        let el = self.home_view(vw, avail, at, cx);
+        self.home_kept.moving = self.icons_moving.get();
+        if before { self.icons_moving.set(true) }
+        el
+    }
+
+    /// TalkBack reads the tiles' places from each paint. (Desktop runs always have it
+    /// on for their scripts; TANG_KEEP tests without.)
+    fn places_read(&self) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.a11y.on() && !*KEEP.get_or_init(|| cfg!(not(target_os = "android")) && std::env::var_os("TANG_KEEP").is_some())
+    }
+
+    /// Nothing but the drawer moves over home. Drags read the tiles' places too.
+    fn home_keepable(&self, vw: f32) -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !*OFF.get_or_init(|| std::env::var_os("TANG_NO_KEEP").is_some())
+            && !self.places_read() && self.page_offset_px(vw) == 0.0 && self.slide_progress().is_none()
+            && self.drag.is_none() && self.wdrag.is_none() && self.widget_edit.is_none() && self.menu.is_none() && self.folder_motion.is_none()
+            && !self.editing_wordmark && self.folder_rename.is_none() && !self.page_over()
+            && self.welcome.at.is_none() && !self.welcome.posed
+    }
+
+    /// The home page. With `keep` (the drawer slides over it) the last drawing is
+    /// reused until something on home changes; otherwise built as ever.
+    fn home_layer(&mut self, args: HomeArgs, keep: bool, cx: &mut Context<Self>) -> AnyElement {
+        let sig = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            ([args.0, args.1, args.2.0, args.2.1, tang_ui::font_scale()].map(f32::to_bits), self.theme_gen, self.icons.len(), self.apps.len(), self.current_ws(), now() / 60).hash(&mut h);
+            h.finish()
+        };
+        let stale = std::mem::take(&mut self.home_kept.stale) || self.home_kept.moving;
+        // (An age limit as well: weather and the like land without an event.)
+        let reuse = keep && !stale && self.home_kept.made.is_some_and(|(s, at)| s == sig && at.elapsed() < Duration::from_millis(400));
+        // Test builds: build it anyway, and have the renderer compare (logs "keep-check").
+        static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let check = reuse && *CHECK.get_or_init(|| cfg!(not(target_os = "android")) && std::env::var_os("TANG_KEEP_CHECK").is_some());
+        if check { gpui_wgpu::emboss::SAME_AS_LAST.store(true, std::sync::atomic::Ordering::Relaxed); }
+        let reuse = reuse && !check;
+        let slot = if reuse { None } else { Some(self.home_build(args, cx)) };
+        // (A change that animates in looks the same on its first frame.)
+        if check && self.home_kept.moving { log::error!("keep-check: MISSED home update, something started to move"); }
+        let of = cx.entity().downgrade();
+        let layer = self.home_kept.layer.get_or_insert_with(|| cx.new(|_| HomeLayer { of, args, slot: None })).clone();
+        layer.update(cx, |l, _| { l.args = args; l.slot = slot; });
+        // gpui keeps a drawing only from a cached element, and builds a cached one
+        // only when it has none: a change is drawn plain once, then kept anew.
+        let cached = keep && (reuse || self.home_kept.made.is_none());
+        self.home_kept.made = if reuse { self.home_kept.made } else if cached && !self.home_kept.moving { Some((sig, Instant::now())) } else { None };
+        if cached { layer.cached(gpui::StyleRefinement::default().size_full()).into_any_element() } else { layer.into_any_element() }
+    }
+}
+
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
@@ -13308,7 +13413,15 @@ impl Render for LauncherView {
             } else if self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
-                let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
+                // Home under the drawer fades out as the sheet rises. Fully open it is
+                // not built at all; while the sheet slides its last drawing is kept
+                // and the renderer fades it, unless something on it changed.
+                let under = 1.0 - self.drawer.pos.clamp(0.0, 1.0);
+                let still = home_look.alpha * jump_a * under_rec;
+                let hidden = under < 0.005 && !self.places_read();
+                let keep = !hidden && self.drawer_open() && still >= 1.0 && home_look.dy == 0.0 && jump_dx == 0.0 && self.home_keepable(vw);
+                let fade = if keep { gpui_wgpu::emboss::set_fade(under); 1.0 } else { under };
+                let el = (!hidden).then(|| self.home_layer((vw - left - right, home_avail, (left, top)), keep, cx));
                 // Place app widget Views for this frame's layout right away.
                 self.sync_widgets(scale, true, vw);
                 // Workspace switch: the incoming page slides in from the chip's
@@ -13331,7 +13444,7 @@ impl Render for LauncherView {
                     // C3: a far page jump slides the page in from ±96 dp with α.
                     .left(px(slide + jump_dx))
                     // Under the drawer only the wallpaper shows: home fades as the sheet rises.
-                    .opacity(home_look.alpha * jump_a * under_rec * (1.0 - self.drawer.pos.clamp(0.0, 1.0)))
+                    .opacity(still * fade)
                     // Glyphs don't take opacity: not drawn at all once it has faded.
                     .when(under_rec <= 0.0, |d| d.invisible())
                     .top(px(home_look.dy))
@@ -13339,7 +13452,10 @@ impl Render for LauncherView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(boxed(el).flex_1().min_h_0())
+                    // motion: static (markers, never drawn)
+                    .when(keep, |d| d.child(fade_mark(gpui_wgpu::emboss::FADE_FROM)))
+                    .children(el.map(|el| boxed(el).flex_1().min_h_0()))
+                    .when(keep, |d| d.child(fade_mark(gpui_wgpu::emboss::FADE_TO)))
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         let overlay = v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
                             || v.weather_details || v.day_sheet || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();

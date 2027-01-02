@@ -219,6 +219,8 @@ pub struct WgpuRenderer {
     /// Tang prototype: the raised-wallpaper sheet (`crate::emboss`), made on first use.
     emboss: Option<crate::emboss::Gpu>,
     prof: Option<crate::prof::Prof>,
+    /// Tang: the fading content's order range (exclusive) and alpha this frame.
+    fade: Option<(u32, u32, f32)>,
     prof_buf: Option<wgpu::Buffer>,
     surface_config: wgpu::SurfaceConfiguration,
     atlas: Arc<WgpuAtlas>,
@@ -607,7 +609,7 @@ impl WgpuRenderer {
         Ok(Self {
             frames_without_paths: 0,
             emboss: None,
-            prof: None, prof_buf: None,
+            prof: None, fade: None, prof_buf: None,
             context: gpu_context,
             compositor_gpu,
             resources: Some(resources),
@@ -1811,6 +1813,56 @@ impl WgpuRenderer {
         scene: &Scene,
         instance_offset: &mut u64,
     ) -> Result<InstanceBindings> {
+        // Tang: content between the fade markers (see emboss::FADE_FROM) at one alpha.
+        self.fade = fade_range(scene);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some((from, to, _)) = self.fade {
+            static LAST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *CHECK.get_or_init(|| std::env::var_os("TANG_KEEP_CHECK").is_some()) {
+                let mut now = Vec::new();
+                macro_rules! note { ($v:expr) => { now.extend($v.iter().filter(|p| p.order > from && p.order < to).map(|p| { let mut p = p.clone(); p.order = 0; format!("{p:?}") })) } }
+                note!(scene.quads); note!(scene.shadows); note!(scene.underlines);
+                note!(scene.monochrome_sprites); note!(scene.subpixel_sprites); note!(scene.polychrome_sprites);
+                now.sort();
+                let mut last = LAST.lock().unwrap();
+                if crate::emboss::SAME_AS_LAST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    if *last == now && !now.is_empty() { log::info!("keep-check: same ({})", now.len()) }
+                    else {
+                        let new = now.iter().find(|p| last.binary_search(p).is_err());
+                        let old = last.iter().find(|p| now.binary_search(p).is_err());
+                        log::error!("keep-check: MISSED home update, {} -> {} items, e.g.\n  was {old:?}\n  now {new:?}", last.len(), now.len());
+                    }
+                }
+                *last = now;
+            }
+        }
+        if let Some((from, to, k)) = self.fade {
+            macro_rules! faded {
+                ($v:expr, $p:ident => $body:block) => {{
+                    let mut v = $v.to_vec();
+                    let (a, b) = (v.partition_point(|p| p.order <= from), v.partition_point(|p| p.order < to));
+                    if a < b { for $p in &mut v[a..b] $body }
+                    v
+                }};
+            }
+            let mut quads = faded!(scene.quads, q => { q.background = q.background.opacity(k); q.border_color = q.border_color.opacity(k); });
+            // The markers themselves are never drawn.
+            for q in quads.iter_mut().filter(|q| is_mark(q, crate::emboss::FADE_FROM) || is_mark(q, crate::emboss::FADE_TO)) { q.bounds.size = Default::default(); }
+            let shadows = faded!(scene.shadows, p => { p.color = p.color.opacity(k); });
+            let underlines = faded!(scene.underlines, p => { p.color = p.color.opacity(k); });
+            let mono = faded!(scene.monochrome_sprites, p => { p.color = p.color.opacity(k); });
+            let sub = faded!(scene.subpixel_sprites, p => { p.color = p.color.opacity(k); });
+            let poly = faded!(scene.polychrome_sprites, p => { p.opacity *= k; });
+            return Ok(InstanceBindings {
+                quads: self.write_instance_binding("quads_bind_group", instance_offset, &quads)?,
+                shadows: self.write_instance_binding("shadows_bind_group", instance_offset, &shadows)?,
+                underlines: self.write_instance_binding("underlines_bind_group", instance_offset, &underlines)?,
+                monochrome_sprites: self.write_instance_binding("monochrome_sprites_bind_group", instance_offset, &mono)?,
+                subpixel_sprites: self.write_instance_binding("subpixel_sprites_bind_group", instance_offset, &sub)?,
+                polychrome_sprites: self.write_instance_binding("polychrome_sprites_bind_group", instance_offset, &poly)?,
+            });
+        }
         Ok(InstanceBindings {
             quads: self.write_instance_binding(
                 "quads_bind_group",
@@ -1975,10 +2027,11 @@ impl WgpuRenderer {
         let mut vertices = Vec::new();
         for path in paths {
             let bounds = path.clipped_bounds();
+            let color = match self.fade { Some((a, b, k)) if path.order > a && path.order < b => path.color.opacity(k), _ => path.color };
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
                 xy_position: v.xy_position,
                 st_position: v.st_position,
-                color: path.color,
+                color,
                 bounds,
             }));
         }
@@ -2666,4 +2719,15 @@ mod tests {
             ]
         );
     }
+}
+
+/// Tang: is `q` the marker quad with this border colour?
+fn is_mark(q: &gpui::Quad, [h, s, l]: [f32; 3]) -> bool {
+    (q.border_color.h - h).abs() < 1e-4 && (q.border_color.s - s).abs() < 1e-4 && (q.border_color.l - l).abs() < 1e-4
+}
+
+/// Tang: orders of the two fade markers, and the alpha between them.
+fn fade_range(scene: &Scene) -> Option<(u32, u32, f32)> {
+    let at = |m| scene.quads.iter().find(|q| is_mark(q, m)).map(|q| q.order);
+    Some((at(crate::emboss::FADE_FROM)?, at(crate::emboss::FADE_TO)?, crate::emboss::fade()))
 }
